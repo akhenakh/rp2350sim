@@ -263,6 +263,7 @@ func main() {
 		cywData      = flag.Int("cyw43439-data", 24, "CYW43439 WL_D GPIO")
 		cywCS        = flag.Int("cyw43439-cs", 25, "CYW43439 WL_CS GPIO")
 		cywCLK       = flag.Int("cyw43439-clk", 29, "CYW43439 WL_CLK GPIO")
+		cywPins      = flag.String("cyw43439-pins", "", "CYW43439 wiring preset: pico2w (GP23/24/25/29) or plusw (GP36/37/38/39)")
 		cywMAC       = flag.String("cyw43439-mac", "02:11:22:33:44:55", "CYW43439 station MAC address")
 		cywSSID      = flag.String("cyw43439-ssid", "", "CYW43439 virtual AP SSID (empty accepts any)")
 		cywPass      = flag.String("cyw43439-password", "", "CYW43439 virtual AP passphrase")
@@ -391,6 +392,18 @@ func main() {
 	if *listPresets {
 		printBusPresets()
 		return
+	}
+	// A named preset replaces the four pin flags; they are easy to transpose
+	// on boards that move the radio away from the Pico W pins.
+	switch *cywPins {
+	case "":
+	case "pico2w":
+		*cywRegOn, *cywData, *cywCS, *cywCLK = 23, 24, 25, 29
+	case "plusw":
+		*cywRegOn, *cywData, *cywCS, *cywCLK = 36, 37, 38, 39
+	default:
+		fmt.Fprintf(os.Stderr, "-cyw43439-pins: unknown preset %q (want pico2w or plusw)\n", *cywPins)
+		exit(2)
 	}
 	explicitBudget := false
 	flag.Visit(func(f *flag.Flag) {

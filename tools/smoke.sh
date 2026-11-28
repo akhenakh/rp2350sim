@@ -427,6 +427,20 @@ if [ -f "$BUILD/pico2w.elf" ]; then
 	contains "CYW43439 WL_GPIO0 LED" "pico2w: led on" "$out"
 fi
 
+# --- Waveshare RP2350B-Plus-W: radio on GP36-39 through PIO GPIOBASE 16 -----
+if [ -f "$BUILD/plusw.elf" ]; then
+	out=$("$EMU" -fw "$BUILD/plusw.elf" -rp2350b -cyw43439 -cyw43439-pins plusw -seconds 8 2>&1)
+	contains "Plus-W radio init (PIO GPIOBASE 16)" "plusw: radio ready" "$out"
+	contains "Plus-W join" "plusw: joined rp2350sim" "$out"
+fi
+
+# --- wrong pins: a Pico 2 W build fails exactly like the real board ---------
+if [ -f "$BUILD/pico2w.elf" ]; then
+	out=$("$EMU" -fw "$BUILD/pico2w.elf" -rp2350b -cyw43439 -cyw43439-pins plusw -seconds 4 2>&1)
+	contains "CYW43439 wrong-pin bus failure" "pico2w: init failed: failed to init bus" "$out"
+	contains "CYW43439 wrong-pin SPI test" "spi test failed:00000000" "$out"
+fi
+
 # --- CYW43439 Bluetooth over the shared bus ---------------------------------
 if [ -f "$BUILD/pico2wble.elf" ]; then
 	out=$("$EMU" -fw "$BUILD/pico2wble.elf" -cyw43439 -seconds 12 2>&1)

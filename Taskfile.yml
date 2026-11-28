@@ -187,6 +187,7 @@ tasks:
       - firmware:pico2w
       - firmware:pico2wnet
       - firmware:pico2wble
+      - firmware:plusw
       - firmware:wificlock
       - firmware:ws2812
       - firmware:cores
@@ -564,6 +565,25 @@ tasks:
     deps: [build, firmware:pico2wble]
     cmds:
       - '{{.EMU}} -fw {{.BUILD}}/pico2wble.elf -cyw43439 -seconds 12'
+
+  firmware:plusw:
+    desc: Build the Waveshare RP2350B-Plus-W CYW43439 example (PIO GPIOBASE 16)
+    dir: firmware/plusw
+    sources:
+      - main.go
+      - go.mod
+      - go.sum
+    generates:
+      - '../../{{.BUILD}}/plusw.elf'
+    cmds:
+      - mkdir -p ../../{{.BUILD}}
+      - '{{.TINYGO}} build -target=pico-plus2 -tags cy43nopio -o ../../{{.BUILD}}/plusw.elf .'
+
+  run:plusw:
+    desc: Initialize the radio on the Plus-W pins through PIO GPIOBASE 16
+    deps: [build, firmware:plusw]
+    cmds:
+      - '{{.EMU}} -fw {{.BUILD}}/plusw.elf -rp2350b -cyw43439 -cyw43439-pins plusw -seconds 8'
 
   firmware:wificlock:
     desc: Build the Wi-Fi DHCP + NTP clock firmware

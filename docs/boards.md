@@ -32,6 +32,7 @@ and reference firmware. In short:
 | `rp2350-eth` | `-ch9120` |
 | `pico2w` | `-ch9120` (legacy virtual Wi-Fi transport) |
 | `pico2w-cyw` | `-cyw43439` (on-board CYW43439 gSPI radio) |
+| `plusw` | `-rp2350b -cyw43439-pins plusw` (Waveshare RP2350B-Plus-W) |
 | `pico2w-lcd` | `-cyw43439` (Wi-Fi clock with a 320×240 ST7789) |
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` |
@@ -232,7 +233,26 @@ not supported, while the TinyGo `soypat/cyw43439` driver uses the real bus.
 CLI: `-cyw43439` with
 `-cyw43439-{reg-on,data,cs,clk,mac,ssid,password,host,no-net,pcap}` and
 `-cyw43439-{no-ble,ble-addr,ble-seed,ble-log}` controlling the radio, data
-path and Bluetooth.
+path and Bluetooth. `-cyw43439-pins pico2w|plusw` replaces the four pin flags.
+
+### Waveshare RP2350B-Plus-W
+
+The Plus-W moves the same radio to an RP2350B QFN-80 (48 GPIOs, 16 MB flash):
+GPIO36 `WL_REG_ON`, GPIO37 `WL_D`, GPIO38 `WL_CS`, GPIO39 `WL_CLK`. Use the
+`plusw` UI board, or the headless preset:
+
+```sh
+rp2350sim -rp2350b -cyw43439 -cyw43439-pins plusw -fw firmware.elf
+```
+
+Everything above applies unchanged. The radio itself is the same chip; only
+the pins differ, so a Pico 2 W build driven against a Plus-W board fails with
+`failed to init bus` / `spi test failed` — the same failure the real board
+shows with the wrong firmware. The smoke suite keeps that negative case.
+
+The guest may drive the radio from PIO with `GPIOBASE=16` (the upstream driver
+uses PIO window-relative pin indices and then remaps the pads); `firmware/plusw`
+covers that path with `-target=pico-plus2`.
 
 ## Breadboard W5500
 

@@ -169,6 +169,7 @@ every UI board to its flags and demo firmware. The flags are:
 | `-w6300` | W6300 on SPI0 (CS GP17) |
 | `-ch9120` | CH9120 on UART1 (GP20/21), CFG0 GP18, RST GP19, TCPCS GP17 |
 | `-cyw43439` | CYW43439 gSPI radio on GP23/24/25/29 (see [boards.md](boards.md)) |
+| `-cyw43439-pins pico2w\|plusw` | pin preset replacing the four wiring flags |
 | `-cyw43439-ssid NAME` | virtual AP SSID; empty accepts any network |
 | `-cyw43439-password PASS` | virtual AP passphrase |
 | `-cyw43439-mac ADDR` | station MAC (default `02:11:22:33:44:55`) |

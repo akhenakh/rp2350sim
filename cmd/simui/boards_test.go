@@ -650,3 +650,30 @@ func TestBoardsRejectCYWPinConflict(t *testing.T) {
 		t.Fatal("LCD chip select reused the CYW43439 CS pin")
 	}
 }
+
+// TestBoardsIncludePlusW guards the Waveshare RP2350B-Plus-W wiring: QFN-80
+// package and the radio on GP36-39.
+func TestBoardsIncludePlusW(t *testing.T) {
+	boards, err := LoadBoards()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range boards {
+		b := &boards[i]
+		if b.ID != "plusw" {
+			continue
+		}
+		if b.Package != "qfn80" {
+			t.Fatalf("plusw package = %q", b.Package)
+		}
+		w := b.Wifi
+		if w == nil || w.Kind != "cyw43439" {
+			t.Fatalf("plusw wifi = %+v", w)
+		}
+		if w.RegOn != 36 || w.Data != 37 || w.CS != 38 || w.CLK != 39 {
+			t.Fatalf("plusw pins = %d/%d/%d/%d", w.RegOn, w.Data, w.CS, w.CLK)
+		}
+		return
+	}
+	t.Fatal("plusw board is missing")
+}

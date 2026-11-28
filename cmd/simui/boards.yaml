@@ -398,6 +398,23 @@ boards:
       hosts:
         app.lan: 10.0.2.2
 
+  - id: plusw
+    name: Waveshare RP2350B-Plus-W
+    description: RP2350B · CYW43439 on GP36–39 · 48 GPIOs · 16 MB flash
+    package: qfn80
+    scope: [36, 37, 38, 39]
+    wifi:
+      kind: cyw43439
+      reg_on: 36
+      data: 37
+      cs: 38
+      clk: 39
+      mac: 02:44:53:00:00:02
+      ssid: rp2350sim
+      password: password
+      hosts:
+        localhost: 10.0.2.2
+
   - id: pico2w-lcd
     name: Raspberry Pi Pico 2 W + ST7789 clock
     description: CYW43439 Wi-Fi clock · DHCP + NTP from pool.ntp.org · 320×240 ST7789 on SPI0
