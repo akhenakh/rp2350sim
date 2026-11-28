@@ -1,6 +1,7 @@
 package cyw43439
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
@@ -365,5 +366,27 @@ func TestRadioResetRebuildsHostState(t *testing.T) {
 	}
 	if !old.done {
 		t.Fatal("the old host stack is still open")
+	}
+}
+
+// TestRead16BitPadsBeforeSwapping: the last partial word of a payload must be
+// zero-padded before the halfword swap, exactly like a full word. Otherwise a
+// 6-byte read puts the two trailing bytes behind the padding.
+func TestRead16BitPadsBeforeSwapping(t *testing.T) {
+	b := &fakeBus{}
+	d := newDevice(b, Config{})
+	d.regOn = true
+	d.firmwareUp = true
+	d.queue = [][]byte{{0x11, 0x22, 0x33, 0x44, 0x55, 0x66}}
+
+	words := b.transfer(d, swap16(cmdWord(false, 2, 0, 6)), nil, 2)
+	var got []byte
+	for _, w := range words {
+		v := swap16(w)
+		got = append(got, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+	}
+	want := []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0, 0}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("16-bit payload = % x, want % x", got, want)
 	}
 }

@@ -542,14 +542,16 @@ func (d *Device) sampleCommand() {
 		return
 	}
 	d.data = d.readResponse()
+	if len(d.data)%4 != 0 {
+		// Pad first: the trailing partial word goes through the same 16-bit
+		// halfword swap as every full word.
+		d.data = append(d.data, make([]byte, 4-len(d.data)%4)...)
+	}
 	if !d.word32 {
 		for i := 0; i+4 <= len(d.data); i += 4 {
 			v := binary.LittleEndian.Uint32(d.data[i:])
 			binary.LittleEndian.PutUint32(d.data[i:], swap16(v))
 		}
-	}
-	if len(d.data)%4 != 0 {
-		d.data = append(d.data, make([]byte, 4-len(d.data)%4)...)
 	}
 	d.words = len(d.data) / 4
 	d.status = d.statusWord()
