@@ -275,3 +275,20 @@ func TestStalledPIOAllowsIdleSkip(t *testing.T) {
 		t.Fatal("a running state machine refused the fast-forward")
 	}
 }
+
+// TestForcedPIOInstructionRefusesIdleSkip: SMx_INSTR executes at sys_clk even
+// on a disabled state machine, so a stalled forced instruction must be ticked
+// per cycle instead of being jumped over.
+func TestForcedPIOInstructionRefusesIdleSkip(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	c.pio[0].forced = 1 // SM0 stalled on a forced instruction
+	if c.canIdleSkip() {
+		t.Fatal("a forced PIO instruction must forbid the fast-forward")
+	}
+	c.pio[0].forced = 0
+	if !c.canIdleSkip() {
+		t.Fatal("a clear forced mask should allow the fast-forward")
+	}
+}

@@ -150,10 +150,6 @@ type Chip struct {
 	dma    *dmaBlock
 	otp    *otpBlock
 	wd     *watchdogBlock
-	// pioActive has a bit per PIO block with at least one enabled state
-	// machine, so execution can skip idle blocks. Dividers and input
-	// synchronizers still advance on every system cycle.
-	pioActive uint8
 
 	// GPIO input levels are stable for most cycles. Cache the bit-parallel
 	// resolution so always-on PIO synchronizers do not rescan all pins.
@@ -807,11 +803,17 @@ func (c *Chip) canIdleSkip() bool {
 	if c.pwm != nil && c.pwm.busy() {
 		return false
 	}
-	if c.pioActive != 0 {
-		for _, p := range c.pio {
-			if p != nil && p.active != 0 && !p.idleStalled() {
-				return false
-			}
+	for _, p := range c.pio {
+		if p == nil {
+			continue
+		}
+		// A forced SMx_INSTR executes at sys_clk even when its state
+		// machine is disabled, so it must be ticked cycle by cycle.
+		if p.forced != 0 {
+			return false
+		}
+		if p.active != 0 && !p.idleStalled() {
+			return false
 		}
 	}
 	if c.usb != nil && !c.usb.idleForSkip() {
@@ -1244,7 +1246,6 @@ func (c *Chip) Reset() {
 	for _, b := range c.regs {
 		b.reset(c)
 	}
-	c.pioActive = 0
 	c.pioInputValid = false
 	if c.Debug != nil {
 		c.Debug.Reset()

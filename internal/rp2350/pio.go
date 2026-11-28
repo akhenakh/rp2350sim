@@ -181,7 +181,6 @@ func (p *pioBlock) reset() {
 	p.inputSync1 = 0
 	p.inputSync2 = 0
 	p.inputLast = 0
-	p.chip.pioActive &^= 1 << uint(p.id)
 	for i := range p.sm {
 		s := &p.sm[i]
 		s.enabled = false
@@ -490,12 +489,6 @@ func (p *pioBlock) refreshActive() {
 		}
 	}
 	p.active = active
-	bit := uint8(1) << uint(p.id)
-	if active != 0 {
-		p.chip.pioActive |= bit
-	} else {
-		p.chip.pioActive &^= bit
-	}
 }
 
 // idleStalled reports that every enabled state machine is blocked on a FIFO
