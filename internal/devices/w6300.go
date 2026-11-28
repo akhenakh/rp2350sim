@@ -808,7 +808,6 @@ func (w *W6300) closeSocket(n int) {
 	s.pendingTx = nil
 	s.status = w6StatusClosed
 	s.irq = 0
-	s.pendingTx = nil
 	s.txReadPtr, s.txWritePtr = 0, 0
 	s.rxReadPtr, s.rxReadAck, s.rxWritePtr = 0, 0, 0
 	s.rxPending = 0
