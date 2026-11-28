@@ -206,7 +206,10 @@ What works today:
   gets `10.0.2.15/24` over DHCP; gateway `10.0.2.2` maps to the host loopback
   and DNS `10.0.2.3` answers from the board `hosts` map or the host resolver.
   ARP, ICMP, TCP and UDP are NATed through a gVisor netstack; NTP is answered
-  locally. `-cyw43439-host NAME=IP` adds a DNS entry on the CLI.
+  locally unless `-cyw43439-ntp-passthrough` sends it through the NAT. The DNS
+  responder returns every A/AAAA record and a `hosts` entry may list several;
+  `-cyw43439-host NAME=IP` (repeatable) adds entries, `-cyw43439-dns` sets the
+  DHCP option 6 list and `-cyw43439-dns-fault` injects per-server failures.
 - The Wi-Fi tab shows the guest IP/mask/gateway, the live and recently closed
   TCP/UDP NAT flows with guest and peer addresses, and a frame counter with
   **Save pcapng**. `-cyw43439-pcap PATH` writes the same Ethernet capture
@@ -231,7 +234,8 @@ separate `-ble` symbol-hook controller; the C SDK's own PIO/DMA gSPI driver is
 not supported, while the TinyGo `soypat/cyw43439` driver uses the real bus.
 
 CLI: `-cyw43439` with
-`-cyw43439-{reg-on,data,cs,clk,mac,ssid,password,host,no-net,pcap}` and
+`-cyw43439-{reg-on,data,cs,clk,pins,mac,ssid,password,host,dns,dns-rotate,
+dns-fault,no-hairpin,ntp-passthrough,no-net,pcap}` and
 `-cyw43439-{no-ble,ble-addr,ble-seed,ble-log}` controlling the radio, data
 path and Bluetooth. `-cyw43439-pins pico2w|plusw` replaces the four pin flags.
 

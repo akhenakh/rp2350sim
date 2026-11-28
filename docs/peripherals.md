@@ -915,6 +915,8 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | `poe-eth` | `-w6300` | `task ui:w6300` |
 | `rp2350-eth` | `-ch9120` | `task ui:ch9120` |
 | `pico2w` | `-ch9120` (Wi-Fi transport) | `task ui:wifi` |
+| `pico2w-cyw` | `-cyw43439` | `task run:pico2w`, `task run:pico2wnet` |
+| `plusw` | `-rp2350b -cyw43439 -cyw43439-pins plusw` | `task run:plusw` |
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` | `task ui:serial` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` | `task ui:bus` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` | — (built-in models) |
