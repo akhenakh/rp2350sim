@@ -437,7 +437,7 @@ func (d *dmaBlock) dreq(ch int) bool {
 		if (treq-28)&1 == 0 {
 			return true
 		}
-		return len(u.rx) > 0
+		return u.hasRX()
 	case treq < 44: // PWM wrap pulse
 		return c.pwm != nil && c.pwm.dreq(treq-32)
 	case treq < 48: // I2C0/1 TX then RX

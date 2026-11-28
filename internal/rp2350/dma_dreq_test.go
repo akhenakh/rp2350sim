@@ -59,6 +59,38 @@ func TestDMAPIORXPacing(t *testing.T) {
 	}
 }
 
+// TestDMAUARTRXPacingConcurrentHostInput: host transports call SendUART from
+// their own goroutines, so the DMA RX DREQ check must read the receive queues
+// under the UART lock. Run with -race.
+func TestDMAUARTRXPacingConcurrentHostInput(t *testing.T) {
+	c := New()
+	c.CPU0.Parked = true
+	c.CPU1.Parked = true
+
+	const base = 0x40070000 // UART0
+	const want = 1024
+	dst := uint32(SRAMBase + 0x200)
+	dmaConfigure(c, 0, base, dst, want, dmaCtrlINCRWrit|0<<2|29<<17) // byte, DREQ_UART0_RX
+	c.Write32(dmaBase+0x450, 1)
+
+	go func() {
+		for i := range want {
+			c.SendUART(0, []byte{byte(i)})
+		}
+	}()
+	for i := 0; i < 100000 && c.dma.ch[0].active; i++ {
+		c.dma.tick()
+	}
+	if c.dma.ch[0].active {
+		t.Fatal("DMA did not drain the host UART input")
+	}
+	for i := range want {
+		if got := c.Read8(dst + uint32(i)); got != byte(i) {
+			t.Fatalf("byte %d = %#x, want %#x", i, got, byte(i))
+		}
+	}
+}
+
 // TestDMAOtherDREQs checks the SPI/UART/I2C/PWM/SHA dispatch table.
 func TestDMAOtherDREQs(t *testing.T) {
 	c := New()

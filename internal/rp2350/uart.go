@@ -308,6 +308,20 @@ func (u *uartBlock) updateInterruptsLocked(c *Chip) {
 	}
 }
 
+// hasRX reports whether a byte is ready for the receive path. DMA DREQ checks
+// run on the emulator thread while host transports push bytes from their own
+// goroutines, so the queues must be read under rxMu. It pulls from NextRx the
+// same way a UARTDR read does, so a byte source that bypasses SendUART still
+// paces a channel that never reads the data register until the request is
+// asserted.
+func (u *uartBlock) hasRX() bool {
+	u.rxMu.Lock()
+	u.pollNextRxLocked()
+	has := len(u.rx) > 0
+	u.rxMu.Unlock()
+	return has
+}
+
 // repend re-evaluates the masked UART line after an exception return.
 func (u *uartBlock) repend(c *Chip) {
 	u.rxMu.Lock()
