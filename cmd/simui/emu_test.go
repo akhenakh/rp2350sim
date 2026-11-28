@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
 
@@ -313,5 +314,20 @@ func TestRealtimePacingAndTurbo(t *testing.T) {
 	// or race-enabled runner.
 	if turbo.Speed+0.05 < paced.Speed {
 		t.Fatalf("turbo speed %.2f < paced %.2f", turbo.Speed, paced.Speed)
+	}
+}
+
+// TestResetChipClearsBoardDevices: switching to a board without GPS/CAN must
+// not leave the previous board's instances behind for the tabs to read.
+func TestResetChipClearsBoardDevices(t *testing.T) {
+	e := newTestEmu()
+	e.gpsDev = &devices.GPS{}
+	e.canBus = &devices.CANBus{}
+	e.canDev = &devices.MCP2515{}
+	e.mu.Lock()
+	e.resetChip()
+	e.mu.Unlock()
+	if e.gpsDev != nil || e.canBus != nil || e.canDev != nil {
+		t.Fatal("resetChip kept the previous board's GPS/CAN devices")
 	}
 }

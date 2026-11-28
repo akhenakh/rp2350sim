@@ -1313,6 +1313,9 @@ func (e *Emu) resetChip() {
 	e.touch = nil
 	e.imu = nil
 	e.sd = nil
+	e.gpsDev = nil
+	e.canBus = nil
+	e.canDev = nil
 	e.blPin = -1
 	if e.ch9120 != nil {
 		e.ch9120.Close()
