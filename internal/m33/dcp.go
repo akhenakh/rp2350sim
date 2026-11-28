@@ -9,9 +9,12 @@ import "math"
 // read back with MRC/MRRC. The canned sequences in hardware/dcp_canned.inc.S do
 // their own mantissa arithmetic between those steps, but the final result is
 // always one of a handful of IEEE operations, so a functional model is enough:
-// keep X/Y, compute on the normalise/read step, and return 32- or 64-bit
-// results. Intermediate mantissa reads return zero; their values are discarded
-// by the sequence before the result is read.
+// keep X/Y, compute on the instruction that loads the final operands, and
+// return 32- or 64-bit results. The normalise/read step returns X, which is how
+// the SDK's PXMD/PYMD/PEFD save and WXMD/WYMD/WEFD restore keep an in-progress
+// operation across an interrupt: the result is part of X, not a separate op
+// bit that a nested routine would overwrite. Intermediate mantissa reads return
+// zero; their values are discarded by the sequence before the result is read.
 
 // DCPFormat and DCPOp are exported for diagnostics.
 type DCPFormat = dcpFormat
@@ -117,15 +120,15 @@ func (c *CPU) dcpMCRR(hw1, hw2 uint16) {
 	case opc == 3 && crm == 0: // WXMO: double multiply operands
 		c.dcp.op = dcpMul
 		c.dcp.format = dcpDouble
-		c.dcp.engaged = true
+		c.finish()
 	case opc == 4 && crm == 0: // WXDD: double divide operands
 		c.dcp.op = dcpDiv
 		c.dcp.format = dcpDouble
-		c.dcp.engaged = true
+		c.finish()
 	case opc == 5 && crm == 0: // WXDQ: double square root
 		c.dcp.op = dcpSqrt
 		c.dcp.format = dcpDouble
-		c.dcp.engaged = true
+		c.finish()
 	case opc == 6 && crm == 0: // WXUC
 		c.dcp.x = float64(c.R[rt])
 		c.dcp.y = 0
@@ -149,15 +152,15 @@ func (c *CPU) dcpMCRR(hw1, hw2 uint16) {
 	case opc == 10 && crm == 0: // WXFM: float multiply
 		c.dcp.op = dcpMul
 		c.dcp.format = dcpFloat
-		c.dcp.engaged = true
+		c.finish()
 	case opc == 11 && crm == 0: // WXFD: float divide
 		c.dcp.op = dcpDiv
 		c.dcp.format = dcpFloat
-		c.dcp.engaged = true
+		c.finish()
 	case opc == 12 && crm == 0: // WXFQ: float square root
 		c.dcp.op = dcpSqrt
 		c.dcp.format = dcpFloat
-		c.dcp.engaged = true
+		c.finish()
 	default:
 		c.Halt("unimplemented DCP MCRR")
 	}

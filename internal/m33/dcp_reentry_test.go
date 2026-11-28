@@ -82,3 +82,41 @@ func TestDCPEngagedFlag(t *testing.T) {
 		t.Fatal("PCMP reported engaged after the final read")
 	}
 }
+
+// TestDCPPreemptionBeforeNormalise: an interrupt can preempt between WXMO and
+// NRDD. The SDK saves and restores X/Y/status, so the pending product must
+// already be represented in X, not in an op flag a nested routine overwrites.
+func TestDCPPreemptionBeforeNormalise(t *testing.T) {
+	cpu := New(newTestBus())
+	cpu.dcp.x, cpu.dcp.y = 1.5, 2.5
+	cpu.dcp.format = dcpDouble
+	cpu.dcpMCRR(0xEC51, 0x0030) // WXMO
+
+	save := func(crm uint16) (lo, hi uint32) {
+		cpu.R[0], cpu.R[1] = 0, 0
+		cpu.dcpMRRC(0xEC51, crm, true) // PXMD / PYMD / REFD
+		return cpu.R[0], cpu.R[1]
+	}
+	xl, xh := save(8)
+	yl, yh := save(9)
+	fl, fh := save(10)
+
+	// The handler clobbers the coprocessor with its own multiply.
+	cpu.dcp.x, cpu.dcp.y, cpu.dcp.op = 10, 20, dcpMul
+	cpu.dcp.format = dcpDouble
+	cpu.finish()
+
+	cpu.R[0], cpu.R[1] = xl, xh
+	cpu.dcpMCRR(0xEC51, 0x0000)
+	cpu.R[0], cpu.R[1] = yl, yh
+	cpu.dcpMCRR(0xEC51, 0x0001)
+	cpu.R[0], cpu.R[1] = fl, fh
+	cpu.dcpMCRR(0xEC51, 0x0002)
+
+	cpu.dcpCDP(0xEE80, 0x0020) // NRDD
+	cpu.R[0], cpu.R[1] = 0, 0
+	cpu.dcpMRRC(0xEC51, 0x0000, false) // RDDM
+	if got := dcpGet64(cpu); got != 3.75 {
+		t.Fatalf("outer dmul = %v, want 3.75", got)
+	}
+}
