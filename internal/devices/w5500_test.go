@@ -116,3 +116,31 @@ func TestW5500CloseLazyUDP(t *testing.T) {
 		t.Fatal("lazy UDP socket still open after closeSocket")
 	}
 }
+
+// TestW5500UDPDatagramMustFitWhole: a datagram that does not fit in the free
+// RX space is dropped entirely, not stored with a truncated header or payload.
+func TestW5500UDPDatagramMustFitWhole(t *testing.T) {
+	w, _ := newTestW5500()
+	s := w.socks[0]
+	size := w.sockRXSize(0)
+	peer := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 9}
+
+	s.rxPending = size - 4
+	s.rxWritePtr = 100
+	w.rxAppendUDP(0, []byte{1, 2}, peer)
+	if s.rxPending != size-4 || s.rxWritePtr != 100 {
+		t.Fatalf("partial datagram stored: pending=%d ptr=%d", s.rxPending, s.rxWritePtr)
+	}
+
+	// Header plus a 4-byte payload fits exactly.
+	s.rxPending = size - 12
+	s.rxWritePtr = 0
+	w.rxAppendUDP(0, []byte{0xaa, 0xbb, 0xcc, 0xdd}, peer)
+	if s.rxPending != size {
+		t.Fatalf("pending = %d, want %d", s.rxPending, size)
+	}
+	want := []byte{1, 2, 3, 4, 0, 9, 0, 4, 0xaa, 0xbb, 0xcc, 0xdd}
+	if got := w.rxMem[0][:len(want)]; string(got) != string(want) {
+		t.Fatalf("datagram = % x, want % x", got, want)
+	}
+}

@@ -742,6 +742,13 @@ func (w *W6300) udpReader(n int, gen uint64, conn *net.UDPConn) {
 // rxAppendUDP stores the WIZnet 8-byte datagram header (peer IPv4, peer port,
 // payload length) followed by the payload.
 func (w *W6300) rxAppendUDP(n int, data []byte, peer *net.UDPAddr) {
+	// The chip drops a datagram that does not fit in the free RX space as a
+	// whole. Appending the header and then stopping inside the payload (or
+	// inside the header) would corrupt the framing the driver decodes.
+	s := w.socks[n]
+	if w.sockRXSize(n)-s.rxPending < 8+len(data) {
+		return
+	}
 	var hdr [8]byte
 	if peer != nil {
 		if ip := peer.IP.To4(); ip != nil {
@@ -759,6 +766,7 @@ func (w *W6300) rxAppendUDP(n int, data []byte, peer *net.UDPAddr) {
 func (w *W6300) rxAppend(n int, data []byte) {
 	s := w.socks[n]
 	size := w.sockRXSize(n)
+	wrote := false
 	for _, b := range data {
 		if s.rxPending >= size {
 			break
@@ -766,8 +774,11 @@ func (w *W6300) rxAppend(n int, data []byte) {
 		w.rxMem[n][s.rxWritePtr%uint16(size)] = b
 		s.rxWritePtr++
 		s.rxPending++
+		wrote = true
 	}
-	s.irq |= w6IrRecv
+	if wrote {
+		s.irq |= w6IrRecv
+	}
 }
 
 func (w *W6300) closeSocket(n int) {
