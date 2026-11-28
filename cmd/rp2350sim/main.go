@@ -110,7 +110,7 @@ func newRunnerCard(c *rp2350.Chip, cs int, image, dir string) (*devices.SDCard, 
 // parseIPv4List parses a comma-separated list of dotted-quad addresses.
 func parseIPv4List(s string) ([][4]byte, error) {
 	var out [][4]byte
-	for _, part := range strings.Split(s, ",") {
+	for part := range strings.SplitSeq(s, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -1136,16 +1136,35 @@ func main() {
 	}
 
 	var bridges []*devices.UARTBridge
+	var usbBridge *devices.USBBridge
 	if *serialTCP != "" {
 		for spec := range strings.SplitSeq(*serialTCP, ",") {
-			uartStr, addr, ok := strings.Cut(spec, ":")
+			target, addr, ok := strings.Cut(spec, ":")
 			if !ok || addr == "" {
-				log.Warn("serial-tcp: bad spec", slog.String("spec", spec), slog.String("want", "uart:host:port"))
+				log.Warn("serial-tcp: bad spec", slog.String("spec", spec), slog.String("want", "uart:host:port or usb:host:port"))
 				continue
 			}
-			idx, err := strconv.Atoi(uartStr)
+			if target == "usb" {
+				if usbBridge != nil {
+					log.Warn("serial-tcp: usb bridge already configured")
+					continue
+				}
+				br := devices.NewUSBBridge(addr)
+				br.Logger = log
+				if err := br.Start(); err != nil {
+					log.Warn("serial-tcp: usb bridge failed", slog.Any("err", err))
+					continue
+				}
+				usbBridge = br
+				c.SetUSBCDC(func(b []byte) {
+					expects.console(b)
+					br.Write(b)
+				})
+				continue
+			}
+			idx, err := strconv.Atoi(target)
 			if err != nil || idx < 0 || idx > 1 {
-				log.Warn("serial-tcp: bad UART", slog.String("uart", uartStr))
+				log.Warn("serial-tcp: bad UART", slog.String("uart", target))
 				continue
 			}
 			br := devices.NewUARTBridge(c, idx, addr)
@@ -1174,6 +1193,9 @@ func main() {
 			}
 		}
 		defer func() {
+			if usbBridge != nil {
+				usbBridge.Close()
+			}
 			for _, br := range bridges {
 				br.Close()
 			}
@@ -1409,6 +1431,12 @@ func main() {
 		}
 	}
 	flushUSBLocked := func() {
+		if usbBridge != nil {
+			var buf [64]byte
+			if n := usbBridge.Read(buf[:]); n > 0 {
+				usbPending = append(usbPending, buf[:n]...)
+			}
+		}
 		for len(usbPending) > 0 && c.USBCDCReady() {
 			n := min(len(usbPending), 64)
 			c.SendUSBCDC(usbPending[:n])
