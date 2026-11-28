@@ -58,6 +58,14 @@ func (n *network) handleDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, dstPor
 		}
 		resp := dnsResponse(id, qclass, qtype, question, answer, rcode)
 		frame := n.udpFrame(n.d.cfg.MAC, server, srcIP, 53, srcPort, resp)
+		// The radio may have been closed or rebuilt while the host resolver
+		// ran; a late answer must not enter the new session.
+		n.mu.Lock()
+		done := n.done
+		n.mu.Unlock()
+		if done {
+			return
+		}
 		n.d.queueDataFrame(frame)
 	}()
 }

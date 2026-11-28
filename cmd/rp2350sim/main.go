@@ -51,14 +51,13 @@ var (
 	cywPcapFile *os.File
 )
 
-func exit(code int) {
+// shutdown releases the radio, its capture files and the CPU profile. It is
+// idempotent: exit calls it before os.Exit, and a deferred call covers the
+// normal path so the radio is closed before a capture file it writes to.
+func shutdown() {
 	if stopCPUProfile != nil {
 		stopCPUProfile()
 		stopCPUProfile = nil
-	}
-	if bleHCIFile != nil {
-		_ = bleHCIFile.Close()
-		bleHCIFile = nil
 	}
 	if cywDevice != nil {
 		cywDevice.Close()
@@ -70,6 +69,14 @@ func exit(code int) {
 			*f = nil
 		}
 	}
+	if bleHCIFile != nil {
+		_ = bleHCIFile.Close()
+		bleHCIFile = nil
+	}
+}
+
+func exit(code int) {
+	shutdown()
 	os.Exit(code)
 }
 
@@ -171,6 +178,9 @@ func (e *expectSet) missing() []string {
 }
 
 func main() {
+	// Registered first so it runs after the plugin and bridge cleanup defers:
+	// the radio must be closed before the capture files it writes to.
+	defer shutdown()
 	var (
 		path         = flag.String("fw", "", "firmware file (.uf2, .elf or .bin)")
 		steps        = flag.Uint64("steps", 50_000_000, "maximum cycles to execute")
@@ -581,7 +591,6 @@ func main() {
 				exit(1)
 			}
 			cywHCIFile = f
-			defer func() { _ = f.Close() }()
 		}
 		cfg := cyw43439.Config{
 			Logger:   log,
@@ -613,7 +622,6 @@ func main() {
 				log.Error("cyw43439 pcap", slog.Any("err", err))
 				exit(1)
 			}
-			defer func() { _ = f.Close() }()
 		}
 	}
 	if *bootsel {
