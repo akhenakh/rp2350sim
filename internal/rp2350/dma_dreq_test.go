@@ -140,9 +140,10 @@ func TestDMAOtherDREQs(t *testing.T) {
 		t.Fatal("PWM wrap DREQ did not pulse")
 	}
 	c.pwm.tick()
-	if c.dma.dreq(0) {
-		t.Fatal("PWM wrap DREQ survived its cycle")
+	if !c.dma.dreq(0) {
+		t.Fatal("PWM wrap DREQ credit did not survive the pulse cycle")
 	}
+	c.dma.dreqCount[0] = 0 // spend it before checking the next source
 
 	setTreq(54) // SHA256
 	if !c.dma.dreq(0) {
@@ -151,5 +152,43 @@ func TestDMAOtherDREQs(t *testing.T) {
 	c.sha.ready = false
 	if c.dma.dreq(0) {
 		t.Fatal("SHA256 ready while busy")
+	}
+}
+
+// TestDMASimultaneousPWMWrapCredits: two channels paced by different PWM
+// slices that wrap in the same cycle must both transfer. The DMA issues one
+// element per cycle, so the second wrap's one-cycle pulse has to stay in the
+// channel's DREQ credit counter instead of being cleared with the PWM tick.
+func TestDMASimultaneousPWMWrapCredits(t *testing.T) {
+	c := New()
+	c.CPU0.Parked = true
+	c.CPU1.Parked = true
+
+	// TOP=0 makes both slices wrap on their first enabled clock.
+	c.Write32(pwmBase+0x10, 0)
+	c.Write32(pwmBase+pwmStride+0x10, 0)
+	c.Write32(pwmBase, pwmCSREN)
+	c.Write32(pwmBase+pwmStride, pwmCSREN)
+
+	c.Write32(SRAMBase, 0x11)
+	c.Write32(SRAMBase+0x100, 0x22)
+	dmaConfigure(c, 0, SRAMBase, SRAMBase+0x200, 1, 0<<2|32<<17)
+	dmaConfigure(c, 1, SRAMBase+0x100, SRAMBase+0x300, 1, 0<<2|33<<17)
+	c.Write32(dmaBase+0x450, 3)
+
+	c.pwm.tick() // both slices wrap in this cycle
+	if !c.dma.dreq(0) || !c.dma.dreq(1) {
+		t.Fatalf("wrap credits missing: ch0=%v ch1=%v", c.dma.dreq(0), c.dma.dreq(1))
+	}
+	c.dma.tick()
+	c.dma.tick()
+	if c.dma.ch[0].active || c.dma.ch[1].active {
+		t.Fatalf("channels still busy: ch0=%v ch1=%v", c.dma.ch[0].active, c.dma.ch[1].active)
+	}
+	if got := c.Read8(SRAMBase + 0x200); got != 0x11 {
+		t.Fatalf("ch0 wrote %#x", got)
+	}
+	if got := c.Read8(SRAMBase + 0x300); got != 0x22 {
+		t.Fatalf("ch1 wrote %#x", got)
 	}
 }

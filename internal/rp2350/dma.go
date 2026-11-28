@@ -21,6 +21,12 @@ type dmaBlock struct {
 	// count; software reloading TRANS_COUNT starts it.
 	chainPending uint16
 	abort        uint16
+	// dreqCount is the per-channel DREQ credit counter. RP2350 DREQ is
+	// credit-based: a one-cycle peripheral pulse increments a saturating
+	// six-bit counter and a transfer consumes one. Level-style requests are
+	// still evaluated from peripheral state, so the counter only serves the
+	// pulse-paced sources (PWM wrap).
+	dreqCount [16]uint8
 }
 
 type dmaChannel struct {
@@ -297,6 +303,7 @@ func (d *dmaBlock) reset() {
 	d.intf = 0
 	d.chainPending = 0
 	d.abort = 0
+	clear(d.dreqCount[:])
 	d.syncIRQ()
 }
 
@@ -402,6 +409,24 @@ func (d *dmaBlock) tick() {
 	}
 }
 
+// pulseDREQ counts one assertion of treq for every channel configured for it.
+// A one-cycle pulse must not be lost when the arbiter services another channel
+// in that cycle: RP2350 keeps a saturating six-bit DREQ counter per channel
+// (datasheet 12.6.4.2).
+func (d *dmaBlock) pulseDREQ(treq int) {
+	if treq < 32 || treq >= 44 {
+		return
+	}
+	for ch := range d.ch {
+		if int((d.ch[ch].ctrl>>17)&0x3F) != treq {
+			continue
+		}
+		if d.dreqCount[ch] < 63 {
+			d.dreqCount[ch]++
+		}
+	}
+}
+
 // dreq reports whether the channel's selected TREQ/peripheral DREQ is
 // asserted. Unmodelled requests stay ready, which preserves the previous
 // one-transfer-per-cycle pace for them.
@@ -438,8 +463,8 @@ func (d *dmaBlock) dreq(ch int) bool {
 			return true
 		}
 		return u.hasRX()
-	case treq < 44: // PWM wrap pulse
-		return c.pwm != nil && c.pwm.dreq(treq-32)
+	case treq < 44: // PWM wrap credit: a pulse is counted, not sampled.
+		return d.dreqCount[ch] > 0
 	case treq < 48: // I2C0/1 TX then RX
 		i := c.i2c[(treq-44)/2]
 		if i == nil {
@@ -493,6 +518,9 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 		d.chip.writeDMA16(ch.write, uint16(value))
 	default:
 		d.chip.Write32(ch.write, value)
+	}
+	if treq := int((ch.ctrl >> 17) & 0x3F); treq >= 32 && treq < 44 && d.dreqCount[n] > 0 {
+		d.dreqCount[n]--
 	}
 	ch.read = dmaAddress(ch.read, ch.readBase, ch.ctrl, true, size)
 	ch.write = dmaAddress(ch.write, ch.writeBase, ch.ctrl, false, size)
