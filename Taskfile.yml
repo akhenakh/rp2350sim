@@ -41,6 +41,12 @@ tasks:
     cmds:
       - go test ./...
 
+  test:drivers:
+    desc: Run the standalone driver module tests
+    cmds:
+      - cd drivers/w6300 && go test ./...
+      - cd drivers/ch9120 && go test ./...
+
   test:js:
     desc: Run the browser plugin backend tests under Node's native WebAssembly engine
     cmds:
@@ -135,7 +141,7 @@ tasks:
     deps: [lint, ci:test, ci:smoke]
 
   ci:test:
-    deps: [test, test:js, test:simui, test:qemu]
+    deps: [test, test:drivers, test:js, test:simui, test:qemu]
 
   ci:smoke:
     deps: [ci:smoke:builds]

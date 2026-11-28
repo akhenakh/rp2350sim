@@ -421,6 +421,15 @@ func (d *Device) waitForData(sock *socket, deadline time.Time) (int, error) {
 			return int(received), nil
 		}
 
+		// Sn_IR.DISCON is one-shot and a completed SEND acknowledges it, so
+		// the socket status is the durable close signal. Without this check a
+		// Recv after that acknowledgement waits for the deadline.
+		switch d.sockStatus(sock.sockn) {
+		case sockStatusCloseWait, sockStatusClosed:
+			sock.setClosed(true)
+			return 0, net.ErrClosed
+		}
+
 		irq := d.irqPoll(sock.sockn, sockIntReceive|sockIntDisconnect, deadline)
 		switch {
 		case irq == sockIntUnknown:
