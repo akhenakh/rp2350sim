@@ -586,7 +586,8 @@ written verbatim.
 | `persist` | path | none | backing file for fuses written at runtime |
 
 Each inline row has `row` and exactly one of `data` (16 bits) or `raw` (24
-bits). Inline rows override a row from the file.
+bits). Inline rows override a row from the file; an existing persist file
+overrides both, because it is the device's current fuse state.
 
 ```yaml
 boards:
@@ -599,10 +600,10 @@ boards:
       persist: ../build/otp-ds-poe.json
 ```
 
-`persist` is read on startup and wins over `file`; it does not have to exist
-yet, and when it does `file` is not read. After a fuse or lock change the UI
-writes the whole array there, so a firmware provisioning flow survives closing
-the window. `--otp PATH` on
+`persist` is read on startup and wins over `file` and the inline `rows`; it
+does not have to exist yet, and when it does `file` is not read. After a fuse
+or lock change the UI writes the whole array there, so a firmware provisioning
+flow survives closing the window. `--otp PATH` on
 `rp2350sim-ui` overrides `file` for the session and disables `persist`, so
 alternate device images are not mixed.
 

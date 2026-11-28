@@ -107,3 +107,28 @@ func TestOTPPersistWritesRows(t *testing.T) {
 		t.Fatalf("persisted burned row = %#x", got)
 	}
 }
+
+// TestOTPPersistWinsOverInlineRows: a row the firmware changed and that the
+// persist file recorded must not be reset to the board's inline seed when the
+// board is selected again.
+func TestOTPPersistWinsOverInlineRows(t *testing.T) {
+	persist := filepath.Join(t.TempDir(), "otp.json")
+	c := rp2350.New()
+	c.SetOTPRow(0x400, 0x123456)
+	if err := otpfile.Save(c, persist); err != nil {
+		t.Fatal(err)
+	}
+	data := uint32(0xfa1a)
+	b := &BoardDef{ID: "otp", OTP: &OTPDevice{
+		Persist: persist,
+		Rows:    []OTPRowDef{{Row: 0x400, Data: &data}},
+	}}
+	if err := prepareOTP(b.OTP, ""); err != nil {
+		t.Fatal(err)
+	}
+	e := newTestEmu()
+	e.SetBoard(b)
+	if got := e.chip.OTPRow(0x400); got != 0x123456 {
+		t.Fatalf("persisted row = %#x, want 0x123456", got)
+	}
+}

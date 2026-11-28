@@ -168,8 +168,8 @@ Wi-Fi clock demo and the Wi-Fi/UART tabs show it end to end. See the
   persist}` and `rp2350sim-ui --otp PATH`; the CLI and UI share
   `internal/otpfile`. A selected board seeds a fresh array, while Reset, Load
   and `--watch` keep programmed rows. A firmware fuse or lock change writes
-  the persist file, which wins over `file` on the next start. The OTP tab
-  names the seed source and opens its page, so an unmodified production
+  the persist file, which wins over `file` and inline rows on the next start.
+  The OTP tab names the seed source and opens its page, so an unmodified production
   firmware boots with its factory-burned key.
 
 ## v0.5 highlights

@@ -1263,8 +1263,9 @@ func LoadBoards() ([]BoardDef, error) {
 }
 
 // prepareOTP resolves the seed and persistence paths and validates the rows
-// at board load. A persist file that already exists wins over file; inline
-// rows are merged last. A persist target does not have to exist yet.
+// at board load. A persist file that already exists owns the device state and
+// wins over the board's inline rows; inline rows win over `file`. A persist
+// target does not have to exist yet.
 func prepareOTP(o *OTPDevice, baseDir string) error {
 	origFile, origPersist := o.File, o.Persist
 	resolve := func(p string) string {
@@ -1311,7 +1312,13 @@ func prepareOTP(o *OTPDevice, baseDir string) error {
 		}
 		inline = append(inline, row)
 	}
-	rows = otpfile.Merge(rows, inline)
+	if persistUsed {
+		// The persist file is the device's current fuse state: a firmware
+		// write must not be undone by the board's factory seed on restart.
+		rows = otpfile.Merge(inline, rows)
+	} else {
+		rows = otpfile.Merge(rows, inline)
+	}
 	switch {
 	case source == "" && o.Persist != "":
 		source = origPersist + " (new)"
