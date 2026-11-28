@@ -217,3 +217,20 @@ func TestAttachUARTDevice(t *testing.T) {
 		t.Fatalf("UART RX = %#x, want 'k'", got)
 	}
 }
+
+// TestUARTDeviceResetWithChip: an attached device model is reset by Chip.Reset,
+// so a watchdog or ROM reboot cannot leave stale plugin state behind.
+func TestUARTDeviceResetWithChip(t *testing.T) {
+	c := New()
+	dev := &resetCountingUART{}
+	c.AttachUART(0, dev)
+	c.Reset()
+	if dev.resets != 1 {
+		t.Fatalf("device resets = %d, want 1", dev.resets)
+	}
+}
+
+type resetCountingUART struct{ resets int }
+
+func (d *resetCountingUART) TX(byte) {}
+func (d *resetCountingUART) Reset()  { d.resets++ }

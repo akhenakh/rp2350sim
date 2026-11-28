@@ -89,6 +89,11 @@ func (u *uartBlock) reset() {
 		u.block.regs[0x34/4] = 0x12
 	}
 	u.rxMu.Unlock()
+	// An attached device (a plugin serial target) owns buffered state that a
+	// watchdog or ROM reboot must discard with the FIFOs.
+	if u.dev != nil {
+		u.dev.Reset()
+	}
 	u.chip.ClearPendingIRQ(u.irq)
 }
 
