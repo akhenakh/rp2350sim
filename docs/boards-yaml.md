@@ -229,15 +229,57 @@ use the same controller.
 
 ## `wifi`
 
-The Pico 2 W virtual Wi-Fi netdev. It uses the same host-backed serial protocol
-as the CH9120; the CYW43439 radio and Bluetooth are not emulated.
+The CYW43439 gSPI radio (`kind: cyw43439`, default) or the CH9120 UART netdev
+(`kind: ch9120`). The CYW43439 is modelled at its host pins, so the stock
+`soypat/cyw43439` driver runs; the CH9120 uses the host-backed serial protocol
+and gives TinyGo `net` socket offload.
 
 | field | type | default | meaning |
 |---|---|---|---|
-| `uart` | 0 \| 1 | required | transport UART |
-| `cfg0` | GPIO | required | configuration pin |
-| `rst` | GPIO | required | reset |
-| `tcpcs` | GPIO | required | TCP chip select |
+| `kind` | string | `ch9120` | `cyw43439` or `ch9120` |
+| `reg_on` | GPIO | required for cyw43439 | CYW43439 `WL_REG_ON` |
+| `data` | GPIO | required for cyw43439 | CYW43439 `WL_D` |
+| `cs` | GPIO | required for cyw43439 | CYW43439 `WL_CS` |
+| `clk` | GPIO | required for cyw43439 | CYW43439 `WL_CLK` |
+| `mac` | MAC | `02:11:22:33:44:55` | station MAC |
+| `ssid` | string | any | accepted SSID |
+| `password` | string | any | passphrase |
+| `hosts` | map | none | DNS answers: `name: address` or `name: [addr, …]` |
+| `dns` | list | `10.0.2.3` | DHCP option 6 servers; the first is the default |
+| `dns_rotate` | bool | false | rotate configured answers per query |
+| `dns_faults` | map | none | per-server `drop`, `servfail`, `nxdomain` or `{delay: 2s}` |
+| `no_hairpin` | bool | false | drop frames sent to the AP MAC for another on-link host |
+| `ntp_passthrough` | bool | false | NAT UDP/123 to the real server instead of answering |
+| `no_net` | bool | false | radio control only |
+| `uart`, `cfg0`, `rst`, `tcpcs` | GPIO | required for CH9120 | transport and pins |
+
+The virtual AP answers DHCP, ARP, DNS and NTP. Every A/AAAA record the host
+resolver (or a `hosts` list) returns is included, in order; a `hosts` list is a
+round-robin pool when `dns_rotate` is set. DNS servers other than the gateway
+get their own ARP MAC; with `no_hairpin` a stack that sends all on-link traffic
+to the gateway MAC cannot reach them, while one that ARPs first can. Use
+`dns_faults: {10.0.2.4: drop}` to test resolver timeouts and fallbacks.
+
+```yaml
+wifi:
+  kind: cyw43439
+  reg_on: 36
+  data: 37
+  cs: 38
+  clk: 39
+  mac: 02:44:53:00:00:02
+  ssid: rp2350sim
+  password: password
+  hosts:
+    app.lan: 10.0.2.2
+    pool.test: [10.0.2.10, 10.0.2.11]
+  dns: [10.0.2.4, 10.0.2.3]
+  dns_faults:
+    10.0.2.4: drop
+  no_hairpin: true
+```
+
+The CH9120 form keeps the old fields:
 
 ```yaml
 wifi:

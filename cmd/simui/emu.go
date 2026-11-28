@@ -1419,7 +1419,7 @@ func (e *Emu) resetChip() {
 					MAC:      mac,
 					SSID:     w.SSID,
 					Password: w.Pass,
-					Network:  &cyw43439.NetConfig{Hosts: w.Hosts, Disable: w.NoNet, NetLogger: logEth},
+					Network:  &cyw43439.NetConfig{Hosts: w.HostIPs, DNSIPs: w.DNSIPs, DNSRotate: w.DNSRotate, DNSFaults: w.DNSFaultMap, NoHairpin: w.NoHairpin, NTPPassthrough: w.NTPPassthrough, Disable: w.NoNet, NetLogger: logEth},
 					Capture:  true,
 					BLE:      true,
 				})

@@ -107,6 +107,29 @@ func newRunnerCard(c *rp2350.Chip, cs int, image, dir string) (*devices.SDCard, 
 	return devices.NewSDCard(c, cs, image, dir)
 }
 
+// parseIPv4List parses a comma-separated list of dotted-quad addresses.
+func parseIPv4List(s string) ([][4]byte, error) {
+	var out [][4]byte
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		ip := net.ParseIP(part)
+		v4 := ip.To4()
+		if v4 == nil {
+			return nil, fmt.Errorf("%q is not an IPv4 address", part)
+		}
+		var a [4]byte
+		copy(a[:], v4)
+		out = append(out, a)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no addresses in %q", s)
+	}
+	return out, nil
+}
+
 // regAttrs describes a core's register set for break and trace records.
 func regAttrs(cpu *m33.CPU) []any {
 	attrs := make([]any, 0, 16)
@@ -318,13 +341,44 @@ func main() {
 		ultrasonicSpecs = append(ultrasonicSpecs, v)
 		return nil
 	})
-	cywHosts := map[string]string{}
-	flag.Func("cyw43439-host", "CYW43439 DNS host entry NAME=IP (repeatable)", func(v string) error {
-		name, ip, ok := strings.Cut(v, "=")
-		if !ok || name == "" || net.ParseIP(ip) == nil {
+	cywHosts := map[string][]net.IP{}
+	flag.Func("cyw43439-host", "CYW43439 DNS host entry NAME=IP (repeatable; repeat a name for several records)", func(v string) error {
+		name, addr, ok := strings.Cut(v, "=")
+		ip := net.ParseIP(addr)
+		if !ok || name == "" || ip == nil {
 			return fmt.Errorf("want NAME=IP, got %q", v)
 		}
-		cywHosts[name] = ip
+		cywHosts[name] = append(cywHosts[name], ip)
+		return nil
+	})
+	cywDNSRotate := flag.Bool("cyw43439-dns-rotate", false, "rotate configured CYW43439 DNS answers per query")
+	cywDNS := flag.String("cyw43439-dns", "", "CYW43439 DHCP DNS server list (comma separated; the first is the default)")
+	cywNoHairpin := flag.Bool("cyw43439-no-hairpin", false, "drop CYW43439 frames sent to the AP MAC for another on-link host")
+	cywNTPPassthrough := flag.Bool("cyw43439-ntp-passthrough", false, "NAT CYW43439 UDP/123 to the real server instead of answering locally")
+	cywFaults := map[[4]byte]cyw43439.DNSFault{}
+	flag.Func("cyw43439-dns-fault", "CYW43439 DNS fault: ADDR=drop|servfail|nxdomain|delay:DURATION (repeatable)", func(v string) error {
+		addr, spec, ok := strings.Cut(v, "=")
+		v4 := net.ParseIP(addr).To4()
+		if !ok || v4 == nil {
+			return fmt.Errorf("want ADDR=MODE, got %q", v)
+		}
+		var a [4]byte
+		copy(a[:], v4)
+		mode, value, _ := strings.Cut(spec, ":")
+		fault := cyw43439.DNSFault{Mode: mode}
+		switch mode {
+		case "drop", "servfail", "nxdomain":
+		case "delay", "":
+			d, err := time.ParseDuration(value)
+			if err != nil {
+				return fmt.Errorf("delay fault needs a duration, got %q", spec)
+			}
+			fault.Mode = "delay"
+			fault.Delay = d
+		default:
+			return fmt.Errorf("unknown DNS fault %q", mode)
+		}
+		cywFaults[a] = fault
 		return nil
 	})
 	var gpsSpec string
@@ -601,10 +655,18 @@ func main() {
 			MAC:      macArr,
 			SSID:     *cywSSID,
 			Password: *cywPass,
-			Network:  &cyw43439.NetConfig{Hosts: cywHosts, Disable: *cywNoNet, NetLogger: log},
+			Network:  &cyw43439.NetConfig{Hosts: cywHosts, DNSRotate: *cywDNSRotate, DNSFaults: cywFaults, NoHairpin: *cywNoHairpin, NTPPassthrough: *cywNTPPassthrough, Disable: *cywNoNet, NetLogger: log},
 			BLE:      !*cywNoBLE,
 			BLEAddr:  bleArr,
 			BLESeed:  *cywBLESeed,
+		}
+		if *cywDNS != "" {
+			servers, err := parseIPv4List(*cywDNS)
+			if err != nil {
+				log.Error("cyw43439 dns", slog.Any("err", err))
+				exit(2)
+			}
+			cfg.Network.DNSIPs = servers
 		}
 		if cywHCIFile != nil {
 			cfg.HCILog = cywHCIFile

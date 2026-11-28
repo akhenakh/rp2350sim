@@ -88,7 +88,11 @@ func (n *network) handleDHCP(srcIP [4]byte, srcPort uint16, dstIP [4]byte, dstPo
 	put(51, 0, 0x01, 0x51, 0x80) // 86400 s
 	put(1, maskBytes(n.cfg.Prefix)...)
 	put(3, n.cfg.GatewayIP[:]...)
-	put(6, n.cfg.DNSIP[:]...)
+	dns := make([]byte, 0, 4*len(n.cfg.DNSIPs))
+	for _, ip := range n.cfg.DNSIPs {
+		dns = append(dns, ip[:]...)
+	}
+	put(6, dns...)
 	put(15, []byte("lan")...)
 	reply[off] = 255
 

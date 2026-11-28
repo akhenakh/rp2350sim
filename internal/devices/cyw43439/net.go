@@ -3,6 +3,7 @@
 package cyw43439
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -45,7 +46,10 @@ type network struct {
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
 	socks  []*natSocket
-	done   bool
+	dnsRot map[string]int
+	// pendingDNS holds queries waiting on a delay fault.
+	pendingDNS []pendingDNS
+	done       bool
 }
 
 // natSocket is one guest TCP/UDP flow as the Wi-Fi tab shows it.
@@ -109,6 +113,7 @@ func subnetOf(ip [4]byte, prefix int) tcpip.Subnet {
 
 func (n *network) tick(micros uint64) {
 	n.clk.advance(time.Duration(micros) * time.Microsecond)
+	n.drainDelayedDNS(micros)
 	n.pollOutbound()
 }
 
@@ -205,11 +210,27 @@ func (n *network) handleFrame(frame []byte) {
 		if len(ip) < 20 || ip[0]>>4 != 4 || int(ip[0]&0xf)*4 > len(ip) {
 			return
 		}
+		if n.hairpinDropped(frame[:6], ip) {
+			return
+		}
 		if ip[9] == udpProto && n.handleUDPFrame(ip) {
 			return
 		}
 		n.inject(ip)
 	}
+}
+
+// hairpinDropped reports a unicast frame sent to the AP's MAC for another
+// on-link host when the bridge does not hairpin. The host is still reachable
+// by its own MAC, which a correct stack learns with ARP.
+func (n *network) hairpinDropped(dstMAC, ip []byte) bool {
+	if !n.cfg.NoHairpin || !bytes.Equal(dstMAC, n.cfg.APMAC[:]) {
+		return false
+	}
+	var dst [4]byte
+	copy(dst[:], ip[16:20])
+	_, onLink := n.cfg.LanMACs[dst]
+	return onLink
 }
 
 func (n *network) inject(ip []byte) {
@@ -241,8 +262,8 @@ func (n *network) pollOutbound() {
 	}
 }
 
-// handleARP answers neighbor requests for the gateway/DNS addresses (and any
-// other on-link address) with the virtual AP's MAC.
+// handleARP answers neighbor requests for the gateway, the DNS servers and
+// any other on-link host with the owner's MAC.
 func (n *network) handleARP(frame []byte, src [6]byte) {
 	p := frame[14:]
 	if len(p) < 28 || binary.BigEndian.Uint16(p[6:]) != 1 { // request
@@ -255,19 +276,23 @@ func (n *network) handleARP(frame []byte, src [6]byte) {
 	if target == n.cfg.GuestIP {
 		return
 	}
+	mac := n.cfg.APMAC
+	if m, ok := n.cfg.LanMACs[target]; ok {
+		mac = m
+	}
 	var reply [28]byte
 	binary.BigEndian.PutUint16(reply[0:], 1)      // htype
 	binary.BigEndian.PutUint16(reply[2:], 0x0800) // ptype
 	reply[4] = 6
 	reply[5] = 4
 	binary.BigEndian.PutUint16(reply[6:], 2) // reply
-	copy(reply[8:14], n.cfg.APMAC[:])
+	copy(reply[8:14], mac[:])
 	copy(reply[14:18], target[:])
 	copy(reply[18:24], src[:])
 	copy(reply[24:28], p[14:18])
 	out := make([]byte, 14+len(reply))
 	copy(out[0:6], src[:])
-	copy(out[6:12], n.cfg.APMAC[:])
+	copy(out[6:12], mac[:])
 	out[12] = 0x08
 	out[13] = 0x06
 	copy(out[14:], reply[:])
@@ -304,6 +329,9 @@ func (n *network) handleUDPFrame(ip []byte) bool {
 		n.handleDNS(srcIP, srcPort, dstIP, dstPort, payload)
 		return true
 	case 123:
+		if n.cfg.NTPPassthrough {
+			return false // gVisor NATs it to the real server
+		}
 		n.handleNTP(srcIP, srcPort, dstIP, dstPort, payload)
 		return true
 	}
@@ -676,14 +704,9 @@ func (c *vclock) advance(to time.Duration) {
 	}
 }
 
-// resolveHost resolves a DNS name through the board hosts map and then the
-// host resolver.
+// resolveHost resolves a DNS name through the host resolver. Configured hosts
+// never reach it; handleDNS answers those from the board map.
 func (n *network) resolveHost(name string) []net.IP {
-	if v, ok := n.cfg.Hosts[name]; ok {
-		if ip := net.ParseIP(v); ip != nil {
-			return []net.IP{ip}
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", name)

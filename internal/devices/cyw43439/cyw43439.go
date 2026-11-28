@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
@@ -62,16 +64,35 @@ type NetConfig struct {
 	GuestIP   [4]byte
 	GatewayIP [4]byte
 	DNSIP     [4]byte
-	Prefix    int
-	APMAC     [6]byte
-	// Hosts maps a DNS name to an address (IPv4 or IPv6 literal). Names not in
-	// the map are resolved by the host resolver.
-	Hosts map[string]string
+	// DNSIPs is the DHCP option 6 list. Empty uses DNSIP alone; DNSIP defaults
+	// to the first entry.
+	DNSIPs [][4]byte
+	Prefix int
+	APMAC  [6]byte
+	// Hosts maps a DNS name to one or more addresses (IPv4 or IPv6 literals).
+	// Names not in the map are resolved by the host resolver.
+	Hosts map[string][]net.IP
+	// DNSRotate rotates a configured name's answers by one on each query, the
+	// way a round-robin pool answers.
+	DNSRotate bool
+	// DNSFaults injects a per-server resolver failure (drop, servfail,
+	// nxdomain or delay) so firmware timeouts and fallbacks can be tested.
+	DNSFaults map[[4]byte]DNSFault
+	// NoHairpin models a wireless-to-wireless bridge that does not reflect a
+	// frame back onto the same subnet: a unicast frame sent to the AP's MAC
+	// for another on-link host is dropped, while the host's own MAC works.
+	NoHairpin bool
+	// LanMACs maps an on-link host to the MAC it answers ARP with. defaults
+	// fills it for DNS servers that are not the gateway.
+	LanMACs map[[4]byte][6]byte
 	// NetLogger receives user-facing DHCP, DNS and NAT socket events for the
 	// Wi-Fi panel. Nil discards them.
 	NetLogger *slog.Logger
 	// Disable turns off the gVisor data path (radio control only).
 	Disable bool
+	// NTPPassthrough sends UDP/123 through the gVisor NAT to the real server
+	// instead of answering locally.
+	NTPPassthrough bool
 }
 
 func (n *NetConfig) defaults() {
@@ -81,8 +102,14 @@ func (n *NetConfig) defaults() {
 	if n.GatewayIP == ([4]byte{}) {
 		n.GatewayIP = [4]byte{10, 0, 2, 2}
 	}
+	if n.DNSIP == ([4]byte{}) && len(n.DNSIPs) > 0 {
+		n.DNSIP = n.DNSIPs[0]
+	}
 	if n.DNSIP == ([4]byte{}) {
 		n.DNSIP = [4]byte{10, 0, 2, 3}
+	}
+	if len(n.DNSIPs) == 0 {
+		n.DNSIPs = [][4]byte{n.DNSIP}
 	}
 	if n.Prefix == 0 {
 		n.Prefix = 24
@@ -90,6 +117,35 @@ func (n *NetConfig) defaults() {
 	if n.APMAC == ([6]byte{}) {
 		n.APMAC = [6]byte{0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee}
 	}
+	if n.LanMACs == nil {
+		n.LanMACs = map[[4]byte][6]byte{}
+	}
+	for _, ip := range n.DNSIPs {
+		if ip == n.GatewayIP || ip == n.GuestIP {
+			continue
+		}
+		if _, ok := n.LanMACs[ip]; !ok {
+			n.LanMACs[ip] = hostMAC(ip)
+		}
+	}
+}
+
+// hostMAC derives a stable locally administered MAC for an on-link host. It is
+// not the AP's MAC, so a stack that ARPs for the host sees a different answer
+// than for the gateway.
+func hostMAC(ip [4]byte) [6]byte {
+	h := uint32(2166136261)
+	for _, b := range ip {
+		h = (h ^ uint32(b)) * 16777619
+	}
+	return [6]byte{0x02, 0x4c, 0x41, byte(h >> 16), byte(h >> 8), byte(h)}
+}
+
+// DNSFault injects a DNS server failure for tests. Mode is "drop" (no reply),
+// "servfail", "nxdomain" or "delay" (answer after Delay of virtual time).
+type DNSFault struct {
+	Mode  string
+	Delay time.Duration
 }
 
 // dataPath is the host-side network behind the radio (gVisor on desktop, a

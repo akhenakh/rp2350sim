@@ -172,7 +172,12 @@ every UI board to its flags and demo firmware. The flags are:
 | `-cyw43439-ssid NAME` | virtual AP SSID; empty accepts any network |
 | `-cyw43439-password PASS` | virtual AP passphrase |
 | `-cyw43439-mac ADDR` | station MAC (default `02:11:22:33:44:55`) |
-| `-cyw43439-host NAME=IP` | DNS entry for the virtual AP (repeatable) |
+| `-cyw43439-host NAME=IP` | DNS entry for the virtual AP (repeatable; repeat a name for several records) |
+| `-cyw43439-dns LIST` | DHCP option 6 servers, comma separated (first is the default) |
+| `-cyw43439-dns-rotate` | rotate configured DNS answers per query |
+| `-cyw43439-dns-fault ADDR=MODE` | per-server `drop`, `servfail`, `nxdomain` or `delay:DURATION` (repeatable) |
+| `-cyw43439-no-hairpin` | drop frames sent to the AP MAC for another on-link host |
+| `-cyw43439-ntp-passthrough` | NAT UDP/123 to the real server instead of answering locally |
 | `-cyw43439-no-net` | disable the DHCP/DNS/NAT data path |
 | `-cyw43439-pcap PATH` | write CYW43439 Ethernet frames to a pcapng file |
 | `-cyw43439-no-ble` | disable the Bluetooth shared-bus model |
@@ -370,6 +375,16 @@ virtual, so the headless process can finish its budget before a person gets
 around to connecting. Use the UI's `task ui:serial` for an interactive session.
 The listener and client survive firmware resets in the UI; the headless runner
 is one process.
+
+`usb:host:port` bridges the USB CDC console instead, for a bench build whose
+only cable is USB:
+
+```sh
+rp2350sim -fw fw.elf -seconds 30 -serial-tcp usb:127.0.0.1:0
+```
+
+Firmware console output goes to stdout and the client; client bytes enter the
+CDC OUT endpoint through the emulated host's flow control.
 
 ### I2C/SPI devices over TCP
 

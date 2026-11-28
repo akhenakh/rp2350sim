@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/devices"
+	"github.com/akhenakh/rp2350sim/internal/devices/cyw43439"
 	"github.com/akhenakh/rp2350sim/internal/otpfile"
 	"gopkg.in/yaml.v3"
 )
@@ -209,15 +211,79 @@ type WifiDevice struct {
 	TCPCS int `yaml:"tcpcs"`
 
 	// CYW43439 gSPI wiring.
-	RegOn int               `yaml:"reg_on"`
-	Data  int               `yaml:"data"`
-	CS    int               `yaml:"cs"`
-	CLK   int               `yaml:"clk"`
-	MAC   string            `yaml:"mac"`
-	SSID  string            `yaml:"ssid"`
-	Pass  string            `yaml:"password"`
-	Hosts map[string]string `yaml:"hosts"`
-	NoNet bool              `yaml:"no_net"`
+	RegOn int      `yaml:"reg_on"`
+	Data  int      `yaml:"data"`
+	CS    int      `yaml:"cs"`
+	CLK   int      `yaml:"clk"`
+	MAC   string   `yaml:"mac"`
+	SSID  string   `yaml:"ssid"`
+	Pass  string   `yaml:"password"`
+	Hosts HostDefs `yaml:"hosts"`
+	// DNS is the DHCP option 6 server list; the first is the default.
+	DNS []string `yaml:"dns"`
+	// DNSFaults injects a per-server failure: a mode string, or {mode, delay}.
+	DNSFaults map[string]DNSFaultDef `yaml:"dns_faults"`
+	// DNSIPs, DNSFaultMap and HostIPs are parsed and validated at board load.
+	DNSIPs         [][4]byte                     `yaml:"-"`
+	DNSFaultMap    map[[4]byte]cyw43439.DNSFault `yaml:"-"`
+	HostIPs        map[string][]net.IP           `yaml:"-"`
+	DNSRotate      bool                          `yaml:"dns_rotate"`
+	NoNet          bool                          `yaml:"no_net"`
+	NoHairpin      bool                          `yaml:"no_hairpin"`
+	NTPPassthrough bool                          `yaml:"ntp_passthrough"`
+}
+
+// HostDefs maps a DNS name to a literal address or a list of them in
+// boards.yaml. A list is a round-robin pool when dns_rotate is enabled.
+type HostDefs map[string][]string
+
+func (h *HostDefs) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("hosts must be a mapping of name to address or list")
+	}
+	out := make(HostDefs, len(value.Content)/2)
+	for i := 0; i+1 < len(value.Content); i += 2 {
+		name := value.Content[i].Value
+		v := value.Content[i+1]
+		var addrs []string
+		switch v.Kind {
+		case yaml.ScalarNode:
+			addrs = []string{v.Value}
+		case yaml.SequenceNode:
+			for _, node := range v.Content {
+				if node.Kind != yaml.ScalarNode {
+					return fmt.Errorf("hosts: %s: want an address or a list of addresses", name)
+				}
+				addrs = append(addrs, node.Value)
+			}
+		default:
+			return fmt.Errorf("hosts: %s: want an address or a list of addresses", name)
+		}
+		out[name] = addrs
+	}
+	*h = out
+	return nil
+}
+
+// DNSFaultDef is one dns_faults entry: a mode string ("drop", "servfail",
+// "nxdomain") or a mapping with mode and delay.
+type DNSFaultDef struct {
+	Mode  string `yaml:"mode"`
+	Delay string `yaml:"delay"`
+}
+
+func (f *DNSFaultDef) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		f.Mode = value.Value
+		return nil
+	}
+	type raw DNSFaultDef
+	var r raw
+	if err := value.Decode(&r); err != nil {
+		return err
+	}
+	*f = DNSFaultDef(r)
+	return nil
 }
 
 func parseMAC(s string) ([6]byte, error) {
@@ -953,6 +1019,60 @@ func LoadBoards() ([]BoardDef, error) {
 				}
 				if _, err := parseMAC(w.MAC); err != nil {
 					return nil, fmt.Errorf("boards: %s: cyw43439 mac: %w", b.ID, err)
+				}
+				if len(w.Hosts) > 0 {
+					parsed := make(map[string][]net.IP, len(w.Hosts))
+					for name, addrs := range w.Hosts {
+						if name == "" {
+							return nil, fmt.Errorf("boards: %s: cyw43439 host name must not be empty", b.ID)
+						}
+						for _, addr := range addrs {
+							ip := net.ParseIP(addr)
+							if ip == nil {
+								return nil, fmt.Errorf("boards: %s: cyw43439 host %s: invalid address %q", b.ID, name, addr)
+							}
+							parsed[name] = append(parsed[name], ip)
+						}
+					}
+					w.HostIPs = parsed
+				}
+				for _, addr := range w.DNS {
+					v4 := net.ParseIP(addr).To4()
+					if v4 == nil {
+						return nil, fmt.Errorf("boards: %s: cyw43439 dns: %q is not an IPv4 address", b.ID, addr)
+					}
+					var a [4]byte
+					copy(a[:], v4)
+					w.DNSIPs = append(w.DNSIPs, a)
+				}
+				if len(w.DNSFaults) > 0 {
+					faults := make(map[[4]byte]cyw43439.DNSFault, len(w.DNSFaults))
+					for addr, def := range w.DNSFaults {
+						v4 := net.ParseIP(addr).To4()
+						if v4 == nil {
+							return nil, fmt.Errorf("boards: %s: cyw43439 dns_faults: %q is not an IPv4 address", b.ID, addr)
+						}
+						var a [4]byte
+						copy(a[:], v4)
+						fault := cyw43439.DNSFault{Mode: def.Mode}
+						switch def.Mode {
+						case "drop", "servfail", "nxdomain":
+							if def.Delay != "" {
+								return nil, fmt.Errorf("boards: %s: cyw43439 dns_faults: %s: delay needs the delay mode", b.ID, addr)
+							}
+						case "delay", "":
+							d, err := time.ParseDuration(def.Delay)
+							if err != nil {
+								return nil, fmt.Errorf("boards: %s: cyw43439 dns_faults: %s: invalid delay %q", b.ID, addr, def.Delay)
+							}
+							fault.Mode = "delay"
+							fault.Delay = d
+						default:
+							return nil, fmt.Errorf("boards: %s: cyw43439 dns_faults: %s: unknown mode %q", b.ID, addr, def.Mode)
+						}
+						faults[a] = fault
+					}
+					w.DNSFaultMap = faults
 				}
 			default:
 				return nil, fmt.Errorf("boards: %s: unknown wifi kind %q", b.ID, w.Kind)
