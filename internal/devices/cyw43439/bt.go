@@ -54,7 +54,6 @@ func newBTBus(d *Device) *btBus {
 			d.log.Error("cyw43439 hci log", slog.Any("err", err))
 		}
 	}
-	d.chip.AddResetHook(b.reset)
 	return b
 }
 
@@ -62,6 +61,11 @@ func (b *btBus) reset() {
 	b.mem = [btBufSize]byte{}
 	b.h2bIn, b.h2bOut, b.b2hIn, b.b2hOut = 0, 0, 0, 0
 	b.hostCtrl = 0
+	if b.ctrl != nil {
+		// The controller registers its own chip-reset hook; Reset is
+		// idempotent and this path also covers a WL_REG_ON power cycle.
+		b.ctrl.Reset()
+	}
 }
 
 // ctrlBits is BT_CTRL_REG_ADDR: firmware ready and the BT core awake.

@@ -336,3 +336,34 @@ func TestZeroLengthCommandAndEmptyRead(t *testing.T) {
 		t.Fatalf("short empty F2 read phase = %d, want status", d.phase)
 	}
 }
+
+// TestRadioResetRebuildsHostState: a radio power cycle or chip reset drops the
+// BLE rings and rebuilds the gVisor stack on a fresh virtual clock, so no timer
+// or NAT socket survives from the previous boot.
+func TestRadioResetRebuildsHostState(t *testing.T) {
+	c := rp2350.New()
+	d := Attach(c, Config{
+		RegOn: 23, Data: 24, CS: 25, CLK: 29,
+		Network: &NetConfig{},
+		BLE:     true,
+	})
+	if d.hostNet == nil {
+		t.Fatal("network not attached")
+	}
+	old, ok := d.hostNet.(*network)
+	if !ok {
+		t.Fatalf("unexpected data path %T", d.hostNet)
+	}
+	d.bt.h2bIn = 16
+	d.bt.mem[0] = 0xaa
+	c.Reset()
+	if d.bt.h2bIn != 0 || d.bt.mem[0] != 0 {
+		t.Fatal("BLE rings survived the chip reset")
+	}
+	if d.hostNet == nil || d.hostNet == old {
+		t.Fatal("the host stack was not rebuilt")
+	}
+	if !old.done {
+		t.Fatal("the old host stack is still open")
+	}
+}

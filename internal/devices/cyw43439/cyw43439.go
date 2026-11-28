@@ -320,6 +320,26 @@ func (d *Device) tickBLE() {
 	}
 }
 
+// resetNetwork drops the host-side stack with the radio model. A chip reset
+// rewinds virtual time to zero, and gVisor timers and NAT sockets live on that
+// clock: keeping them would stall new timers until the old uptime was reached
+// and leave the previous boot's connections open. Close (not reset) leaves the
+// stack nil so a torn-down radio is not resurrected.
+func (d *Device) resetNetwork() {
+	if d.cfg.Network == nil || d.cfg.Network.Disable || d.hostNet == nil {
+		return
+	}
+	old := d.hostNet
+	d.hostNet = nil
+	old.close()
+	dp, err := newDataPath(d)
+	if err != nil {
+		d.log.Error("cyw43439 network", slog.Any("err", err))
+		return
+	}
+	d.hostNet = dp
+}
+
 func newDevice(b bus, cfg Config) *Device {
 	d := &Device{
 		cfg:     cfg,
@@ -366,6 +386,13 @@ func (d *Device) reset() {
 	d.dataSeq = 0
 	d.version++
 	d.mu.Unlock()
+	// The BLE core and the host-side stack are part of the radio: a power
+	// cycle or a chip reset drops their state too. resetNetwork also rewinds
+	// gVisor's virtual clock, which Chip.Reset has just taken back to zero.
+	if d.bt != nil {
+		d.bt.reset()
+	}
+	d.resetNetwork()
 	d.bus.drive(true)
 }
 
