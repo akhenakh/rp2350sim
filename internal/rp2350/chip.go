@@ -974,10 +974,10 @@ func (c *Chip) tickPeripherals() {
 	// every cycle, and a WFI wake must happen before the cores are stepped.
 	// The enable check is the first thing sync() does, so hoisting it only
 	// saves a call.
-	if c.ppb[0].tick.enabled() {
+	if s := &c.ppb[0].tick; s.enabled() && c.Cycles >= s.nextAt {
 		c.ppb[0].tickSysTick(c.Cycles)
 	}
-	if c.ppb[1].tick.enabled() {
+	if s := &c.ppb[1].tick; s.enabled() && c.Cycles >= s.nextAt {
 		c.ppb[1].tickSysTick(c.Cycles)
 	}
 	for i := range c.tmr {

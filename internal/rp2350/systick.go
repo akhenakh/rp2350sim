@@ -16,6 +16,9 @@ type sysTickBlock struct {
 	// stopped is set when RVR is zero: the timer raises COUNTFLAG once and
 	// then stops, as the architecture specifies (and QEMU implements).
 	stopped bool
+	// nextAt is the first cycle at which sync has work to do: the pending CVR
+	// reload, or the next wrap. MaxUint64 while disabled or stopped.
+	nextAt uint64
 }
 
 const (
@@ -25,7 +28,7 @@ const (
 	sysTickCountFlag uint32 = 1 << 16
 )
 
-func (s *sysTickBlock) reset() { *s = sysTickBlock{} }
+func (s *sysTickBlock) reset() { *s = sysTickBlock{nextAt: ^uint64(0)} }
 
 func (s *sysTickBlock) enabled() bool { return s.ctrl&sysTickEnable != 0 }
 
@@ -58,14 +61,31 @@ func (s *sysTickBlock) value(now uint64) uint32 {
 	return s.base - uint32(elapsed)
 }
 
+// reschedule recomputes nextAt from the current reload wrap state.
+func (s *sysTickBlock) reschedule() {
+	if !s.enabled() || s.stopped {
+		s.nextAt = ^uint64(0)
+		return
+	}
+	if s.reloadAt != 0 {
+		s.nextAt = s.reloadAt
+		return
+	}
+	s.nextAt = s.baseCycle + (uint64(s.base)+1)*s.divisor()
+}
+
 // sync advances the timer to now: it sets COUNTFLAG and pends the exception for
-// every wrap crossed. The fast path is a single comparison.
+// every wrap crossed. The fast path is a single comparison against nextAt.
 func (s *sysTickBlock) sync(now uint64, n *NVIC) {
 	if !s.enabled() || s.stopped {
 		return
 	}
+	if now < s.nextAt {
+		return
+	}
 	if s.reloadAt != 0 {
 		if now < s.reloadAt {
+			s.nextAt = s.reloadAt
 			return
 		}
 		s.base = s.load
@@ -74,15 +94,22 @@ func (s *sysTickBlock) sync(now uint64, n *NVIC) {
 		if s.base == 0 {
 			s.markWrap(n)
 			s.stopped = true
+			s.nextAt = ^uint64(0)
 			return
 		}
 	}
-	for now-s.baseCycle >= s.period() {
-		s.baseCycle += s.period()
+	for {
+		next := s.baseCycle + (uint64(s.base)+1)*s.divisor()
+		if now < next {
+			s.nextAt = next
+			return
+		}
+		s.baseCycle = next
 		s.base = s.load
 		s.markWrap(n)
 		if s.base == 0 {
 			s.stopped = true
+			s.nextAt = ^uint64(0)
 			return
 		}
 	}
@@ -106,24 +133,10 @@ func (s *sysTickBlock) cyclesUntil(now uint64, n *NVIC) uint64 {
 	if s.stopped || !s.enabled() {
 		return ^uint64(0)
 	}
-	start := s.baseCycle
-	count := s.base
-	if s.reloadAt != 0 {
-		start = s.reloadAt
-		count = s.load
-		if count == 0 {
-			next := start
-			if next <= now {
-				return 1
-			}
-			return next - now
-		}
-	}
-	next := start + (uint64(count)+1)*s.divisor()
-	if next <= now {
+	if s.nextAt <= now {
 		return 1
 	}
-	return next - now
+	return s.nextAt - now
 }
 
 func (s *sysTickBlock) writeCSR(v uint32, now uint64, n *NVIC) {
@@ -153,9 +166,13 @@ func (s *sysTickBlock) writeCSR(v uint32, now uint64, n *NVIC) {
 		s.baseCycle = now
 		s.reloadAt = 0
 	}
+	s.reschedule()
 }
 
-func (s *sysTickBlock) writeRVR(v uint32) { s.load = v & 0xFFFFFF }
+func (s *sysTickBlock) writeRVR(v uint32) {
+	s.load = v & 0xFFFFFF
+	s.reschedule()
+}
 
 func (s *sysTickBlock) writeCVR(now uint64, n *NVIC) {
 	s.sync(now, n)
@@ -165,11 +182,13 @@ func (s *sysTickBlock) writeCVR(now uint64, n *NVIC) {
 	s.stopped = false
 	if !s.enabled() {
 		s.reloadAt = 0
+		s.reschedule()
 		return
 	}
 	// CVR reads as zero until the next clock edge reloads RVR. With RVR=0
 	// that edge is the single 1-to-0 count that raises COUNTFLAG.
 	s.reloadAt = now + s.divisor()
+	s.reschedule()
 }
 
 // tickSysTick is called once per cycle from the chip scheduler.
