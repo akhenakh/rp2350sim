@@ -1055,7 +1055,9 @@ func (c *Chip) tickPeripherals() {
 		}
 		p.tickWithInputs(pioInputs)
 	}
-	c.runDeadlines()
+	if c.Cycles >= c.deadlineNext {
+		c.runDeadlines()
+	}
 	if c.Cycles >= c.periodicNext {
 		c.runPeriodicHooks()
 	}
