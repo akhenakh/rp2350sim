@@ -81,6 +81,15 @@ type usbBlock struct {
 
 	collected []byte
 
+	// ep0MaxPacket is the control endpoint's packet size, learned from the
+	// device descriptor's bMaxPacketSize0 during enumeration. USB 2.0 allows
+	// 8, 16, 32 or 64 bytes; the RP2350 bootrom's stub and other bare-metal
+	// stacks often leave EP0 at 8.
+	ep0MaxPacket uint8
+	// String descriptor indices from the device descriptor. Zero means the
+	// device has no such string, so the host must not request it.
+	iManufacturer, iProduct, iSerial uint8
+
 	// OnCDC receives bytes the firmware sends on the CDC data endpoint.
 	OnCDC func(b []byte)
 }
@@ -395,13 +404,15 @@ func (u *usbBlock) reset() {
 	u.collected = u.collected[:0]
 	u.hids = u.hids[:0]
 	u.hasCDC = true
+	u.ep0MaxPacket = 64
+	u.iManufacturer, u.iProduct, u.iSerial = 0, 0, 0
 	u.requests = append(u.requests[:0], hostEnumerationBase...)
 	u.tailBuilt = false
 	u.setEndpointDefaults()
 }
 
 func newUSB(c *Chip) *usbBlock {
-	u := &usbBlock{chip: c}
+	u := &usbBlock{chip: c, ep0MaxPacket: 64}
 	u.dpram = newRegBlock(usbDPRAMBase, 0x1000)
 	u.dpram.noAliases = true
 	u.dpram.byteAddressed = true
@@ -670,13 +681,18 @@ func (u *usbBlock) buildTail() {
 		return
 	}
 	u.tailBuilt = true
-	u.requests = append(u.requests,
-		setupRequest{0x80, 6, 0x0300, 0, 255}, // string 0
-		setupRequest{0x80, 6, 0x0301, 0, 255}, // manufacturer
-		setupRequest{0x80, 6, 0x0302, 0, 255}, // product
-		setupRequest{0x80, 6, 0x0303, 0, 255}, // serial
-		setupRequest{0x00, 9, 1, 0, 0},        // SET_CONFIGURATION 1
-	)
+	if u.iManufacturer != 0 || u.iProduct != 0 || u.iSerial != 0 {
+		u.requests = append(u.requests,
+			setupRequest{0x80, 6, 0x0300, 0, 255}, // string 0 (language IDs)
+		)
+		for _, index := range []uint8{u.iManufacturer, u.iProduct, u.iSerial} {
+			if index != 0 {
+				u.requests = append(u.requests,
+					setupRequest{0x80, 6, 0x0300 | uint16(index), 0, 255})
+			}
+		}
+	}
+	u.requests = append(u.requests, setupRequest{0x00, 9, 1, 0, 0}) // SET_CONFIGURATION 1
 	if u.hasCDC {
 		u.requests = append(u.requests,
 			setupRequest{0x21, 0x22, 0x03, 0, 0}, // SET_CONTROL_LINE_STATE: DTR | RTS
@@ -839,9 +855,18 @@ func (u *usbBlock) pollControl() {
 		}
 		data := u.takeIN(0)
 		u.collected = append(u.collected, data...)
+		// bMaxPacketSize0 is the device's answer, not a host assumption. Learn
+		// it from the first device-descriptor packet before deciding whether
+		// this packet is short: an 8-byte EP0 sends the descriptor in 8-byte
+		// packets, and treating the first one as short truncates enumeration.
+		if req.request == 6 && req.value == 0x0100 && len(u.collected) >= 8 {
+			if size := u.collected[7]; size != 0 {
+				u.ep0MaxPacket = size
+			}
+		}
 		// A short packet ends the data stage. A zero-length request is the
 		// firmware's IN status packet for an OUT request.
-		if len(data) < 64 || len(u.collected) >= int(req.length) {
+		if len(data) < int(u.ep0MaxPacket) || len(u.collected) >= int(req.length) {
 			if req.length == 0 {
 				u.finishStep()
 				return
@@ -895,6 +920,14 @@ func (u *usbBlock) finishStep() {
 				slog.Int("value", int(req.value)),
 				slog.Int("bytes", len(u.collected)),
 				slog.String("head", fmt.Sprintf("% x", u.collected[:min(8, len(u.collected))])))
+		}
+		// The device descriptor's trailing string indices say which strings
+		// exist. A zero index is a valid "no string", not a request for
+		// descriptor zero.
+		if req.request == 6 && req.value == 0x0100 && len(u.collected) >= 18 {
+			u.iManufacturer = u.collected[14]
+			u.iProduct = u.collected[15]
+			u.iSerial = u.collected[16]
 		}
 		// The full configuration descriptor (not the 9-byte header) carries the
 		// interface classes and endpoints the host must address.

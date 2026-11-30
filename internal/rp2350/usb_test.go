@@ -1,6 +1,7 @@
 package rp2350
 
 import (
+	"slices"
 	"testing"
 
 	hidpkg "github.com/akhenakh/rp2350sim/internal/hid"
@@ -571,5 +572,223 @@ func TestUSBResetValuesAndDPRAMAliases(t *testing.T) {
 	}
 	if c.Unhandled[alias] == 0 {
 		t.Fatal("DPRAM atomic alias was not rejected as unmapped")
+	}
+}
+
+// usbTestConfigDescriptor is a 67-byte CDC-ACM configuration, the size the
+// rp2350-native-linux boot stub publishes.
+func usbTestConfigDescriptor() []byte {
+	desc := []byte{
+		9, 2, 67, 0, 2, 1, 0, 0x80, 50, // configuration, 2 interfaces
+		9, 4, 0, 0, 1, 0x02, 0x02, 0x01, 0, // CDC control
+		5, 0x24, 0x00, 0x10, 1, // header functional
+		5, 0x24, 0x01, 0x00, 1, // call management
+		4, 0x24, 0x02, 0x02, // ACM
+		5, 0x24, 0x06, 0x00, 1, // union
+		7, 5, 0x81, 0x03, 8, 0, 0xFF, // notification EP1 IN
+		9, 4, 1, 0, 2, 0x0A, 0, 0, 0, // CDC data
+		7, 5, 0x02, 0x02, 64, 0, 0, // EP2 OUT
+		7, 5, 0x82, 0x02, 64, 0, 0, // EP2 IN
+	}
+	desc[2] = byte(len(desc))
+	return desc
+}
+
+// usbTestDeviceDescriptor builds an 18-byte device descriptor with the given
+// control endpoint packet size and string indices.
+func usbTestDeviceDescriptor(ep0MaxPacket byte, manufacturer, product, serial byte) []byte {
+	desc := []byte{
+		18, 1, 0x00, 0x02, 0x02, 0x00, 0x00, ep0MaxPacket,
+		0x09, 0x12, 0x01, 0x00, 0x01, 0x02,
+		manufacturer, product, serial, 1,
+	}
+	return desc
+}
+
+// ep0Fixture plays the firmware side of EP0 for the host enumeration engine: it
+// decodes each SETUP, returns descriptor bytes in ep0MaxPacket-sized IN packets
+// and acknowledges the completions the controller raises.
+type ep0Fixture struct {
+	u          *usbBlock
+	descs      map[uint16][]byte
+	lineCoding []byte
+	maxPacket  byte
+	resp       []byte
+	sent       int
+	zlpSent    bool
+}
+
+func (f *ep0Fixture) response(req setupRequest) []byte {
+	if req.request == 6 {
+		d := f.descs[req.value]
+		if int(req.length) < len(d) {
+			return d[:req.length]
+		}
+		return d
+	}
+	if req.reqType == 0xA1 && req.request == 0x21 { // GET_LINE_CODING
+		return f.lineCoding
+	}
+	return nil
+}
+
+func (f *ep0Fixture) armIN() {
+	u := f.u
+	n := min(len(f.resp)-f.sent, int(f.maxPacket))
+	u.writeBytes(usbBufDataOff(0, true), f.resp[f.sent:f.sent+n])
+	u.setWord(usbBufCtrlOff(0), uint32(n)|usbBufFull|usbBufAvail|usbBufData1)
+	f.sent += n
+}
+
+func (f *ep0Fixture) armZeroIN() {
+	f.u.setWord(usbBufCtrlOff(0), usbBufFull|usbBufAvail|usbBufData1)
+}
+
+func (f *ep0Fixture) armOutStatus() {
+	f.u.setWord(usbBufCtrlOffOut(0), usbBufAvail)
+}
+
+func (f *ep0Fixture) serve() {
+	u := f.u
+	if u.step >= len(u.requests) {
+		return
+	}
+	req := u.requests[u.step]
+	if u.intr&usbINTSetupReq != 0 {
+		// The firmware has seen the SETUP: clear it and the previous
+		// completion, then arm the response.
+		u.write(u.chip, usbSIESTATUS, usbSIESetupRec)
+		u.write(u.chip, usbBUFFSTATUS, 1|1<<1)
+		f.resp = f.response(req)
+		f.sent = 0
+		f.zlpSent = false
+		if req.reqType&0x80 != 0 && req.length > 0 && len(f.resp) > 0 {
+			f.armIN()
+		} else {
+			f.armZeroIN()
+		}
+		return
+	}
+	if u.buffStatus&1 != 0 {
+		// EP0 IN completion: send the next chunk, or move to the status stage.
+		u.write(u.chip, usbBUFFSTATUS, 1)
+		switch {
+		case f.sent < len(f.resp):
+			f.armIN()
+		case req.reqType&0x80 != 0 && req.length > 0 &&
+			len(f.resp) > 0 && len(f.resp)%int(f.maxPacket) == 0 && !f.zlpSent:
+			// The device's data length is an exact multiple of the control
+			// packet size: USB requires a zero-length packet to end it.
+			f.zlpSent = true
+			f.u.setWord(usbBufCtrlOff(0), usbBufFull|usbBufAvail|usbBufData1)
+		case req.reqType&0x80 != 0 && req.length > 0:
+			f.armOutStatus()
+		}
+		return
+	}
+	if u.buffStatus&(1<<1) != 0 {
+		u.write(u.chip, usbBUFFSTATUS, 1<<1)
+	}
+}
+
+func (f *ep0Fixture) run(t *testing.T) {
+	t.Helper()
+	u := f.u
+	u.beginStep()
+	// TinyUSB enables EP0 per-buffer interrupts; the fixture needs them to
+	// learn when the host has taken each IN packet.
+	u.regs.regs[usbSIECTRL/4] |= usbSIEEP0Int1Buf
+	for i := 0; i < 4096 && u.state == usbHostControl; i++ {
+		f.serve()
+		u.pollControl()
+	}
+	if u.state != usbHostRunning {
+		t.Fatalf("enumeration stalled at step %d/%d (needStatus=%v statusSent=%v collected=%d)",
+			u.step, len(u.requests), u.needStatus, u.statusSent, len(u.collected))
+	}
+}
+
+func stringRequests(requests []setupRequest) []uint16 {
+	var got []uint16
+	for _, r := range requests {
+		if r.request == 6 && r.value&0xFF00 == 0x0300 {
+			got = append(got, r.value)
+		}
+	}
+	return got
+}
+
+// TestUSBEnumerationHonorsEP0MaxPacket enumerates a device whose control
+// endpoint is 8 bytes: every IN packet is short by the old fixed 64-byte rule,
+// so the host must learn bMaxPacketSize0 before deciding the data stage ended.
+func TestUSBEnumerationHonorsEP0MaxPacket(t *testing.T) {
+	c := New()
+	u := c.usb
+	u.reset()
+	u.beginStep()
+	u.state = usbHostControl
+	u.step = 0
+
+	f := &ep0Fixture{
+		u: u,
+		descs: map[uint16][]byte{
+			0x0100: usbTestDeviceDescriptor(8, 1, 2, 3),
+			0x0200: usbTestConfigDescriptor(),
+			0x0300: {4, 3, 0x09, 0x04},
+			0x0301: {10, 3, 'a', 0, 'c', 0, 'm', 0, 'e', 0},
+			0x0302: {8, 3, 'b', 0, 'o', 0, 'a', 0},
+			0x0303: {8, 3, '0', 0, '0', 0, '1', 0},
+		},
+		lineCoding: make([]byte, 7),
+		maxPacket:  8,
+	}
+	f.run(t)
+
+	if u.ep0MaxPacket != 8 {
+		t.Fatalf("ep0MaxPacket = %d, want 8 from the device descriptor", u.ep0MaxPacket)
+	}
+	// A truncated configuration descriptor leaves hasCDC false and the CDC
+	// endpoints at zero, so this proves the full 67 bytes were collected.
+	if !u.hasCDC || u.cdcNotify != 1 || u.cdcOut != 2 || u.cdcIn != 2 {
+		t.Fatalf("CDC not parsed from the full descriptor: hasCDC=%v notify=%d out=%d in=%d",
+			u.hasCDC, u.cdcNotify, u.cdcOut, u.cdcIn)
+	}
+	if got, want := stringRequests(u.requests), []uint16{0x0300, 0x0301, 0x0302, 0x0303}; !slices.Equal(got, want) {
+		t.Fatalf("string requests = %#x, want %#x", got, want)
+	}
+}
+
+// TestUSBEnumerationSkipsAbsentStrings checks that a device with no string
+// descriptors is enumerated without string requests.
+func TestUSBEnumerationSkipsAbsentStrings(t *testing.T) {
+	c := New()
+	u := c.usb
+	u.reset()
+
+	f := &ep0Fixture{
+		u: u,
+		descs: map[uint16][]byte{
+			0x0100: usbTestDeviceDescriptor(8, 0, 0, 0),
+			0x0200: usbTestConfigDescriptor(),
+		},
+		lineCoding: make([]byte, 7),
+		maxPacket:  8,
+	}
+	f.run(t)
+
+	if got := stringRequests(u.requests); len(got) != 0 {
+		t.Fatalf("string requests for a device without strings: %#x", got)
+	}
+	if !u.hasCDC {
+		t.Fatal("enumeration did not complete the configuration")
+	}
+}
+
+// TestUSBEP0MaxPacketDefaultsTo64 pins the pre-enumeration default: a device
+// that never reports a packet size keeps the full-speed control endpoint size.
+func TestUSBEP0MaxPacketDefaultsTo64(t *testing.T) {
+	c := New()
+	if got := c.usb.ep0MaxPacket; got != 64 {
+		t.Fatalf("default ep0MaxPacket = %d, want 64", got)
 	}
 }
