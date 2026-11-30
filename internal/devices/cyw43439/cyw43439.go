@@ -225,7 +225,8 @@ type Device struct {
 	linkUp     bool
 	ssid       string
 	fwBytes    int
-	hostNet    dataPath
+	hostNet    dataPath // guarded by mu; nil after Close
+	closed     bool     // guarded by mu
 	dataSeq    uint8
 	mu         sync.Mutex
 	nowMicros  atomic.Uint64
@@ -365,8 +366,11 @@ func (d *Device) tickNetwork() {
 		// frames: they must not read Chip.Cycles while the emulator writes it.
 		d.nowMicros.Store(d.chip.NowMicros())
 	}
-	if d.hostNet != nil {
-		d.hostNet.tick(d.nowMicros.Load())
+	d.mu.Lock()
+	net := d.hostNet
+	d.mu.Unlock()
+	if net != nil {
+		net.tick(d.nowMicros.Load())
 	}
 }
 
@@ -382,18 +386,31 @@ func (d *Device) tickBLE() {
 // and leave the previous boot's connections open. Close (not reset) leaves the
 // stack nil so a torn-down radio is not resurrected.
 func (d *Device) resetNetwork() {
-	if d.cfg.Network == nil || d.cfg.Network.Disable || d.hostNet == nil {
+	if d.cfg.Network == nil || d.cfg.Network.Disable {
+		return
+	}
+	d.mu.Lock()
+	if d.closed || d.hostNet == nil {
+		d.mu.Unlock()
 		return
 	}
 	old := d.hostNet
 	d.hostNet = nil
+	d.mu.Unlock()
 	old.close()
 	dp, err := newDataPath(d)
 	if err != nil {
 		d.log.Error("cyw43439 network", slog.Any("err", err))
 		return
 	}
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		dp.close()
+		return
+	}
 	d.hostNet = dp
+	d.mu.Unlock()
 }
 
 func newDevice(b bus, cfg Config) *Device {
@@ -469,6 +486,9 @@ func (d *Device) pinChange(pin int, level bool) {
 	case d.cfg.RegOn:
 		d.regOn = level
 		d.reset()
+		// A chip that comes up with CS already asserted must start a command
+		// rather than keep the deselected state reset() installed.
+		d.enabledFromPins()
 	case d.cfg.CS:
 		d.setCS(level)
 	case d.cfg.CLK:
@@ -926,14 +946,17 @@ func (d *Device) scheduleEvents(events ...eventSpec) {
 // handleDataFrame strips the BDC header from an SDPCM data packet and hands
 // the Ethernet frame to the host data path.
 func (d *Device) handleDataFrame(packet []byte, hdrLen, size int) {
-	if d.hostNet == nil || hdrLen+4 > size {
+	d.mu.Lock()
+	net := d.hostNet
+	d.mu.Unlock()
+	if net == nil || hdrLen+4 > size {
 		return
 	}
 	off := hdrLen + 4 + 4*int(packet[hdrLen+3])
 	if off > size {
 		return
 	}
-	d.hostNet.handleFrame(packet[off:size])
+	net.handleFrame(packet[off:size])
 }
 func (d *Device) queueDataFrame(frame []byte) {
 	const bdcLen = 4
@@ -1192,14 +1215,17 @@ func (d *Device) Version() uint64 {
 // NetworkInfo reports the virtual AP's IPv4 parameters and live NAT flows for
 // the Wi-Fi tab and the runner summary.
 func (d *Device) NetworkInfo() devices.NetworkInfo {
-	if d.hostNet == nil {
+	d.mu.Lock()
+	net := d.hostNet
+	d.mu.Unlock()
+	if net == nil {
 		info := devices.NetworkInfo{Kind: "CYW43439"}
 		if d.LinkUp() {
 			info.Configured = true
 		}
 		return info
 	}
-	return d.hostNet.networkInfo()
+	return net.networkInfo()
 }
 
 // SetPcapWriter starts writing every Ethernet frame as pcapng.
@@ -1289,6 +1315,11 @@ func (d *Device) capture(inbound bool, frame []byte) {
 // switch would leave the stack and its host connections alive.
 func (d *Device) Close() {
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return
+	}
+	d.closed = true
 	net := d.hostNet
 	d.hostNet = nil
 	d.mu.Unlock()

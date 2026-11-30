@@ -3,6 +3,7 @@ package cyw43439
 import (
 	"bytes"
 	"encoding/binary"
+	"sync"
 	"testing"
 
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
@@ -367,6 +368,57 @@ func TestRadioResetRebuildsHostState(t *testing.T) {
 	if !old.done {
 		t.Fatal("the old host stack is still open")
 	}
+}
+
+// TestPowerUpResamplesChipSelect: WL_REG_ON rising while CS is already low
+// must start a command phase instead of keeping reset()'s deselected state.
+func TestPowerUpResamplesChipSelect(t *testing.T) {
+	c := rp2350.New()
+	d := Attach(c, Config{
+		RegOn: 23, Data: 24, CS: 25, CLK: 29,
+		Network: &NetConfig{Disable: true},
+	})
+	c.Pins.SetExternal(25, false) // CS already asserted low
+	c.Pins.SetExternal(23, true)  // WL_REG_ON rises; the listener drives pinChange
+	if !d.cs {
+		t.Fatal("power-up with CS low left the interface deselected")
+	}
+	if d.phase != phaseCommand {
+		t.Fatalf("phase = %d, want command", d.phase)
+	}
+}
+
+// TestResetNetworkDoesNotRaceDNSQueues rebuilds the host stack while
+// DNS-style goroutines queue frames; go test -race is the assertion.
+func TestResetNetworkDoesNotRaceDNSQueues(t *testing.T) {
+	c := rp2350.New()
+	d := Attach(c, Config{
+		RegOn: 23, Data: 24, CS: 25, CLK: 29,
+		Network: &NetConfig{},
+	})
+	d.mu.Lock()
+	d.linkUp = true
+	d.mu.Unlock()
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				d.queueDataFrame([]byte{0, 1, 2, 3})
+			}
+		}
+	}()
+	for range 5 {
+		d.resetNetwork()
+	}
+	close(stop)
+	wg.Wait()
+	d.Close()
 }
 
 // TestRead16BitPadsBeforeSwapping: the last partial word of a payload must be
