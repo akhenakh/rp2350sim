@@ -810,7 +810,9 @@ func (p *PinState) levelWith(out, oe uint64, pin int) bool {
 	if p.ExtValid&bit != 0 {
 		return p.ExtLevel&bit != 0
 	}
-	return p.PullUp[pin]
+	// Match rawLevel: an external module pull-up is part of the resolved
+	// level, or enabling OE on a pin it already holds high looks like a rise.
+	return p.pullUpEnabled(pin) || p.ExtPullUp&bit != 0
 }
 
 // pinsChanged notifies the board model about levels that changed because the

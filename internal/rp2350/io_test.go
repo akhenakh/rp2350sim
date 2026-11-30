@@ -2,6 +2,30 @@ package rp2350
 
 import "testing"
 
+// TestSIOOutputHonoursExternalPullUp: enabling OE while the output is already
+// high must not fire a spurious edge when an external module pull-up holds the
+// pin high.
+func TestSIOOutputHonoursExternalPullUp(t *testing.T) {
+	c := New()
+	const pin = 5
+	c.Pins.padISO &^= 1 << pin
+	c.Pins.ExtPullUp |= 1 << pin
+	c.Pins.Out |= 1 << pin
+	rises := 0
+	c.Pins.AddChangeListener(func(p int, level bool) {
+		if p == pin && level {
+			rises++
+		}
+	})
+	c.Write32(SIOBase+0x38, 1<<pin) // GPIO_OE_SET
+	if rises != 0 {
+		t.Fatalf("enabling OE fired %d spurious rising edge(s)", rises)
+	}
+	if !c.Pins.Level(pin) {
+		t.Fatal("pin is not high after OE is enabled")
+	}
+}
+
 func TestPADSResetValuesAndPulls(t *testing.T) {
 	c := New()
 	const base = 0x40038000
