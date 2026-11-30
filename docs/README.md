@@ -46,6 +46,7 @@ The desktop UI also runs in the browser as a
 | [install.md](install.md) | install the CLI and desktop UI on macOS, Arch, Linux or Windows |
 | [videos.md](videos.md) | AI-generated video tours of the simulator |
 | [workflow_guide.md](workflow_guide.md) | a guided journey: quick CLI flags, then one `boards.yaml` for the CLI and UI, then anchor-based scenario files and a CI matrix |
+| [FAQ.md](FAQ.md) | why a dedicated RP2350 simulator instead of QEMU, and what QEMU is still used for |
 | [cli.md](cli.md) | every command-line flag, output contract, exit codes, examples |
 | [profiler.md](profiler.md) | Profile tab, exact coverage, LCOV/JSON, IRQ latency and stack watermarks |
 | [peripherals.md](peripherals.md) | each peripheral from both the CLI and the UI, with reference firmware and tasks |

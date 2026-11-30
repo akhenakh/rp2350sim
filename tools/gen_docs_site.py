@@ -24,6 +24,7 @@ PAGES = [
     ("install.md", "Installation", 2),
     ("videos.md", "Videos", 5),
     ("workflow_guide.md", "Developer workflow", 8),
+    ("FAQ.md", "FAQ", 9),
     ("cli.md", "Command-line reference", 10),
     ("peripherals.md", "Peripherals from CLI and UI", 20),
     ("bus-pirate.md", "Bus Pirate targets", 25),
