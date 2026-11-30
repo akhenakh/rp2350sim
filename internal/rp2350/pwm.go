@@ -55,6 +55,7 @@ func newPWM(c *Chip) *pwmBlock {
 	p.block.resetFn = func(c *Chip) { p.reset() }
 	p.block.readFn = p.read
 	p.block.writeFn = p.write
+	p.block.clearFn = p.clear
 	p.reset()
 	return p
 }
@@ -115,6 +116,19 @@ func (p *pwmBlock) read(c *Chip, off uint32) (uint32, bool) {
 		return p.block.regs[off/4] & 0xFFFF, true
 	}
 	return 0, false
+}
+
+// clear implements the +0x3000 atomic clear alias. INTR is write-one-to-clear,
+// so the alias must hand the written mask to the W1C path rather than
+// read-modify-writing peek&^mask, which would clear the unmasked flags.
+func (p *pwmBlock) clear(c *Chip, off, v uint32) {
+	if off == pwmIntrOffset {
+		p.intr &^= v & 0xFFF
+		p.block.regs[off/4] = p.intr
+		p.syncIRQ()
+		return
+	}
+	p.write(c, off, p.block.peek(off)&^v)
 }
 
 func (p *pwmBlock) write(c *Chip, off, v uint32) {

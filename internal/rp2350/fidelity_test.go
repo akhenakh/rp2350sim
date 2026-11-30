@@ -302,6 +302,11 @@ func TestClearAliasOnW1CRegisters(t *testing.T) {
 	if c.pio[0].irq&1 != 0 {
 		t.Fatal("CLR alias did not clear PIO.IRQ")
 	}
+	c.pwm.intr = 1
+	c.Write32(pwmBase+0x3000+pwmIntrOffset, 1)
+	if c.pwm.intr&1 != 0 {
+		t.Fatal("CLR alias did not clear PWM.INTR")
+	}
 }
 
 func TestExclusiveMonitorCrossCoreWrite(t *testing.T) {
