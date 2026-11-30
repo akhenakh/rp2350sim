@@ -343,7 +343,9 @@ type PredecodeCache struct {
 }
 
 // NewPredecodeCache creates an empty shared predecode cache.
-func NewPredecodeCache() *PredecodeCache { return &PredecodeCache{} }
+func NewPredecodeCache() *PredecodeCache {
+	return &PredecodeCache{entries: make([]predecodeEntry, predecodeEntries)}
+}
 
 // SetPredecodeCache makes cpu use a cache shared with another core.
 func (c *CPU) SetPredecodeCache(p *PredecodeCache) { c.predecode = p }
@@ -395,16 +397,13 @@ func (c *CPU) InvalidatePredecode(addr, size uint32) {
 
 func (c *CPU) cache() *PredecodeCache {
 	if c.predecode == nil {
-		c.predecode = &PredecodeCache{}
+		c.predecode = NewPredecodeCache()
 	}
 	return c.predecode
 }
 
 func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 	p := c.cache()
-	if len(p.entries) == 0 {
-		p.entries = make([]predecodeEntry, predecodeEntries)
-	}
 	e := &p.entries[(pc>>1)&uint32(len(p.entries)-1)]
 	if e.gen == p.gen && e.tagPlus == pc+2 {
 		return e.hw1, e.hw2, e.hw1 >= 0xE800
