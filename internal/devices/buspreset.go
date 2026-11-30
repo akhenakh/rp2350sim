@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
@@ -17,6 +18,56 @@ type BusPresetInfo struct {
 	Kind        BusKind
 	Addresses   []uint8 // I2C addresses the model implements; first is default
 	Description string
+}
+
+// PresetOptions carries the host wiring and deterministic inputs for a preset.
+// A zero value is valid: models use their documented defaults.
+type PresetOptions struct {
+	// Chip is the chip the preset is attached to. Models that need virtual
+	// time (RTC, write cycles) or pin outputs require it.
+	Chip *rp2350.Chip
+	// Pins maps device signals to RP2350 GPIOs ("int", "int_a", "int_b",
+	// "sqw").
+	Pins map[string]int
+	// Volts are the MCP3008 channel voltages, 0..VREF.
+	Volts []float64
+	// File is an optional persistence path (AT24Cxx).
+	File string
+	// Epoch is the DS3231 time base; zero means 2024-01-01 UTC.
+	Epoch time.Time
+	// Inputs and Pullups seed the MCP23017 ports.
+	Inputs  uint16
+	Pullups uint16
+	// ToggleMS flips MCP23017 GPA0 at this interval (0 disables).
+	ToggleMS int
+	// WrMS overrides the AT24Cxx write cycle time (0 uses the model default).
+	WrMS int
+	// Values supplies sensor readings by name ("temperature", "humidity").
+	Values map[string]float64
+}
+
+// BusPresetState is one attached preset's live state for the Bus tab.
+type BusPresetState struct {
+	Name   string
+	Kind   BusKind
+	Bus    int
+	Addr   int
+	CS     int
+	Lines  []string
+	Inputs bool // render MCP23017-style input toggles
+	PortA  uint16
+	PortB  uint16
+}
+
+// PresetStateProvider is implemented by models that expose live state.
+type PresetStateProvider interface {
+	PresetState() []string
+}
+
+// PresetInputProvider is implemented by models with host-toggled inputs.
+type PresetInputProvider interface {
+	ToggleInput(port, bit int)
+	Inputs() (a, b uint16)
 }
 
 // busPresets is the registry. Keep names lower-case and stable: they appear in
@@ -35,8 +86,37 @@ var busPresets = []BusPresetInfo{
 		Description: "InvenSense MPU-6050 accelerometer and gyroscope",
 	},
 	{
+		Name: "at24cx", Kind: BusI2C, Addresses: []uint8{0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57},
+		Description: "Atmel AT24C32/64 I2C EEPROM (4/8 KiB, 32-byte pages)",
+	},
+	{
+		Name: "sht4x", Kind: BusI2C, Addresses: []uint8{0x44, 0x45},
+		Description: "Sensirion SHT4x temperature and humidity sensor",
+	},
+	{
+		Name: "pca9685", Kind: BusI2C, Addresses: []uint8{
+			0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
+			0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
+		},
+		Description: "NXP PCA9685 16-channel 12-bit PWM/LED controller",
+	},
+	{
+		Name: "ds3231", Kind: BusI2C, Addresses: []uint8{0x68},
+		Description: "Maxim DS3231 high-accuracy I2C RTC with alarms",
+	},
+	{
+		Name: "mcp23017", Kind: BusI2C, Addresses: []uint8{
+			0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+		},
+		Description: "Microchip MCP23017 16-bit I2C I/O expander with interrupts",
+	},
+	{
 		Name: "w25q16", Kind: BusSPI,
 		Description: "Winbond W25Q16 2 MiB SPI NOR flash (JEDEC EF 40 15)",
+	},
+	{
+		Name: "mcp3008", Kind: BusSPI,
+		Description: "Microchip MCP3004/3008 10-bit 8-channel SPI ADC",
 	},
 }
 
@@ -60,7 +140,7 @@ func FindBusPreset(name string) (BusPresetInfo, bool) {
 
 // NewI2CPreset builds an I2C target for a preset. addr 0 selects the model's
 // default address. The returned address is the one to attach.
-func NewI2CPreset(name string, addr int) (rp2350.I2CDevice, uint8, error) {
+func NewI2CPreset(name string, addr int, opts PresetOptions) (rp2350.I2CDevice, uint8, error) {
 	info, ok := FindBusPreset(name)
 	if !ok {
 		return nil, 0, fmt.Errorf("unknown I2C preset %q", name)
@@ -84,20 +164,32 @@ func NewI2CPreset(name string, addr int) (rp2350.I2CDevice, uint8, error) {
 		return newSSD1306(), uint8(addr), nil
 	case "mpu6050":
 		return newMPU6050(), uint8(addr), nil
+	case "at24cx":
+		return newAT24C(opts.Chip, opts), uint8(addr), nil
+	case "sht4x":
+		return newSHT4x(opts.Chip, opts), uint8(addr), nil
+	case "pca9685":
+		return newPCA9685(), uint8(addr), nil
+	case "ds3231":
+		return newDS3231(opts.Chip, opts), uint8(addr), nil
+	case "mcp23017":
+		return newMCP23017(opts.Chip, opts), uint8(addr), nil
 	}
 	return nil, 0, fmt.Errorf("preset %q has no I2C model", name)
 }
 
 // SPIPreset is a built-in SPI target. Select is called when the chip select is
-// asserted (low) so the command state machine starts at a command byte.
+// asserted (low) so the command state machine starts at a command byte. View
+// is optional live state for the Bus tab.
 type SPIPreset struct {
 	Name     string
 	Select   func()
 	Transfer func(byte) byte
+	View     PresetStateProvider
 }
 
 // NewSPIPreset builds an SPI target for a preset.
-func NewSPIPreset(name string) (*SPIPreset, error) {
+func NewSPIPreset(name string, opts PresetOptions) (*SPIPreset, error) {
 	info, ok := FindBusPreset(name)
 	if !ok {
 		return nil, fmt.Errorf("unknown SPI preset %q", name)
@@ -109,6 +201,9 @@ func NewSPIPreset(name string) (*SPIPreset, error) {
 	case "w25q16":
 		dev := newW25Q16()
 		return &SPIPreset{Name: info.Name, Select: dev.Select, Transfer: dev.Transfer}, nil
+	case "mcp3008":
+		dev := newMCP3008(opts)
+		return &SPIPreset{Name: info.Name, Select: dev.Select, Transfer: dev.Transfer, View: dev}, nil
 	}
 	return nil, fmt.Errorf("preset %q has no SPI model", name)
 }

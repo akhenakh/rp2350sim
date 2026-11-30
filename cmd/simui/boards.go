@@ -149,18 +149,32 @@ type CANDevice struct {
 }
 
 // I2CPresetDef attaches a built-in I2C device preset. Addr 0 selects the
-// model's default address.
+// model's default address. Optional pins and inputs feed models that need
+// them (MCP23017 interrupt, DS3231 SQW, AT24Cxx persistence).
 type I2CPresetDef struct {
 	Bus    int    `yaml:"bus"`
 	Preset string `yaml:"preset"`
 	Addr   int    `yaml:"addr"`
+
+	Int      *int     `yaml:"int"`
+	IntA     *int     `yaml:"int_a"`
+	IntB     *int     `yaml:"int_b"`
+	Sqw      *int     `yaml:"sqw"`
+	File     string   `yaml:"file"`
+	Inputs   uint16   `yaml:"inputs"`
+	Pullups  uint16   `yaml:"pullups"`
+	ToggleMS int      `yaml:"toggle_ms"`
+	WrMS     int      `yaml:"wr_ms"`
+	Temp     *float64 `yaml:"temp"`
+	RH       *float64 `yaml:"rh"`
 }
 
 // SPIPresetDef attaches a built-in SPI device preset on one chip select.
 type SPIPresetDef struct {
-	Bus    int    `yaml:"bus"`
-	CS     int    `yaml:"cs"`
-	Preset string `yaml:"preset"`
+	Bus    int       `yaml:"bus"`
+	CS     int       `yaml:"cs"`
+	Preset string    `yaml:"preset"`
+	Volts  []float64 `yaml:"volts"`
 }
 
 // PluginDef is the common part of a scripted device model. File is the
@@ -936,6 +950,22 @@ func LoadBoards() ([]BoardDef, error) {
 			if !supported {
 				return nil, fmt.Errorf("boards: %s: preset %s does not implement address %#x", b.ID, p.Preset, p.Addr)
 			}
+			for name, pin := range map[string]*int{
+				"int": p.Int, "int_a": p.IntA, "int_b": p.IntB, "sqw": p.Sqw,
+			} {
+				if pin != nil && !pinInPackage(*pin) {
+					return nil, fmt.Errorf("boards: %s: preset %s %s pin GP%d is outside the package", b.ID, p.Preset, name, *pin)
+				}
+			}
+			if p.File != "" {
+				p.File = resolveBoardPath(p.File, baseDir)
+			}
+			if p.WrMS < 0 || p.WrMS > 100 {
+				return nil, fmt.Errorf("boards: %s: preset %s wr_ms must be 0..100", b.ID, p.Preset)
+			}
+			if p.ToggleMS < 0 {
+				return nil, fmt.Errorf("boards: %s: preset %s toggle_ms must not be negative", b.ID, p.Preset)
+			}
 			if err := addI2C(p.Bus, p.Addr, "preset "+p.Preset); err != nil {
 				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
 			}
@@ -952,6 +982,11 @@ func LoadBoards() ([]BoardDef, error) {
 			p.Preset = info.Name
 			if err := validSPI(spi, spiCS, p.Bus, p.CS, "spi preset "+p.Preset); err != nil {
 				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
+			}
+			for _, v := range p.Volts {
+				if v < 0 || v > 5 {
+					return nil, fmt.Errorf("boards: %s: preset %s volts must be 0..5", b.ID, p.Preset)
+				}
 			}
 		}
 		for i := range b.I2CPlugins {
@@ -1470,6 +1505,16 @@ func preparePlugin(d *PluginDef, baseDir string) error {
 		d.Name = filepath.Base(src)
 	}
 	return nil
+}
+
+// resolveBoardPath expands ~ and environment variables and joins a relative
+// board path with the directory that contains boards.yaml.
+func resolveBoardPath(p, baseDir string) string {
+	p = expandPath(p)
+	if p != "" && !filepath.IsAbs(p) && baseDir != "" {
+		p = filepath.Join(baseDir, p)
+	}
+	return p
 }
 
 // expandPath expands ~ and environment variables in a board path.

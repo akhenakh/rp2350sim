@@ -3275,14 +3275,34 @@ func busPanel(snap MachineState) {
 			Container(Attrs(Gap(4), Pad(8), Corners(6), Background(220, 10, 18, 1),
 				BorderWidth(1), BorderColor(220, 20, 26, 1)), func() {
 				Label("Built-in presets", FontSize(12), FontWeight(700))
-				Container(Attrs(Row, Gap(6), Wrap), func() {
-					for _, d := range selectedBoard.I2CPresets {
-						Label(fmt.Sprintf("I2C%d %s 0x%02x", d.Bus, strings.ToUpper(d.Preset), d.Addr),
-							FontSize(11), Fonts(Monospace...), TextColor(140, 45, 68, 1))
-					}
-					for _, d := range selectedBoard.SPIPresets {
-						Label(fmt.Sprintf("SPI%d CS%d %s", d.Bus, d.CS, strings.ToUpper(d.Preset)),
-							FontSize(11), Fonts(Monospace...), TextColor(140, 45, 68, 1))
+				states := emu.BusPresetStates()
+				Container(Attrs(Row, Gap(10), Wrap), func() {
+					for _, st := range states {
+						Container(Attrs(Gap(2)), func() {
+							if st.Kind == devices.BusI2C {
+								Label(fmt.Sprintf("I2C%d %s 0x%02x", st.Bus, strings.ToUpper(st.Name), st.Addr),
+									FontSize(11), Fonts(Monospace...), TextColor(140, 45, 68, 1))
+							} else {
+								Label(fmt.Sprintf("SPI%d CS%d %s", st.Bus, st.CS, strings.ToUpper(st.Name)),
+									FontSize(11), Fonts(Monospace...), TextColor(140, 45, 68, 1))
+							}
+							for _, line := range st.Lines {
+								Label(line, FontSize(10), Fonts(Monospace...), TextColor(200, 6, 70, 1))
+							}
+							if st.Inputs {
+								for port := range 2 {
+									Container(Attrs(Row, Gap(2), CrossMid), func() {
+										Label(fmt.Sprintf("P%c", 'A'+port), FontSize(10))
+										for bit := range 8 {
+											if Button(NoIcon, strconv.Itoa(bit)) {
+												emu.TogglePresetInput(st.Bus, st.Addr, port, bit)
+												RequestNextFrame()
+											}
+										}
+									})
+								}
+							}
+						})
 					}
 				})
 				Label("Attached directly to the emulated bus; no external script or TCP client needed.",

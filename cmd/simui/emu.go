@@ -306,6 +306,10 @@ type Emu struct {
 	hang     *rp2350.HangInfo
 	hangText string
 
+	// presets are the attached built-in bus devices, kept for the Bus tab's
+	// live state and input toggles.
+	presets []presetHandle
+
 	// Profile tab state: the chip owns raw collection; the report is rebuilt
 	// at most every few virtual milliseconds and frozen once stopped.
 	plugins     []*deviceplugin.Plugin
@@ -1879,31 +1883,124 @@ func (e *Emu) attachPlugins(c *rp2350.Chip, b *BoardDef, attachSPI func(bus, cs 
 	return selects
 }
 
+// BusPresetStates snapshots the attached presets for the Bus tab. The lock is
+// the one held while the emulator steps, so models are never read mid-run.
+func (e *Emu) BusPresetStates() []devices.BusPresetState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]devices.BusPresetState, 0, len(e.presets))
+	for _, h := range e.presets {
+		st := devices.BusPresetState{
+			Name: h.name, Kind: h.kind, Bus: h.bus, Addr: h.addr, CS: h.cs,
+		}
+		if h.view != nil {
+			st.Lines = h.view.PresetState()
+		}
+		if h.inputs != nil {
+			st.Inputs = true
+			st.PortA, st.PortB = h.inputs.Inputs()
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// TogglePresetInput flips one host-visible input bit on an attached preset.
+func (e *Emu) TogglePresetInput(bus, addr, port, bit int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, h := range e.presets {
+		if h.kind == devices.BusI2C && h.bus == bus && h.addr == addr && h.inputs != nil {
+			h.inputs.ToggleInput(port, bit)
+			return true
+		}
+	}
+	return false
+}
+
+// presetHandle is one attached built-in bus device.
+type presetHandle struct {
+	kind   devices.BusKind
+	name   string
+	bus    int
+	addr   int
+	cs     int
+	view   devices.PresetStateProvider
+	inputs devices.PresetInputProvider
+}
+
+// presetOptions builds the model options for one I2C preset definition.
+func presetOptions(c *rp2350.Chip, d *I2CPresetDef) devices.PresetOptions {
+	opts := devices.PresetOptions{
+		Chip:     c,
+		File:     d.File,
+		Inputs:   d.Inputs,
+		Pullups:  d.Pullups,
+		ToggleMS: d.ToggleMS,
+		WrMS:     d.WrMS,
+	}
+	pins := map[string]int{}
+	for name, p := range map[string]*int{"int": d.Int, "int_a": d.IntA, "int_b": d.IntB, "sqw": d.Sqw} {
+		if p != nil {
+			pins[name] = *p
+		}
+	}
+	if len(pins) > 0 {
+		opts.Pins = pins
+	}
+	if d.Temp != nil || d.RH != nil {
+		opts.Values = map[string]float64{}
+		if d.Temp != nil {
+			opts.Values["temperature"] = *d.Temp
+		}
+		if d.RH != nil {
+			opts.Values["humidity"] = *d.RH
+		}
+	}
+	return opts
+}
+
 // attachBusPresets attaches the board's built-in I2C/SPI device presets to a
 // fresh chip. SPI presets also reset their command state when their chip
 // select is asserted, so every frame starts at a command byte.
 func (e *Emu) attachBusPresets(c *rp2350.Chip, b *BoardDef, attachSPI func(bus, cs int, fn func(byte) byte)) {
 	e.presetErr = e.presetErr[:0]
+	e.presets = e.presets[:0]
 	if b == nil {
 		return
 	}
-	for _, d := range b.I2CPresets {
-		dev, addr, err := devices.NewI2CPreset(d.Preset, d.Addr)
+	for i := range b.I2CPresets {
+		d := &b.I2CPresets[i]
+		dev, addr, err := devices.NewI2CPreset(d.Preset, d.Addr, presetOptions(c, d))
 		if err != nil {
 			e.presetErr = append(e.presetErr, fmt.Sprintf("I2C%d %s: %v", d.Bus, d.Preset, err))
 			continue
 		}
 		c.AttachI2C(d.Bus, addr, dev)
+		h := presetHandle{kind: devices.BusI2C, name: d.Preset, bus: d.Bus, addr: int(addr)}
+		if v, ok := dev.(devices.PresetStateProvider); ok {
+			h.view = v
+		}
+		if v, ok := dev.(devices.PresetInputProvider); ok {
+			h.inputs = v
+		}
+		e.presets = append(e.presets, h)
 	}
 	selects := map[int]func(){}
-	for _, d := range b.SPIPresets {
-		p, err := devices.NewSPIPreset(d.Preset)
+	for i := range b.SPIPresets {
+		d := &b.SPIPresets[i]
+		p, err := devices.NewSPIPreset(d.Preset, devices.PresetOptions{Chip: c, Volts: d.Volts})
 		if err != nil {
 			e.presetErr = append(e.presetErr, fmt.Sprintf("SPI%d CS%d %s: %v", d.Bus, d.CS, d.Preset, err))
 			continue
 		}
 		attachSPI(d.Bus, d.CS, p.Transfer)
 		selects[d.CS] = p.Select
+		h := presetHandle{kind: devices.BusSPI, name: d.Preset, bus: d.Bus, cs: d.CS}
+		if p.View != nil {
+			h.view = p.View
+		}
+		e.presets = append(e.presets, h)
 	}
 	if len(selects) == 0 {
 		return

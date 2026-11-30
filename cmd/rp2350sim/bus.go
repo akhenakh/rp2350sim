@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -128,6 +129,98 @@ type busPresetSpec struct {
 	name string
 	addr int // I2C only; 0 selects the preset default
 	cs   int // SPI only
+	opts devices.PresetOptions
+}
+
+// parsePresetOptions parses the optional comma-separated preset settings:
+//
+//	int=20, int_a=21, int_b=22, sqw=23, file=path, inputs=0x0001,
+//	pullups=0x00ff, toggle_ms=500, wr_ms=2, temp=25, rh=50
+//
+// and for SPI: volts=0.5:1.0:2.0 (one value per MCP3008 channel).
+func parsePresetOptions(kind devices.BusKind, raw string) (devices.PresetOptions, error) {
+	var opts devices.PresetOptions
+	if strings.TrimSpace(raw) == "" {
+		return opts, nil
+	}
+	pins := map[string]int{}
+	values := map[string]float64{}
+	for part := range strings.SplitSeq(raw, ",") {
+		key, val, ok := strings.Cut(part, "=")
+		if !ok {
+			return opts, fmt.Errorf("preset option %q: want key=value", part)
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.TrimSpace(val)
+		switch key {
+		case "int", "int_a", "int_b", "sqw":
+			if kind != devices.BusI2C {
+				return opts, fmt.Errorf("preset option %s is only valid for I2C presets", key)
+			}
+			pin, err := strconv.Atoi(val)
+			if err != nil || pin < 0 || pin > 47 {
+				return opts, fmt.Errorf("preset option %s: GPIO must be 0..47", key)
+			}
+			pins[key] = pin
+		case "file":
+			if val == "" {
+				return opts, fmt.Errorf("preset option file needs a path")
+			}
+			opts.File = os.ExpandEnv(val)
+		case "inputs", "pullups":
+			n, err := strconv.ParseUint(val, 0, 16)
+			if err != nil {
+				return opts, fmt.Errorf("preset option %s: want 16 bits, got %q", key, val)
+			}
+			if key == "inputs" {
+				opts.Inputs = uint16(n)
+			} else {
+				opts.Pullups = uint16(n)
+			}
+		case "toggle_ms":
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 0 {
+				return opts, fmt.Errorf("preset option toggle_ms: want non-negative ms")
+			}
+			opts.ToggleMS = n
+		case "wr_ms":
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 0 || n > 100 {
+				return opts, fmt.Errorf("preset option wr_ms: want 0..100")
+			}
+			opts.WrMS = n
+		case "temp", "rh":
+			f, err := strconv.ParseFloat(val, 64)
+			if err != nil {
+				return opts, fmt.Errorf("preset option %s: want a number", key)
+			}
+			if key == "temp" {
+				values["temperature"] = f
+			} else {
+				values["humidity"] = f
+			}
+		case "volts":
+			if kind != devices.BusSPI {
+				return opts, fmt.Errorf("preset option volts is only valid for SPI presets")
+			}
+			for v := range strings.SplitSeq(val, ":") {
+				f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				if err != nil || f < 0 || f > 5 {
+					return opts, fmt.Errorf("preset option volts: %q is not 0..5 V", v)
+				}
+				opts.Volts = append(opts.Volts, f)
+			}
+		default:
+			return opts, fmt.Errorf("unknown preset option %q", key)
+		}
+	}
+	if len(pins) > 0 {
+		opts.Pins = pins
+	}
+	if len(values) > 0 {
+		opts.Values = values
+	}
+	return opts, nil
 }
 
 // parseBusPresetSpecs parses repeatable preset flags:
@@ -149,7 +242,13 @@ func parseBusPresetSpecs(kind devices.BusKind, specs []string) ([]busPresetSpec,
 		if err != nil || bus < 0 || bus > 1 {
 			return nil, fmt.Errorf("%s preset %q: bus must be 0 or 1", kind, raw)
 		}
-		spec := busPresetSpec{kind: kind, bus: bus}
+		base, optStr, _ := strings.Cut(rest, ",")
+		opts, err := parsePresetOptions(kind, optStr)
+		if err != nil {
+			return nil, fmt.Errorf("%s preset %q: %w", kind, raw, err)
+		}
+		rest = strings.TrimSpace(base)
+		spec := busPresetSpec{kind: kind, bus: bus, opts: opts}
 		switch kind {
 		case devices.BusI2C:
 			name, addrPart, hasAddr := strings.Cut(rest, "@")
@@ -208,6 +307,13 @@ func parseBusPresetSpecs(kind devices.BusKind, specs []string) ([]busPresetSpec,
 	return out, nil
 }
 
+// presetSpecOptions copies a parsed spec's options and binds the chip.
+func presetSpecOptions(spec busPresetSpec, c *rp2350.Chip) devices.PresetOptions {
+	opts := spec.opts
+	opts.Chip = c
+	return opts
+}
+
 // attachBusPresets attaches built-in device models to the chip. addSPI joins
 // them to the same per-bus client list as LCD/SD/Ethernet.
 func attachBusPresets(
@@ -224,7 +330,7 @@ func attachBusPresets(
 				return fmt.Errorf("i2c preset %s: bus %d address 0x%02x already has a device",
 					spec.name, spec.bus, spec.addr)
 			}
-			dev, addr, err := devices.NewI2CPreset(spec.name, spec.addr)
+			dev, addr, err := devices.NewI2CPreset(spec.name, spec.addr, presetSpecOptions(spec, c))
 			if err != nil {
 				return err
 			}
@@ -234,7 +340,7 @@ func attachBusPresets(
 				slog.Int("bus", spec.bus),
 				slog.String("addr", fmt.Sprintf("0x%02x", addr)))
 		case devices.BusSPI:
-			p, err := devices.NewSPIPreset(spec.name)
+			p, err := devices.NewSPIPreset(spec.name, presetSpecOptions(spec, c))
 			if err != nil {
 				return err
 			}
