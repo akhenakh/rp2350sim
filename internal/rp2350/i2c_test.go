@@ -130,3 +130,32 @@ func TestI2CResetValuesAndActivity(t *testing.T) {
 		t.Fatalf("ACTIVITY/START_DET clear registers failed: %#x", raw)
 	}
 }
+
+// busyI2C is a device that refuses its address while busy (EEPROM write
+// cycle), and records whether any data byte was delivered.
+type busyI2C struct {
+	written int
+}
+
+func (b *busyI2C) Write(byte)       { b.written++ }
+func (b *busyI2C) Read() byte       { return 0 }
+func (b *busyI2C) AckAddress() bool { return false }
+
+func TestI2CAddressNackFromDevice(t *testing.T) {
+	c := New()
+	dev := &busyI2C{}
+	c.AttachI2C(0, 0x50, dev)
+	const base = 0x40090000
+	c.Write32(base+i2cENABLE, 1)
+	c.Write32(base+i2cTAR, 0x50)
+	c.Write32(base+i2cDATA, 0x10)
+	if got := c.Read32(base + i2cTXABRTSRC); got&i2cABRT7BAddrNoAck == 0 {
+		t.Fatalf("abort source = %#x, want ABRT_7B_ADDR_NOACK", got)
+	}
+	if dev.written != 0 {
+		t.Fatalf("busy device received %d data bytes", dev.written)
+	}
+	if !c.i2c[0].idle {
+		t.Fatal("address NACK did not return the controller to idle")
+	}
+}

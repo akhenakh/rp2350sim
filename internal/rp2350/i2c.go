@@ -45,6 +45,13 @@ type I2CWireDevice interface {
 	ReadAck() (byte, bool)
 }
 
+// I2CAddressAck is implemented by targets that can refuse their own address,
+// for example an EEPROM that is still in a write cycle. The controller NACKs
+// the address and aborts the transaction before any data byte.
+type I2CAddressAck interface {
+	AckAddress() bool
+}
+
 // I2CTransaction is implemented by targets that need transaction boundaries
 // (a register pointer that survives a repeated start, or state cleared by the
 // STOP). Begin runs when the address is latched; End runs on STOP.
@@ -321,7 +328,7 @@ func (i *i2cBlock) abortReason() uint32 {
 	return i2cABRTTXDataNoAck
 }
 
-func (i *i2cBlock) startTransaction() {
+func (i *i2cBlock) startTransaction() bool {
 	i.idle = false
 	i.addrPhase = true
 	i.transactionOpen = true
@@ -330,6 +337,10 @@ func (i *i2cBlock) startTransaction() {
 		if a, ok := dev.(I2CAddressable); ok {
 			a.SetAddress(i.addr)
 		}
+		if a, ok := dev.(I2CAddressAck); ok && !a.AckAddress() {
+			i.abort(i2cABRT7BAddrNoAck)
+			return false
+		}
 		if t, ok := dev.(I2CTransaction); ok {
 			t.BeginTransaction()
 		}
@@ -337,6 +348,7 @@ func (i *i2cBlock) startTransaction() {
 	if i.chip.OnI2C != nil {
 		i.chip.OnI2C(i.id, i.chip.Cycles, "addr", i.addr, 0, true)
 	}
+	return true
 }
 
 func (i *i2cBlock) endTransaction() {
@@ -424,9 +436,13 @@ func (i *i2cBlock) execute(cmd uint32) {
 	stop := cmd&(1<<9) != 0
 	if i.idle {
 		// The first command after STOP starts a fresh transaction at TAR.
-		i.startTransaction()
+		if !i.startTransaction() {
+			return
+		}
 	} else if cmd&i2cRestart != 0 {
-		i.startTransaction()
+		if !i.startTransaction() {
+			return
+		}
 	}
 
 	if read {
