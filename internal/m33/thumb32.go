@@ -1092,12 +1092,10 @@ func (c *CPU) exec32Unary(hw1, hw2 uint16) {
 		case 0xB:
 			c.R[rd] = uint32(int32(int16(rev16(c.R[rm]))))
 		default:
-			// Parallel DSP add/sub (SADD16, UADD8, SHADD16, ...) is not
-			// modelled. Halting is better than silently doing nothing.
-			c.Halt("unimplemented parallel DSP instruction")
+			c.exec32Parallel(hw1, hw2)
 		}
-	case 0xFAA0: // SEL needs APSR.GE, which the DSP group does not model
-		c.Halt("unimplemented SEL (APSR.GE)")
+	case 0xFA80, 0xFAA0, 0xFAC0, 0xFAD0, 0xFAE0:
+		c.exec32Parallel(hw1, hw2)
 	case 0xFAB0: // CLZ
 		if op == 0x8 {
 			c.R[rd] = uint32(clz32(c.R[rm]))
@@ -1314,4 +1312,179 @@ func clz32(v uint32) int {
 		v <<= 1
 	}
 	return n
+}
+
+// exec32Parallel implements the signed/unsigned 16-bit and 8-bit parallel
+// add/sub group (SADD/SSUB/QADD/QSUB/SHADD/SHSUB/UADD/USUB/UQADD/UQSUB and
+// SASX/SSAX). SEL remains unsupported because it needs APSR.GE tracking.
+func (c *CPU) exec32Parallel(hw1, hw2 uint16) {
+	rn := uint32(hw1 & 0xF)
+	rd := uint32(hw2 >> 8 & 0xF)
+	rm := uint32(hw2 & 0xF)
+	op := uint32(hw2>>4) & 0xF
+	a, b := c.R[rn], c.R[rm]
+	group := hw1 & 0xFFF0
+	if group == 0xFAA0 {
+		switch op {
+		case 0x8: // SEL
+			c.Halt("unimplemented SEL (APSR.GE)")
+		case 0x0: // SASX (wrapping exchange, no saturation)
+			hi := uint16(int16(a>>16) + int16(b))
+			lo := uint16(int16(a) - int16(b>>16))
+			c.R[rd] = uint32(hi)<<16 | uint32(lo)
+		default:
+			c.Halt("unimplemented parallel DSP instruction")
+		}
+		return
+	}
+	if group == 0xFAE0 {
+		if op != 0 { // SSAX
+			c.Halt("unimplemented parallel DSP instruction")
+			return
+		}
+		hi := uint16(int16(a>>16) - int16(b))
+		lo := uint16(int16(a) + int16(b>>16))
+		c.R[rd] = uint32(hi)<<16 | uint32(lo)
+		return
+	}
+	var out uint32
+	lanes, width := 2, uint32(16)
+	if group == 0xFA80 || group == 0xFAC0 {
+		lanes, width = 4, 8
+	}
+	mask := uint32(1)<<width - 1
+	for lane := 0; lane < lanes; lane++ {
+		shift := uint32(lane) * width
+		sub := group == 0xFAC0 || group == 0xFAD0
+		av := (a >> shift) & mask
+		bv := (b >> shift) & mask
+		var res uint32
+		switch op {
+		case 0: // SADD/SSUB
+			if width == 16 {
+				s := int32(int16(av))
+				if sub {
+					s -= int32(int16(bv))
+				} else {
+					s += int32(int16(bv))
+				}
+				res = uint32(uint16(s))
+			} else {
+				s := int32(int8(av))
+				if sub {
+					s -= int32(int8(bv))
+				} else {
+					s += int32(int8(bv))
+				}
+				res = uint32(uint8(s))
+			}
+		case 1: // QADD/QSUB
+			if width == 16 {
+				s := int32(int16(av))
+				if sub {
+					s -= int32(int16(bv))
+				} else {
+					s += int32(int16(bv))
+				}
+				if s > 32767 || s < -32768 {
+					c.APSR |= flagQ
+				}
+				res = uint32(sat16(s))
+			} else {
+				s := int32(int8(av))
+				if sub {
+					s -= int32(int8(bv))
+				} else {
+					s += int32(int8(bv))
+				}
+				if s > 127 || s < -128 {
+					c.APSR |= flagQ
+				}
+				res = uint32(sat8(s))
+			}
+		case 2: // SHADD/SHSUB
+			if width == 16 {
+				s := int32(int16(av))
+				if sub {
+					s -= int32(int16(bv))
+				} else {
+					s += int32(int16(bv))
+				}
+				res = uint32(uint16(s >> 1))
+			} else {
+				s := int32(int8(av))
+				if sub {
+					s -= int32(int8(bv))
+				} else {
+					s += int32(int8(bv))
+				}
+				res = uint32(uint8(s >> 1))
+			}
+		case 4: // UADD/USUB
+			if sub {
+				res = av - bv
+			} else {
+				res = av + bv
+			}
+		case 5: // UQADD/UQSUB
+			u := int32(av)
+			if sub {
+				u -= int32(bv)
+			} else {
+				u += int32(bv)
+			}
+			// Lane saturating instructions leave APSR.Q unchanged; only the
+			// scalar QADD/QSUB family sets it. QEMU-verified.
+			if width == 16 {
+				res = uint32(sat16u(u))
+			} else {
+				res = uint32(sat8u(u))
+			}
+		default:
+			c.Halt("unimplemented parallel DSP instruction")
+			return
+		}
+		out |= (res & mask) << shift
+	}
+	c.R[rd] = out
+}
+
+func sat16(v int32) int16 {
+	if v > 32767 {
+		return 32767
+	}
+	if v < -32768 {
+		return -32768
+	}
+	return int16(v)
+}
+
+func sat16u(v int32) uint16 {
+	if v > 65535 {
+		return 65535
+	}
+	if v < 0 {
+		return 0
+	}
+	return uint16(v)
+}
+
+func sat8(v int32) int8 {
+	if v > 127 {
+		return 127
+	}
+	if v < -128 {
+		return -128
+	}
+	return int8(v)
+}
+
+func sat8u(v int32) uint8 {
+	if v > 255 {
+		return 255
+	}
+	if v < 0 {
+		return 0
+	}
+	return uint8(v)
 }

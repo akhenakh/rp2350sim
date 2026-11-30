@@ -209,6 +209,28 @@ SNIPPETS = [
 ("isb","isb sy"),
 ("addw","addw r0, r1, #0x123"),
 ("subw","subw r0, r1, #0x123"),
+("sadd16","sadd16 r0, r1, r2"),
+("ssub16","ssub16 r0, r1, r2"),
+("sadd8","sadd8 r0, r1, r2"),
+("ssub8","ssub8 r0, r1, r2"),
+("qadd16","qadd16 r0, r1, r2"),
+("qsub16","qsub16 r0, r1, r2"),
+("qadd8","qadd8 r0, r1, r2"),
+("qsub8","qsub8 r0, r1, r2"),
+("shadd16","shadd16 r0, r1, r2"),
+("shsub16","shsub16 r0, r1, r2"),
+("shadd8","shadd8 r0, r1, r2"),
+("shsub8","shsub8 r0, r1, r2"),
+("uadd16","uadd16 r0, r1, r2"),
+("usub16","usub16 r0, r1, r2"),
+("uadd8","uadd8 r0, r1, r2"),
+("usub8","usub8 r0, r1, r2"),
+("uqadd16","uqadd16 r0, r1, r2"),
+("uqsub16","uqsub16 r0, r1, r2"),
+("uqadd8","uqadd8 r0, r1, r2"),
+("uqsub8","uqsub8 r0, r1, r2"),
+("sasx","sasx r0, r1, r2"),
+("ssax","ssax r0, r1, r2"),
 ("it_eq","it eq\n moveq r0, r1"),
 ("it_ne","it ne\n movne r0, r1"),
 ("ite_eq","ite eq\n moveq r0, r1\n movne r2, r3"),
@@ -221,7 +243,7 @@ def asm_bytes(asm):
         op = os.path.join(d, "t.o")
         bp = os.path.join(d, "t.bin")
         open(sp, "w").write(src)
-        r = subprocess.run(["llvm-mc","-triple=thumbv8m.main","-filetype=obj",sp,"-o",op], capture_output=True)
+        r = subprocess.run(["llvm-mc","-triple=thumbv8m.main","-mattr=+dsp","-filetype=obj",sp,"-o",op], capture_output=True)
         if r.returncode != 0:
             raise SystemExit("asm failed for %r: %s" % (asm, r.stderr.decode()))
         subprocess.run(["llvm-objcopy","-O","binary","--only-section=.text",op,bp], check=True)
