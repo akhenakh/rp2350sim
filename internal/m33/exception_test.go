@@ -318,6 +318,34 @@ func TestSVCInsideITBlockStacksITState(t *testing.T) {
 	}
 }
 
+// TestExceptionReturnInsideITBlockKeepsRestoredITState: an exception return
+// restores the interrupted thread's ITSTATE from the stacked xPSR. Advancing
+// it afterwards (as an ordinary instruction in the handler's IT block would)
+// corrupts the thread's IT block.
+func TestExceptionReturnInsideITBlockKeepsRestoredITState(t *testing.T) {
+	bus := codeBus()
+	c := New(bus)
+	c.IPSR = 11
+	c.MSP = 0x7000
+	c.R[13] = 0x7000
+	const restored = 0x40
+	xpsr := uint32((restored>>2)<<10 | (restored&3)<<25 | 1<<24)
+	bus.Write32(0x7000+24, 0x2000) // thread PC
+	bus.Write32(0x7000+28, xpsr)   // thread xPSR with ITSTATE
+	c.R[14] = 0xFFFFFFF9           // thread, MSP, basic frame
+	put16(t, bus, 0x9000, 0x4770)  // bx lr
+	c.R[15] = 0x9000
+	c.itstate = 0x80 // IT, condition HI
+	c.APSR = flagC
+	c.Step()
+	if c.Halted {
+		t.Fatalf("exception return halted: %s", c.HaltReason)
+	}
+	if c.itstate != restored {
+		t.Fatalf("restored ITSTATE = %#x, want %#x", c.itstate, restored)
+	}
+}
+
 func TestBASEPRIWrites(t *testing.T) {
 	c := New(codeBus())
 	c.writeSpecialReg(0x11, 0xF5)

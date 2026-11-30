@@ -130,9 +130,10 @@ type CPU struct {
 	curPC uint32
 
 	// Exclusive-access monitor (one address per core).
-	monitor      uint32
-	monitorValid bool
-	itstate      uint8
+	monitor       uint32
+	monitorValid  bool
+	itstate       uint8
+	exceptionBack bool // the last instruction was an exception return
 
 	// Unimplemented is called for instructions the core does not decode.
 	// It may return false to ignore the instruction (advance past it).
@@ -441,6 +442,7 @@ func (c *CPU) Step() int {
 		}
 	}
 
+	c.exceptionBack = false
 	pc := c.R[15]
 	c.curPC = pc
 	hw1, hw2, wide := c.fetch(pc)
@@ -476,7 +478,9 @@ func (c *CPU) Step() int {
 		c.itNoFlags = false
 	}
 	c.syncSP()
-	if itBefore != 0 {
+	// An exception return restored the interrupted context's ITSTATE from the
+	// stacked xPSR; advancing it would corrupt the thread's IT block.
+	if itBefore != 0 && !c.exceptionBack {
 		c.advanceIT()
 	}
 	return 1
@@ -696,6 +700,7 @@ func (c *CPU) exceptionReturn(excReturn uint32) {
 		c.Halt("exception return in thread mode")
 		return
 	}
+	c.exceptionBack = true
 	returning := c.IPSR
 	if c.Interrupts != nil {
 		c.Interrupts.ReturnException(c.IPSR)
