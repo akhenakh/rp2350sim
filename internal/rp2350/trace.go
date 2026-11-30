@@ -119,6 +119,9 @@ func (c *Chip) traceWriteN(addr uint32, v uint32, size int) bool {
 
 // traceWrite32Core services the core-local ITM/DWT registers.
 func (c *Chip) traceWrite32Core(coreArg int, addr, v uint32) bool {
+	if addr < itmBase || addr > demcr {
+		return false
+	}
 	core := traceCore(coreArg)
 	switch {
 	case addr >= itmBase && addr < itmBase+0x80:

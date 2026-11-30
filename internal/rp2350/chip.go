@@ -1549,8 +1549,10 @@ func (c *Chip) LoadSegment(addr uint32, data []byte) error {
 // Bus interface implementation.
 
 func (c *Chip) Read8(addr uint32) uint8 {
-	if v, ok := c.traceReadN(addr, 1); ok {
-		return uint8(v)
+	if addr >= itmBase {
+		if v, ok := c.traceReadN(addr, 1); ok {
+			return uint8(v)
+		}
 	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize {
 		return c.SRAM[addr-SRAMBase]
@@ -1587,8 +1589,10 @@ func (c *Chip) Read8(addr uint32) uint8 {
 }
 
 func (c *Chip) Read16(addr uint32) uint16 {
-	if v, ok := c.traceReadN(addr, 2); ok {
-		return uint16(v)
+	if addr >= itmBase {
+		if v, ok := c.traceReadN(addr, 2); ok {
+			return uint16(v)
+		}
 	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize-1 {
 		o := addr - SRAMBase
@@ -1632,8 +1636,10 @@ func (c *Chip) Read16(addr uint32) uint16 {
 }
 
 func (c *Chip) Read32(addr uint32) uint32 {
-	if v, ok := c.traceRead32Core(c.core, addr); ok {
-		return v
+	if addr >= itmBase {
+		if v, ok := c.traceRead32Core(c.core, addr); ok {
+			return v
+		}
 	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize-3 {
 		o := addr - SRAMBase
@@ -1668,8 +1674,10 @@ func (c *Chip) Read32(addr uint32) uint32 {
 }
 
 func (c *Chip) Write8(addr uint32, v uint8) {
-	if c.traceWriteN(addr, uint32(v), 1) {
-		return
+	if addr >= itmBase {
+		if c.traceWriteN(addr, uint32(v), 1) {
+			return
+		}
 	}
 	if c.OnWrite != nil {
 		c.OnWrite(addr, uint32(v), 1)
@@ -1718,8 +1726,10 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 }
 
 func (c *Chip) Write16(addr uint32, v uint16) {
-	if c.traceWriteN(addr, uint32(v), 2) {
-		return
+	if addr >= itmBase {
+		if c.traceWriteN(addr, uint32(v), 2) {
+			return
+		}
 	}
 	if c.OnWrite != nil {
 		c.OnWrite(addr, uint32(v), 2)
@@ -1771,8 +1781,10 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 }
 
 func (c *Chip) Write32(addr uint32, v uint32) {
-	if c.traceWrite32Core(c.core, addr, v) {
-		return
+	if addr >= itmBase {
+		if c.traceWrite32Core(c.core, addr, v) {
+			return
+		}
 	}
 	if c.OnWrite != nil {
 		c.OnWrite(addr, v, 4)
