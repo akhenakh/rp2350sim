@@ -233,6 +233,7 @@ func (d *Device) Accept(sockfd int) (int, netip.AddrPort, error) {
 	// Swap the socket numbers: the accepted socket becomes the client and
 	// the listening socket moves to the free hardware socket.
 	lsock.sockn, csock.sockn = csock.sockn, lsock.sockn
+	csock.protocol = lsock.protocol
 
 	d.openSocket(lsock.sockn, lsock.protocol)
 	if err = d.bindSocket(lsock.sockn, lsock.port); err != nil {
@@ -435,6 +436,13 @@ func (d *Device) waitForData(sock *socket, deadline time.Time) (int, error) {
 		case irq == sockIntUnknown:
 			return 0, os.ErrDeadlineExceeded
 		case irq&sockIntDisconnect != 0:
+			// The peer may have sent its last payload in the same segment as
+			// FIN, in which case Sn_IR reports RECV|DISCON and the bytes are
+			// still in the RX buffer. DISCON is one-shot, so re-read the
+			// pending size before closing.
+			if received := d.readUint16(sockRXRecvSize, sockAddr(sock.sockn)); received > 0 {
+				return int(received), nil
+			}
 			sock.setClosed(true)
 			return 0, net.ErrClosed
 		}
