@@ -1277,16 +1277,6 @@ func (s *pioSM) inSource(src int) uint32 {
 	return 0
 }
 
-func pinCountMask(count int) uint32 {
-	if count <= 0 {
-		return 0
-	}
-	if count >= 32 {
-		return ^uint32(0)
-	}
-	return 1<<uint(count) - 1
-}
-
 func (s *pioSM) execIn(instr uint16) bool {
 	count := int(instr & 0x1F)
 	if count == 0 {
