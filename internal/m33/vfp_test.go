@@ -264,6 +264,42 @@ func TestVFPVMOVDoubleStillWorks(t *testing.T) {
 	}
 }
 
+// TestVFPVMOVSinglePair checks the coproc-10 form keeps the low register bit:
+// vmov s1, s2, r0, r1 is EC41 0A30, not S0/S1.
+func TestVFPVMOVSinglePair(t *testing.T) {
+	cpu := New(newTestBus())
+	cpu.R[0], cpu.R[1] = 0x11223344, 0x55667788
+	cpu.exec32Coproc(0xEC41, 0x0A30) // vmov s1, s2, r0, r1
+	if cpu.Halted {
+		t.Fatalf("vmov s1,s2 halted: %s", cpu.HaltReason)
+	}
+	if cpu.S[1] != 0x11223344 || cpu.S[2] != 0x55667788 {
+		t.Fatalf("s1,s2 = %#x %#x", cpu.S[1], cpu.S[2])
+	}
+	cpu.R[0], cpu.R[1] = 0, 0
+	cpu.exec32Coproc(0xEC51, 0x0A30) // vmov r0, r1, s1, s2
+	if cpu.R[0] != 0x11223344 || cpu.R[1] != 0x55667788 {
+		t.Fatalf("vmov s1,s2 read = %#x %#x", cpu.R[0], cpu.R[1])
+	}
+}
+
+// TestVFPVMOVHighDoubleRejected covers D16-D31: the assembler rejects them,
+// and the encoding must halt instead of aliasing D0-D15.
+func TestVFPVMOVHighDoubleRejected(t *testing.T) {
+	for _, hw2 := range []uint16{0x0B33, 0x0B3F} { // d19 and d31 forms
+		cpu := New(newTestBus())
+		cpu.exec32Coproc(0xEC41, hw2)
+		if !cpu.Halted || cpu.HaltReason != "undefined VFP double register" {
+			t.Fatalf("%04x: halted=%v reason=%q", hw2, cpu.Halted, cpu.HaltReason)
+		}
+	}
+	cpu := New(newTestBus())
+	cpu.exec32Coproc(0xEC41, 0x0A3F) // s31, s32: no consecutive partner
+	if !cpu.Halted || cpu.HaltReason != "undefined VFP single register pair" {
+		t.Fatalf("s31 pair halted=%v reason=%q", cpu.Halted, cpu.HaltReason)
+	}
+}
+
 // Only VRINTX reports inexact; the other VRINT forms leave FPSCR.IXC alone
 // (ARMv8 FPRoundInt's exact argument). The FE-space forms are .F32 only on
 // FPv5-SP; F16 and F64 encodings are UNDEFINED and must halt.

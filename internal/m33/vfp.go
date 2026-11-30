@@ -374,18 +374,48 @@ func vfpExpandImm(imm8 uint32) float32 {
 	return math.Float32frombits(bits)
 }
 
-// vfpDoubleTransfer handles VMOV Dm, Rt, Rt2 and VMOV Rt, Rt2, Dm.
+// vfpDoubleTransfer handles the two-core-register transfers: VMOV Dm, Rt, Rt2
+// / VMOV Rt, Rt2, Dm (coproc 11) and VMOV Sm, Sm+1, Rt, Rt2 / VMOV Rt, Rt2,
+// Sm, Sm+1 (coproc 10). The shared EC4x/EC5x encoding puts the coprocessor in
+// hw2[11:8] and the low register bit in hw2[5]; both are part of the register
+// number, so ignoring them aliases odd single pairs and D16-D31 onto the
+// low register file.
 func (c *CPU) vfpDoubleTransfer(hw1, hw2 uint16) {
-	dm := int(hw2 & 0xF)
 	rt := int(hw2 >> 12)
 	rt2 := int(hw1 & 0xF)
-	if hw1&0x0010 != 0 { // Dm to core
-		c.R[rt] = c.S[dm*2]
-		c.R[rt2] = c.S[dm*2+1]
-		return
+	toCore := hw1&0x0010 != 0
+	switch (hw2 >> 8) & 0xF {
+	case 0xA: // two consecutive single-precision registers
+		sm := int(hw2&0xF)<<1 | int((hw2>>5)&1)
+		if sm > 30 {
+			// S31 has no consecutive partner; the S32 encoding is UNDEFINED.
+			c.Halt("undefined VFP single register pair")
+			return
+		}
+		if toCore {
+			c.R[rt] = c.S[sm]
+			c.R[rt2] = c.S[sm+1]
+		} else {
+			c.S[sm] = c.R[rt]
+			c.S[sm+1] = c.R[rt2]
+		}
+	case 0xB: // one double-precision register
+		dm := int(hw2&0xF) | int((hw2>>5)&1)<<4
+		if dm > 15 {
+			// FPv5-SP only has D0-D15 (S0-S31); D16-D31 do not exist.
+			c.Halt("undefined VFP double register")
+			return
+		}
+		if toCore {
+			c.R[rt] = c.S[dm*2]
+			c.R[rt2] = c.S[dm*2+1]
+		} else {
+			c.S[dm*2] = c.R[rt]
+			c.S[dm*2+1] = c.R[rt2]
+		}
+	default:
+		c.Halt(fmt.Sprintf("unimplemented VFP dual transfer (%04x %04x)", hw1, hw2))
 	}
-	c.S[dm*2] = c.R[rt]
-	c.S[dm*2+1] = c.R[rt2]
 }
 
 func (c *CPU) vfpCoreTransfer(hw1, hw2 uint16) {
