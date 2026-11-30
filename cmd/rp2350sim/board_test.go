@@ -138,3 +138,29 @@ func TestBoardLogicSPISpec(t *testing.T) {
 }
 
 func testLogger() *slog.Logger { return logging.Discard() }
+
+func TestBoardInputsSurviveReset(t *testing.T) {
+	c := rp2350.New()
+	activeLow := false
+	b := &board.BoardDef{
+		Inputs: []board.InputDef{
+			{Kind: "button", ID: "btn", Pin: 14, ActiveLow: &activeLow, Initial: true},
+		},
+		Battery: &board.BatteryDevice{Pin: 28, Divider: 3, Volts: 3.9},
+	}
+	applyBoardInputs(c, b)
+	applyBoardBattery(c, b.Battery)
+	if !c.Pins.Level(14) {
+		t.Fatal("board input was not driven at attach")
+	}
+	if v := c.Pins.Voltage(28); v < 1.29 || v > 1.31 {
+		t.Fatalf("battery voltage at attach = %v", v)
+	}
+	c.Reset()
+	if !c.Pins.Level(14) {
+		t.Fatal("reset dropped the held board input")
+	}
+	if v := c.Pins.Voltage(28); v < 1.29 || v > 1.31 {
+		t.Fatalf("battery voltage after reset = %v", v)
+	}
+}

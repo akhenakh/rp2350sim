@@ -352,31 +352,47 @@ func boardLogicSPI(d *board.SPIDevice) string {
 	return spec
 }
 
-// applyBoardInputs drives the declared controls at their initial state.
+// applyBoardInputs drives the declared controls at their initial state and
+// reinstalls them after a watchdog or bootrom reset clears the pin model.
 func applyBoardInputs(c *rp2350.Chip, b *board.BoardDef) {
-	for i := range b.Inputs {
-		in := &b.Inputs[i]
-		low := in.IsActiveLow()
-		switch in.Kind {
-		case "button", "switch":
-			level := in.Initial
-			if low {
-				level = !level
+	apply := func() {
+		for i := range b.Inputs {
+			in := &b.Inputs[i]
+			low := in.IsActiveLow()
+			switch in.Kind {
+			case "button", "switch":
+				level := in.Initial
+				if low {
+					level = !level
+				}
+				c.Pins.SetExternal(in.Pin, level)
+			case "encoder":
+				a, b := boardQuadrature(0)
+				if low {
+					a, b = !a, !b
+				}
+				c.Pins.SetExternal(in.PinA, a)
+				c.Pins.SetExternal(in.PinB, b)
+			case "adc":
+				c.Pins.SetAnalog(in.Pin, float32(in.DefaultVolts()))
+			case "bootsel":
+				// The -bootsel flag owns QSPI_CSN in the headless runner.
 			}
-			c.Pins.SetExternal(in.Pin, level)
-		case "encoder":
-			a, b := boardQuadrature(0)
-			if low {
-				a, b = !a, !b
-			}
-			c.Pins.SetExternal(in.PinA, a)
-			c.Pins.SetExternal(in.PinB, b)
-		case "adc":
-			c.Pins.SetAnalog(in.Pin, float32(in.DefaultVolts()))
-		case "bootsel":
-			// The -bootsel flag owns QSPI_CSN in the headless runner.
 		}
 	}
+	apply()
+	c.AddResetHook(apply)
+}
+
+// applyBoardBattery drives the battery divider onto its ADC pin and reinstalls
+// the voltage after a reset clears the analog state.
+func applyBoardBattery(c *rp2350.Chip, d *board.BatteryDevice) {
+	if d == nil {
+		return
+	}
+	volts := float32(d.Volts / d.Divider)
+	c.Pins.SetAnalog(d.Pin, volts)
+	c.AddResetHook(func() { c.Pins.SetAnalog(d.Pin, volts) })
 }
 
 func boardQuadrature(phase uint8) (a, b bool) {

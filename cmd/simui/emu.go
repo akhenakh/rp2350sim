@@ -740,6 +740,9 @@ func (e *Emu) applyInputsLocked() {
 			e.bootselHeld = v.On
 		}
 	}
+	if b := e.board.Battery; b != nil {
+		c.Pins.SetAnalog(b.Pin, float32(b.Volts/b.Divider))
+	}
 	c.SetBootsel(e.bootselHeld)
 }
 
@@ -1695,6 +1698,9 @@ func (e *Emu) resetChip() {
 
 	c.OnTrace = e.recordTrace
 	e.chip = c
+	// A watchdog or rom_reboot reset clears the pin model without rebuilding
+	// the machine; put the board controls and battery back on the pads.
+	c.AddResetHook(e.applyInputsLocked)
 	e.profileCache = nil
 	e.profileCacheAt = 0
 	e.profileCacheEnd = false

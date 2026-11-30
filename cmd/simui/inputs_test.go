@@ -225,3 +225,25 @@ func TestQueuedEncoderSteps(t *testing.T) {
 		t.Fatalf("encoder phase after 20 ms = %d, want 1", got)
 	}
 }
+
+// TestBoardStateSurvivesChipReset checks a watchdog-style Chip.Reset keeps the
+// current controls and the battery divider, which the pin model clears.
+func TestBoardStateSurvivesChipReset(t *testing.T) {
+	e := NewEmu()
+	b := testInputsBoard()
+	b.Battery = &BatteryDevice{Pin: 28, Divider: 3, Volts: 3.9}
+	e.SetBoard(b)
+	e.SetInput("btn", InputValue{On: true})
+	if level(t, e, 15) {
+		t.Fatal("pressed active-low button is high")
+	}
+	e.mu.Lock()
+	e.chip.Reset()
+	e.mu.Unlock()
+	if level(t, e, 15) {
+		t.Fatal("chip reset dropped the pressed button")
+	}
+	if v := voltage(t, e, 28); v < 1.29 || v > 1.31 {
+		t.Fatalf("battery voltage after chip reset = %v", v)
+	}
+}

@@ -1031,9 +1031,7 @@ func main() {
 			c.AttachI2C(d.Bus, uint8(d.Addr), imu)
 			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, imu.Tick)
 		}
-		if d := boardDef.Battery; d != nil {
-			c.Pins.SetAnalog(d.Pin, float32(d.Volts/d.Divider))
-		}
+		applyBoardBattery(c, boardDef.Battery)
 		if d := boardDef.SD; d != nil {
 			image, dir := d.Image, d.Dir
 			if *sdDir != "" {
@@ -1073,7 +1071,9 @@ func main() {
 			imu = devices.NewQMI8658(c, 0x6b, 14, -1)
 			c.AttachI2C(0, 0x6b, imu)
 			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, imu.Tick)
-			c.Pins.SetAnalog(28, 3.9/3) // battery divider
+			const batteryVolts = float32(3.9 / 3) // battery divider
+			c.Pins.SetAnalog(28, batteryVolts)
+			c.AddResetHook(func() { c.Pins.SetAnalog(28, batteryVolts) })
 			card, err = newRunnerCard(c, 25, *sdImage, *sdDir)
 			if err != nil {
 				log.Error("sd card", slog.Any("err", err))
