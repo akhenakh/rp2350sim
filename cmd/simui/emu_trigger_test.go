@@ -9,6 +9,22 @@ import (
 
 // TestScopeTriggerRise drives GP5 low/high in 100 us periods and checks that
 // the rising-edge trigger freezes a window with the trigger inside it.
+// TestResetChipClearsScopeAndTrace: a reset or reload replaces the chip, so a
+// frozen scope capture and the old ITM trace ring must not survive it.
+func TestResetChipClearsScopeAndTrace(t *testing.T) {
+	e := &Emu{debugger: rp2350.NewDebugger(), otpSeedPage: -1}
+	e.frozenScope.triggered = true
+	e.frozenScope.info = "stale"
+	e.traceEvents = append(e.traceEvents, rp2350.TraceEvent{})
+	e.resetChip()
+	if e.frozenScope.triggered || e.frozenScope.info != "" {
+		t.Fatalf("frozen scope survived the reset: %+v", e.frozenScope)
+	}
+	if len(e.traceEvents) != 0 {
+		t.Fatalf("%d trace event(s) survived the reset", len(e.traceEvents))
+	}
+}
+
 // TestScopeTriggerAddsPin checks that arming a trigger on a pin outside the
 // channel list adds the channel instead of silently arming a dead trigger.
 func TestScopeTriggerAddsPin(t *testing.T) {

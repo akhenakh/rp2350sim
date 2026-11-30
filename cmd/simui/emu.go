@@ -1340,6 +1340,8 @@ func (e *Emu) resetChip() {
 	e.w6300 = nil
 	e.ethLog.reset()
 	e.frozen = frozenLogic{}
+	e.frozenScope = frozenScope{}
+	e.traceEvents = e.traceEvents[:0]
 	e.usbEvents = e.usbEvents[:0]
 	e.uartEvents = e.uartEvents[:0]
 	e.spiEvents = e.spiEvents[:0]
