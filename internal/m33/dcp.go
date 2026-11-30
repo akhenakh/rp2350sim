@@ -41,13 +41,7 @@ const (
 	dcpSqrt
 )
 
-type dcpConvert uint8
-
 const (
-	dcpConvertNone dcpConvert = iota
-	dcpConvertTruncate
-	dcpConvertRound
-
 	// dcpEngagedBit is the status register's engaged flag. The SDK's
 	// save/restore path round-trips it through REFD/WEFD.
 	dcpEngagedBit = 1 << 8
@@ -59,7 +53,6 @@ type dcpState struct {
 	format  dcpFormat // operand format
 	engaged bool
 	op      dcpOp
-	convert dcpConvert
 	flags   uint32
 	class   uint32
 }
@@ -85,7 +78,6 @@ func (c *CPU) execDCP(hw1, hw2 uint16) {
 }
 
 func (c *CPU) dcpMCRR(hw1, hw2 uint16) {
-	c.dcp.convert = dcpConvertNone
 	opc := (hw2 >> 4) & 0xF
 	crm := hw2 & 0xF
 	rt := uint32(hw2 >> 12)
@@ -250,12 +242,6 @@ func (c *CPU) dcpMRC(hw1, hw2 uint16, peek bool) {
 		}
 	case crm == 3: // RDIC/RDUC
 		c.finish()
-		switch c.dcp.convert {
-		case dcpConvertTruncate:
-			c.dcp.result = math.Trunc(c.dcp.result)
-		case dcpConvertRound:
-			c.dcp.result = math.Round(c.dcp.result)
-		}
 		if rt != 15 {
 			if opc2 == 0 {
 				c.R[rt] = dcpToInt32(c.dcp.result)
@@ -279,7 +265,6 @@ func (c *CPU) dcpCDP(hw1, hw2 uint16) {
 	case opc1 == 0 && crm == 0 && opc2 == 0: // INIT
 		c.dcp.x, c.dcp.y, c.dcp.result = 0, 0, 0
 		c.dcp.op = dcpNone
-		c.dcp.convert = dcpConvertNone
 		c.dcp.engaged = false
 	case opc1 == 0 && crm == 1 && opc2 == 0: // ADD0 (prepare)
 		c.dcp.op = dcpAdd
@@ -294,11 +279,19 @@ func (c *CPU) dcpCDP(hw1, hw2 uint16) {
 		c.dcp.op = dcpSqrt
 		c.dcp.engaged = true
 	case opc1 == 8 && crm == 0 && opc2 == 2: // NTDC
+		// The datasheet calls NTDC/NRDC the pre-integer conversion: the
+		// truncated/rounded value is in X before RDIC/RDUC reads it. Doing it
+		// here keeps it in the state the SDK saves and restores across an
+		// interrupt; a deferred mode flag was not part of that save.
 		c.finish()
-		c.dcp.convert = dcpConvertTruncate
+		c.dcp.x = math.Trunc(c.dcp.result)
+		c.dcp.result = c.dcp.x
+		c.dcp.op = dcpNone
 	case opc1 == 8 && crm == 0 && opc2 == 3: // NRDC
 		c.finish()
-		c.dcp.convert = dcpConvertRound
+		c.dcp.x = math.Round(c.dcp.result)
+		c.dcp.result = c.dcp.x
+		c.dcp.op = dcpNone
 	case opc1 == 8: // NORM/NRDF/NRDD
 		if (crm == 2 && opc2 == 1) || (crm == 0 && opc2 == 1) {
 			c.finish()
