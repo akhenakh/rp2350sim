@@ -13,6 +13,10 @@ dist/
 
 ci.log
 
+# Local-only RP2350 datasheet extraction used as the hardware oracle.
+/rp2350-spec.md
+/extract/
+
 # Generated Hugo documentation content and build output
 site/content/docs/
 site/static/docs/
