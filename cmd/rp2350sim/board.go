@@ -335,6 +335,23 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 	return presetSelects, pluginSelects, plugins, nil
 }
 
+// boardLogicSPI renders a board's SPI logic configuration as the
+// -logic-spi flag form. Optional pins use -1 so the parser can keep the CS
+// field when MISO is not wired.
+func boardLogicSPI(d *board.SPIDevice) string {
+	spec := fmt.Sprintf("%d,%d", d.SCK, d.MOSI)
+	miso, cs := d.MISOPin(), d.CSPin()
+	if miso >= 0 {
+		spec += fmt.Sprintf(",%d", miso)
+	} else if cs >= 0 {
+		spec += ",-1"
+	}
+	if cs >= 0 {
+		spec += fmt.Sprintf(",%d", cs)
+	}
+	return spec
+}
+
 // applyBoardInputs drives the declared controls at their initial state.
 func applyBoardInputs(c *rp2350.Chip, b *board.BoardDef) {
 	for i := range b.Inputs {

@@ -545,7 +545,7 @@ func main() {
 			}
 			spiTCPFlag = append(spiTCPFlag, fmt.Sprintf("%d:%d%s", d.Bus, d.CS, ep))
 		}
-		if l := b.Logic; l != nil && (*logicOut != "" || *logicPins != "" || *logicUART != "" || *logicI2C != "" || *logicSPI != "") {
+		if l := b.Logic; l != nil && (*logicOut != "" || *logicPins != "" || *logicUART != "" || *logicI2C != "" || *logicSPI != "" || *vcdOut != "") {
 			if *logicPins == "" {
 				pins := b.LogicPins()
 				vals := make([]string, len(pins))
@@ -561,17 +561,7 @@ func main() {
 				*logicI2C = fmt.Sprintf("%d,%d", l.I2C.SDA, l.I2C.SCL)
 			}
 			if *logicSPI == "" && l.SPI != nil {
-				spec := fmt.Sprintf("%d,%d", l.SPI.SCK, l.SPI.MOSI)
-				if l.SPI.MISOPin() >= 0 {
-					spec += fmt.Sprintf(",%d", l.SPI.MISOPin())
-				}
-				if l.SPI.CSPin() >= 0 {
-					if l.SPI.MISOPin() < 0 {
-						spec += ","
-					}
-					spec += fmt.Sprintf(",%d", l.SPI.CSPin())
-				}
-				*logicSPI = spec
+				*logicSPI = boardLogicSPI(l.SPI)
 			}
 		}
 		switch {

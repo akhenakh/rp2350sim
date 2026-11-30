@@ -115,4 +115,26 @@ boards:
 	}
 }
 
+func TestBoardLogicSPISpec(t *testing.T) {
+	miso, cs := 4, 9
+	for _, tc := range []struct {
+		name string
+		dev  *board.SPIDevice
+		want string
+	}{
+		{"all pins", &board.SPIDevice{SCK: 10, MOSI: 11, MISO: &miso, CS: &cs}, "10,11,4,9"},
+		{"no miso", &board.SPIDevice{SCK: 10, MOSI: 11, CS: &cs}, "10,11,-1,9"},
+		{"no cs", &board.SPIDevice{SCK: 18, MOSI: 19, MISO: &miso}, "18,19,4"},
+		{"sck and mosi", &board.SPIDevice{SCK: 18, MOSI: 19}, "18,19"},
+	} {
+		if got := boardLogicSPI(tc.dev); got != tc.want {
+			t.Errorf("%s: boardLogicSPI = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	// The rendered form must be accepted by the logic analyzer parser.
+	if _, err := newLogicCapture("", "", "", boardLogicSPI(&board.SPIDevice{SCK: 10, MOSI: 11, CS: &cs}), 2e6, 1024, "test"); err != nil {
+		t.Fatalf("board logic spec rejected: %v", err)
+	}
+}
+
 func testLogger() *slog.Logger { return logging.Discard() }
