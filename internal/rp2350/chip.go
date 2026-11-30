@@ -982,9 +982,9 @@ func (c *Chip) tickPeripherals() {
 	}
 	for i := range c.tmr {
 		// An unarmed timer only advances its counter, and every register read
-		// ticks it lazily first. Per-cycle ticking is only needed to fire an
-		// alarm at the exact cycle.
-		if c.tmr[i].armed != 0 {
+		// ticks it lazily first. A sys_clk timer can fire on any cycle; a
+		// 1 MHz timer changes only on the microsecond grid below.
+		if c.tmr[i].armed != 0 && c.tmr[i].source&1 != 0 {
 			c.tmr[i].tick(c.Cycles)
 		}
 	}
@@ -1001,6 +1001,13 @@ func (c *Chip) tickPeripherals() {
 	for c.Cycles >= c.nextMicros {
 		c.lastMicros++
 		t := c.lastMicros
+		for i := range c.tmr {
+			// A 1 MHz timer cannot change between boundaries; ticking it on
+			// the grid is exact and keeps two divisions off the per-cycle path.
+			if c.tmr[i].armed != 0 && c.tmr[i].source&1 == 0 {
+				c.tmr[i].tick(t * cyclesPerMicrosecond)
+			}
+		}
 		if c.wd != nil {
 			c.wd.tick(t)
 		}
