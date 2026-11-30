@@ -61,3 +61,15 @@ Pico 2 W's CYW43439 modelled at the gSPI pins with the stock TinyGo driver, a
 virtual access point with DHCP, DNS and NTP, a gVisor userland TCP/IP stack
 with NAT (exercised with NTP, MQTT and TLS), Bluetooth HCI over the shared bus,
 the Wi-Fi clock demo, the PIO fidelity work, and the Wi-Fi/UART tabs.
+
+## From flags to scenarios
+
+[![rp2350sim from flags to scenarios](https://img.youtube.com/vi/IS0fc9i3D40/hqdefault.jpg)](https://youtu.be/IS0fc9i3D40)
+
+[Watch on YouTube](https://youtu.be/IS0fc9i3D40) — a developer workflow from
+scratch to CI: start with one CLI command and device flags, promote the wiring
+to a single board file shared by the CLI and the UI, then derive healthy,
+low-battery and missing-gauge fixtures with YAML anchors and run them as a CI
+matrix. Real TinyGo firmware drives the LCD, I2C fuel gauge, microSD and
+CYW43439, and the same image runs in flag mode, board mode and the UI. The
+written guide is [workflow_guide.md](workflow_guide.md).
