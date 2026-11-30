@@ -79,6 +79,11 @@ type Chip struct {
 	psramLatency  uint32
 	psramCS       int
 	psramWritable bool
+	// psramCodePages marks 4 KiB PSRAM pages fetched as code since the last
+	// predecode invalidation. A store flushes the cache only when it touches
+	// one of these pages; ordinary RAM traffic in PSRAM leaves code cached.
+	psramCodePages [PSRAMMaxSize / 4096 / 64]uint64
+	psramCodeAny   bool
 	// psramStall guards the engine advance charged for PSRAM latency: a DMA
 	// engine ticked from inside the stall may itself access PSRAM, and the
 	// outer advance already owns the virtual clock.
@@ -310,8 +315,10 @@ func New() *Chip {
 	c.NVIC = c.ppb[0]
 	c.CPU0 = m33.New(c)
 	c.CPU0.Interrupts = c.ppb[0]
+	c.CPU0.CodeFetch = c.markCodeFetch
 	c.CPU1 = m33.New(c)
 	c.CPU1.Interrupts = c.ppb[1]
+	c.CPU1.CodeFetch = c.markCodeFetch
 	predecode := m33.NewPredecodeCache()
 	c.CPU0.SetPredecodeCache(predecode)
 	c.CPU1.SetPredecodeCache(predecode)
@@ -1189,6 +1196,8 @@ func (c *Chip) invalidateCodeAll() {
 	if c.memGen == 0 {
 		c.memGen = 1
 	}
+	clear(c.psramCodePages[:])
+	c.psramCodeAny = false
 	if c.CPU0 != nil {
 		c.CPU0.InvalidatePredecodeAll(c.memGen)
 	}
@@ -1695,7 +1704,9 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 		c.psramAccess()
 		if c.psramWritable {
 			c.PSRAM[off] = v
-			c.invalidateCodeAll()
+			if c.psramCodeTouched(off, 1) {
+				c.invalidateCodeAll()
+			}
 		}
 		return
 	}
@@ -1743,7 +1754,9 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 		if c.psramWritable {
 			c.PSRAM[off] = byte(v)
 			c.PSRAM[off+1] = byte(v >> 8)
-			c.invalidateCodeAll()
+			if c.psramCodeTouched(off, 2) {
+				c.invalidateCodeAll()
+			}
 		}
 		return
 	}
@@ -1798,7 +1811,9 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 			c.PSRAM[off+1] = byte(v >> 8)
 			c.PSRAM[off+2] = byte(v >> 16)
 			c.PSRAM[off+3] = byte(v >> 24)
-			c.invalidateCodeAll()
+			if c.psramCodeTouched(off, 4) {
+				c.invalidateCodeAll()
+			}
 		}
 		return
 	}

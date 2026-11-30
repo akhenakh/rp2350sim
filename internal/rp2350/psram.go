@@ -201,6 +201,7 @@ func (c *Chip) ConfigurePSRAM(sizeBytes, latencyCycles uint32, csPin int) {
 	if sizeBytes > PSRAMMaxSize || sizeBytes&(sizeBytes-1) != 0 {
 		sizeBytes = 0
 	}
+	c.invalidateCodeAll()
 	c.psramSize = sizeBytes
 	c.psramLatency = latencyCycles
 	c.psramCS = csPin
@@ -309,6 +310,38 @@ func (c *Chip) qmiTranslate(win uint32) (uint32, bool) {
 // read Cycles directly and catch up on the next tickPeripherals.
 func (c *Chip) psramAccess() {
 	c.advanceEngines(uint64(c.psramLatency))
+}
+
+// markCodeFetch records that a PSRAM page was fetched as code. It is called
+// from the CPU's predecode-miss hook, so the bitmap tracks exactly the pages
+// whose cached instructions a store could invalidate.
+func (c *Chip) markCodeFetch(pc uint32) {
+	if c.psramSize == 0 || pc < PSRAMBase || pc >= PSRAMNoXlateBase+PSRAMWindowSize {
+		return
+	}
+	off, ok := c.psramOffset(pc)
+	if !ok || off >= c.psramSize {
+		return
+	}
+	page := off >> 12
+	c.psramCodePages[page>>6] |= uint64(1) << (page & 63)
+	c.psramCodeAny = true
+}
+
+// psramCodeTouched reports whether [off, off+size) covers a PSRAM page that
+// has been fetched as code since the last invalidation.
+func (c *Chip) psramCodeTouched(off, size uint32) bool {
+	if !c.psramCodeAny || c.psramSize == 0 || size == 0 {
+		return false
+	}
+	first := off >> 12
+	last := (off + size - 1) >> 12
+	for page := first; page <= last; page++ {
+		if c.psramCodePages[page>>6]&(uint64(1)<<(page&63)) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // advanceEngines moves the per-cycle engines forward by cycles. It exists for

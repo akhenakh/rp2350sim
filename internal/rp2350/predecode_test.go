@@ -72,3 +72,44 @@ func TestPredecodeFlashUpdate(t *testing.T) {
 		t.Fatalf("r0 = %d after flash reload, want 4 (stale predecode entry)", c.CPU0.R[0])
 	}
 }
+
+// TestPredecodePSRAMDataStoreKeepsCache checks ordinary PSRAM RAM traffic does
+// not flush instructions cached from code pages, while a code-page store does.
+func TestPredecodePSRAMDataStoreKeepsCache(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	c.ConfigurePSRAM(1<<20, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+	c.Write16(PSRAMNoXlateBase, 0xBF00) // nop
+	c.CPU0.R[15] = PSRAMBase
+	c.Step()
+	if !c.psramCodeTouched(0, 2) {
+		t.Fatal("fetch did not mark the PSRAM code page")
+	}
+	gen := c.MemoryGeneration()
+	c.Write32(PSRAMNoXlateBase+0x2000, 0x11223344) // data page
+	if c.MemoryGeneration() != gen {
+		t.Fatal("data-page store flushed the predecode cache")
+	}
+	c.Write32(PSRAMNoXlateBase, 0x11223344) // code page
+	if c.MemoryGeneration() == gen {
+		t.Fatal("code-page store did not flush the predecode cache")
+	}
+}
+
+// TestPredecodePSRAMWideInstructionMarksBothPages checks a Thumb-2 fetch that
+// straddles a page boundary marks the second page as well.
+func TestPredecodePSRAMWideInstructionMarksBothPages(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	c.ConfigurePSRAM(1<<20, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+	c.Write16(PSRAMNoXlateBase+0xFFE, 0xF000)
+	c.Write16(PSRAMNoXlateBase+0x1000, 0x0000)
+	c.CPU0.R[15] = PSRAMBase + 0xFFE
+	c.Step()
+	if !c.psramCodeTouched(0xFFE, 2) || !c.psramCodeTouched(0x1000, 2) {
+		t.Fatalf("wide fetch pages: %v %v",
+			c.psramCodeTouched(0xFFE, 2), c.psramCodeTouched(0x1000, 2))
+	}
+}

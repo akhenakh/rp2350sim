@@ -103,6 +103,10 @@ type CPU struct {
 
 	Bus        Bus
 	Interrupts Interrupts
+	// CodeFetch, when set, observes an instruction address on a predecode
+	// miss. The chip uses it to remember PSRAM pages that hold code so a data
+	// store does not invalidate the whole predecode cache.
+	CodeFetch func(addr uint32)
 
 	// Cycles counts retired instructions (a coarse cycle model).
 	Cycles uint64
@@ -408,9 +412,15 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 	if e.gen == p.gen && e.tagPlus == pc+2 {
 		return e.hw1, e.hw2, e.hw1 >= 0xE800
 	}
+	if c.CodeFetch != nil {
+		c.CodeFetch(pc)
+	}
 	hw1 = c.Bus.Read16(pc)
 	wide = hw1 >= 0xE800
 	if wide {
+		if c.CodeFetch != nil {
+			c.CodeFetch(pc + 2)
+		}
 		hw2 = c.Bus.Read16(pc + 2)
 	}
 	*e = predecodeEntry{tagPlus: pc + 2, hw1: hw1, hw2: hw2, gen: p.gen}
