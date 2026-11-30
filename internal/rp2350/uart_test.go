@@ -61,6 +61,34 @@ func TestUARTResetClearsHostQueue(t *testing.T) {
 	}
 }
 
+// TestUARTDROverrunClearsOnNewByte: UARTDR.OE is cleared when the FIFO accepts
+// a new character, not by UARTECR (datasheet UARTDR bit 11).
+func TestUARTDROverrunClearsOnNewByte(t *testing.T) {
+	c := New()
+	const base = 0x40070000
+	u := c.uart[0]
+	u.rxMu.Lock()
+	u.hostRx = []byte{0x41}
+	u.markOverrunLocked()
+	u.fillRXLocked()
+	cleared := !u.drOE
+	u.rxMu.Unlock()
+	if !cleared {
+		t.Fatal("a new character did not clear UARTDR.OE")
+	}
+	if got := c.Read32(base); got&uartDROE != 0 {
+		t.Fatalf("UARTDR after a new character has OE set: %#x", got)
+	}
+	// UARTECR is a write-any-value clear of the RSR error bits.
+	u.rxMu.Lock()
+	u.rsr = uartRSOE
+	u.rxMu.Unlock()
+	c.Write32(base+0x04, 0)
+	if got := c.Read32(base + 0x04); got != 0 {
+		t.Fatalf("UARTECR write of 0 left RSR = %#x", got)
+	}
+}
+
 func TestUARTECRPreservesOverrunInterrupt(t *testing.T) {
 	c := New()
 	const base = 0x40070000

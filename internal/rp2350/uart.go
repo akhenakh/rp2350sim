@@ -192,9 +192,10 @@ func newUART(c *Chip, base uint32, id int) *uartBlock {
 			if u.OnByte != nil {
 				u.OnByte(byte(v))
 			}
-		case 0x04: // UARTECR
+		case 0x04: // UARTECR: any write clears the framing/parity/break/overrun
+			// status bits; the written data is ignored.
 			u.rxMu.Lock()
-			u.rsr &^= v & 0xf
+			u.rsr = 0
 			u.updateInterruptsLocked(c)
 			u.rxMu.Unlock()
 		case 0x2c: // UARTLCR_H
@@ -258,6 +259,11 @@ func (u *uartBlock) fillRXLocked() {
 		return
 	}
 	n := min(depth-len(u.rx), len(u.hostRx))
+	if n > 0 {
+		// UARTDR.OE clears once the FIFO has room and a new character is
+		// written; it is not tied to UARTECR (datasheet UARTDR bit 11).
+		u.drOE = false
+	}
 	u.rx = append(u.rx, u.hostRx[:n]...)
 	u.hostRx = u.hostRx[n:]
 	if len(u.hostRx) == 0 {
