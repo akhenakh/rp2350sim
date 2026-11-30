@@ -206,7 +206,7 @@ func (c *Chip) Peek8(addr uint32) (byte, bool) {
 	if xipMaintenance(addr) {
 		return 0, true
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize > 0 && off < c.psramSize {
 			return c.PSRAM[off], true
 		}

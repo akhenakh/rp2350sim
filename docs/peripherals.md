@@ -381,6 +381,12 @@ SRAM-fast, while higher values slow the virtual clock for every access (timers
 and DMA see the stall too). Accesses past the configured size are reported as
 unmapped.
 
+The cached (`0x11000000`) and uncached (`0x15000000`) window-1 views honour the
+QMI `ATRANS4..7` pane translation, so firmware can map PSRAM anywhere in the
+16 MiB window; `0x1d000000` bypasses translation and addresses the device
+directly. Writing a translation register drops the instruction predecode
+cache, like a real cache flush after a remap.
+
 **UI.** The `pico2-psram` board declares `psram: {size_mb: 8, cs: 8, latency:
 6}`; the Board status line shows `PSRAM 8 MB · 6 cyc`. `task ui:psram` loads
 the C demo.

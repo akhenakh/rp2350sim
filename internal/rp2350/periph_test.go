@@ -37,7 +37,7 @@ func TestQMIResetRegisters(t *testing.T) {
 		tests = append(tests, struct {
 			off  uint32
 			want uint32
-		}{off: 0x34 + uint32(i)*4, want: 0x04000000 + uint32(i)*0x400})
+		}{off: 0x34 + uint32(i)*4, want: 0x04000000 + uint32(i%4)*0x400})
 	}
 	check := func() {
 		t.Helper()

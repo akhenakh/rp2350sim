@@ -55,9 +55,10 @@ func newQMI() *qmiBlock {
 
 	q.block.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		switch off {
-		case 0x00: // DIRECT_CSR: never busy, RXEMPTY tracks the response queue.
+		case 0x00: // DIRECT_CSR: never busy, TXEMPTY tracks the write FIFO.
 			v := q.block.regs[0]
 			v &^= 1 << 1 // BUSY
+			v |= 1 << 11 // TXEMPTY: transfers complete instantly
 			if len(q.rx) == 0 {
 				v |= 1 << 16 // RXEMPTY
 			}
@@ -73,6 +74,11 @@ func newQMI() *qmiBlock {
 		return 0, false
 	}
 	q.block.writeFn = func(c *Chip, off, v uint32) {
+		// ATRANS0..7: a translation change moves window contents under the
+		// instruction predecode cache, which is virtual-address keyed.
+		if off >= 0x34 && off <= 0x50 {
+			c.invalidateCodeAll()
+		}
 		switch off {
 		case 0x00:
 			en := v&1 != 0
@@ -134,7 +140,8 @@ func (q *qmiBlock) resetRegisters() {
 	q.block.regs[0x2c/4] = 0x00001000 // M1_WFMT reset
 	q.block.regs[0x30/4] = 0x0000a002 // M1_WCMD reset
 	for i := range 8 {
-		q.block.regs[(0x34+uint32(i)*4)/4] = 0x04000000 + uint32(i)*0x400
+		// Identity mapping: each pane covers 4 MiB starting at its own base.
+		q.block.regs[(0x34+uint32(i)*4)/4] = 0x04000000 + uint32(i%4)*0x400
 	}
 }
 
@@ -236,20 +243,41 @@ func xipMaintenance(addr uint32) bool {
 	return addr >= XIPMaintenanceBase && addr < XIPNoTranslateBase
 }
 
-// psramAlias maps the cached and uncached QMI window-1 views. The maintenance
-// view at PSRAMMaintBase is deliberately absent: it carries cache operations,
-// not data, so aliasing it would let a ranged maintenance sweep overwrite the
-// PSRAM array.
-func psramAlias(addr uint32) (uint32, bool) {
+// psramOffset maps the cached and uncached QMI window-1 views to a byte offset
+// into the PSRAM array. The cached and uncached views are translated through
+// ATRANS4..7; the untranslated view at PSRAMNoXlateBase addresses the device
+// directly. The maintenance view at PSRAMMaintBase is deliberately absent: it
+// carries cache operations, not data, so aliasing it would let a ranged
+// maintenance sweep overwrite the PSRAM array.
+func (c *Chip) psramOffset(addr uint32) (uint32, bool) {
 	switch {
 	case addr >= PSRAMBase && addr < PSRAMBase+PSRAMWindowSize:
-		return addr - PSRAMBase, true
+		return c.qmiTranslate(addr - PSRAMBase)
 	case addr >= PSRAMNoCacheBase && addr < PSRAMNoCacheBase+PSRAMWindowSize:
-		return addr - PSRAMNoCacheBase, true
+		return c.qmiTranslate(addr - PSRAMNoCacheBase)
 	case addr >= PSRAMNoXlateBase && addr < PSRAMNoXlateBase+PSRAMWindowSize:
 		return addr - PSRAMNoXlateBase, true
 	}
 	return 0, false
+}
+
+// qmiTranslate applies the ATRANS4..7 pane translation to an offset within the
+// 16 MiB QMI window 1. Window 1 is split into four 4 MiB panes, each with its
+// own register: SIZE is the aperture size in 4 KiB pages and BASE the device
+// page the pane starts at. An access past SIZE is a bus error, reported as not
+// mapped so the caller takes its unhandled path. Translation wraps on the
+// 16 MiB boundary.
+func (c *Chip) qmiTranslate(win uint32) (uint32, bool) {
+	if c.qmi == nil {
+		return win, true
+	}
+	pane := win >> 22
+	off := win & 0x003fffff
+	reg := c.qmi.block.regs[(0x34+4*(4+pane))/4]
+	if off >= (reg>>16)*4096 {
+		return 0, false
+	}
+	return (((reg & 0xffff) << 12) + off) & 0x00ffffff, true
 }
 
 // psramAccess charges the external latency. The clock is the same virtual

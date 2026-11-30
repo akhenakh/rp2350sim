@@ -121,3 +121,98 @@ func TestXIPCacheMaintenanceIsNoOp(t *testing.T) {
 		t.Fatalf("maintenance read = %#x", v)
 	}
 }
+
+// ATRANS5 with a 4 MiB aperture at device offset 0 maps 0x11400000 to PSRAM 0,
+// while a different pane (ATRANS4) keeps its own mapping.
+func TestPSRAMATRANSTranslation(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+
+	c.Write32(qmiBase+0x48, 0x04000000) // ATRANS5: SIZE 4 MiB, BASE 0
+	c.Write32(qmiBase+0x44, 0x04000400) // ATRANS4: SIZE 4 MiB, BASE 4 MiB
+
+	c.Write32(PSRAMBase+0x400000, 0xdeadbeef) // 0x11400000 -> PSRAM[0]
+	if v := c.Read32(PSRAMNoXlateBase); v != 0xdeadbeef {
+		t.Fatalf("0x11400000 translated to PSRAM[%#x], want 0", v)
+	}
+	if v := c.Read32(PSRAMBase); v != 0 {
+		t.Fatalf("pane 0 aliased the pane 1 write: %#x", v)
+	}
+	if v := c.Read32(PSRAMNoXlateBase + 0x400000); v != 0 {
+		t.Fatalf("device offset 4 MiB = %#x, want 0", v)
+	}
+}
+
+// An access past ATRANSx.SIZE is a bus error, i.e. an unhandled access.
+func TestPSRAMATRANSApertureBound(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+	c.Write32(qmiBase+0x44, 0x00010000) // ATRANS4: SIZE 1 page, BASE 0
+
+	c.Write32(PSRAMBase, 0x12345678)
+	if v := c.Read32(PSRAMBase); v != 0x12345678 {
+		t.Fatalf("in-aperture read = %#x, want 0x12345678", v)
+	}
+	if v := c.Read32(PSRAMBase + 0x1000); v != 0 {
+		t.Fatalf("read past the aperture = %#x, want 0", v)
+	}
+	if c.Unhandled[PSRAMBase+0x1000] == 0 {
+		t.Fatal("read past ATRANS4.SIZE was not reported unhandled")
+	}
+}
+
+// ATRANS4 BASE selects the device page the pane starts at.
+func TestPSRAMATRANSBaseOffset(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+	c.Write32(qmiBase+0x44, 0x04000400) // ATRANS4: SIZE 4 MiB, BASE 4 MiB
+
+	c.Write32(PSRAMNoXlateBase+0x400000, 0xa5a5a5a5)
+	if v := c.Read32(PSRAMBase); v != 0xa5a5a5a5 {
+		t.Fatalf("0x11000000 = %#x, want 0xa5a5a5a5", v)
+	}
+	if v := c.Read32(PSRAMNoXlateBase); v != 0 {
+		t.Fatalf("device offset 0 = %#x, want 0", v)
+	}
+}
+
+// Reset configures an identity mapping for both QMI windows.
+func TestPSRAMATRANSResetIsIdentity(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	c.Write32(xipBase, xipCtrlWritableM1)
+
+	c.Write32(PSRAMNoXlateBase, 0x11111111)
+	c.Write32(PSRAMNoXlateBase+0x400000, 0x22222222)
+	if v := c.Read32(PSRAMBase); v != 0x11111111 {
+		t.Fatalf("0x11000000 = %#x, want PSRAM[0]", v)
+	}
+	if v := c.Read32(PSRAMBase + 0x400000); v != 0x22222222 {
+		t.Fatalf("0x11400000 = %#x, want PSRAM[4 MiB]", v)
+	}
+}
+
+// Direct mode completes transfers instantly: TXEMPTY is set and BUSY clear as
+// soon as the command byte is accepted.
+func TestQMIDirectTXEMPTY(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+
+	c.Write32(qmiBase, 1|1<<7) // DIRECT_CSR.EN | AUTO_CS1N
+	v := c.Read32(qmiBase)
+	if v&1 == 0 {
+		t.Fatalf("DIRECT_CSR cleared EN: %#x", v)
+	}
+	if v&(1<<1) != 0 {
+		t.Fatalf("DIRECT_CSR reports busy: %#x", v)
+	}
+	if v&(1<<11) == 0 {
+		t.Fatalf("DIRECT_CSR should be TXEMPTY: %#x", v)
+	}
+	if v&(1<<16) == 0 {
+		t.Fatalf("DIRECT_CSR should be RXEMPTY: %#x", v)
+	}
+}

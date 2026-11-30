@@ -1495,7 +1495,7 @@ func (c *Chip) ValidateSegment(addr uint32, data []byte) error {
 			return fmt.Errorf("firmware segment at %#x exceeds ROM", addr)
 		}
 	default:
-		if off, ok := psramAlias(addr); ok {
+		if off, ok := c.psramOffset(addr); ok {
 			if c.psramSize == 0 || uint64(off)+n > uint64(c.psramSize) {
 				return fmt.Errorf("firmware segment at %#x exceeds configured PSRAM", addr)
 			}
@@ -1521,7 +1521,7 @@ func (c *Chip) LoadSegment(addr uint32, data []byte) error {
 	case addr < ROMSize:
 		copy(c.ROM[addr:], data)
 	default:
-		off, _ := psramAlias(addr)
+		off, _ := c.psramOffset(addr)
 		copy(c.PSRAM[off:], data)
 	}
 	c.invalidateCodeAll()
@@ -1549,7 +1549,7 @@ func (c *Chip) Read8(addr uint32) uint8 {
 	if xipMaintenance(addr) {
 		return 0
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize == 0 || off >= c.psramSize {
 			return c.unhandledRead8(addr)
 		}
@@ -1593,7 +1593,7 @@ func (c *Chip) Read16(addr uint32) uint16 {
 	if xipMaintenance(addr) {
 		return 0
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize < 2 || off >= c.psramSize-1 {
 			return c.unhandledRead16(addr)
 		}
@@ -1633,7 +1633,7 @@ func (c *Chip) Read32(addr uint32) uint32 {
 	if xipMaintenance(addr) {
 		return 0
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize < 4 || off >= c.psramSize-3 {
 			return c.unhandledRead32(addr)
 		}
@@ -1678,7 +1678,7 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 	if xipMaintenance(addr) {
 		return
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize == 0 || off >= c.psramSize {
 			c.unhandledWrite(addr, uint32(v))
 			return
@@ -1725,7 +1725,7 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 	if xipMaintenance(addr) {
 		return
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize < 2 || off >= c.psramSize-1 {
 			c.unhandledWrite(addr, uint32(v))
 			return
@@ -1778,7 +1778,7 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 	if xipMaintenance(addr) {
 		return
 	}
-	if off, ok := psramAlias(addr); ok {
+	if off, ok := c.psramOffset(addr); ok {
 		if c.psramSize < 4 || off >= c.psramSize-3 {
 			c.unhandledWrite(addr, v)
 			return
