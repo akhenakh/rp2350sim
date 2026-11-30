@@ -359,7 +359,9 @@ func (d *dmaBlock) start(ch int) {
 	d.active |= 1 << uint(ch)
 	d.block.regs[base/4+2] = chp.count
 	d.block.regs[base/4+3] = chp.ctrl
-	if chp.count == 0 && (chp.reload>>28)&0xF != 0xF {
+	if chp.count == 0 {
+		// A zero transfer count completes on the cycle after the trigger even
+		// in ENDLESS mode (datasheet 12.6.2.2).
 		d.complete(ch)
 	}
 }

@@ -62,3 +62,15 @@ func TestDMAEndless(t *testing.T) {
 		t.Fatalf("last endless copy = %#x", got)
 	}
 }
+
+// TestDMAEndlessZeroCount: MODE=0xf with a transfer count of zero halts
+// immediately instead of running forever (datasheet 12.6.2.2).
+func TestDMAEndlessZeroCount(t *testing.T) {
+	c := dmaModeSetup(t, 0|0xF<<28, dmaCtrlINCRRead|dmaCtrlINCRWrit|2<<2)
+	if c.dma.active&1 != 0 {
+		t.Fatal("zero-count ENDLESS channel is still active")
+	}
+	if dmaChanReg(c, 0, 3)&dmaCtrlBusy != 0 {
+		t.Fatal("zero-count ENDLESS channel stayed busy")
+	}
+}
