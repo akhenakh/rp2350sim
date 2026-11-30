@@ -60,6 +60,7 @@ type pioSM struct {
 	acc      uint32
 
 	clkdiv    uint32
+	divThr    uint32
 	execctrl  uint32
 	shiftctrl uint32
 	pinctrl   uint32
@@ -159,6 +160,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 		s.p = p
 		s.idx = i
 		s.clkdiv = pioClkdivReset
+		s.divThr = 256
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
@@ -215,6 +217,7 @@ func (p *pioBlock) reset() {
 		s.stickyDirMask = 0
 		s.stickyDirVal = 0
 		s.clkdiv = pioClkdivReset
+		s.divThr = 256
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
@@ -354,6 +357,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		switch (off - pioSMBase) % pioSMStride {
 		case 0x00: // CLKDIV does not restart the free-running divider
 			s.clkdiv = v & 0xFFFFFF00
+			s.divThr = s.clockDivider()
 			if s.clkdiv == pioClkdivReset {
 				s.acc = 0
 				p.clocking &^= 1 << uint(i)
@@ -690,7 +694,7 @@ func (s *pioSM) clockDivider() uint32 {
 
 // clockTick advances the divider on every system clock, even while disabled.
 func (s *pioSM) clockTick() bool {
-	thr := s.clockDivider()
+	thr := s.divThr
 	if thr == 256 {
 		s.acc = 0
 		return true
@@ -707,7 +711,7 @@ func (s *pioSM) advanceClock(cycles uint64) {
 	if cycles == 0 {
 		return
 	}
-	thr := uint64(s.clockDivider())
+	thr := uint64(s.divThr)
 	if thr == 256 {
 		s.acc = 0
 		return
@@ -981,11 +985,11 @@ func (s *pioSM) writePinRange(base, count int, v uint32, dirs bool) {
 }
 
 func (s *pioSM) writePinMask(base int, mask, v uint32, dirs bool) {
-	for i := range 32 {
-		if mask&(1<<uint(i)) == 0 {
-			continue
-		}
-		pin := s.p.pinAt(base + i)
+	pioBase := s.p.gpioBase()
+	for mask != 0 {
+		i := bits.TrailingZeros32(mask)
+		mask &= mask - 1
+		pin := pioBase + ((base + i) & 31)
 		bit := uint64(1) << uint(pin)
 		val := v&(1<<uint(i)) != 0
 		if dirs {
@@ -1098,10 +1102,27 @@ func (s *pioSM) readPin(offset int) bool {
 	return s.p.inputSync2&(1<<uint(pin)) != 0
 }
 
-func (s *pioSM) readPins(base int) uint32 {
+func (s *pioSM) readPins(base int) uint32 { return s.readPinsN(base, 32) }
+
+func (s *pioSM) readPinsN(base, count int) uint32 {
+	if count <= 0 {
+		return 0
+	}
+	if count > 32 {
+		count = 32
+	}
+	pioBase := s.p.gpioBase()
+	bypass := s.p.inputBypass
+	sync2 := s.p.inputSync2
 	var v uint32
-	for i := range 32 {
-		if s.readPin(base + i) {
+	for i := range count {
+		offset := (base + i) & 31
+		pin := pioBase + offset
+		level := sync2&(1<<uint(pin)) != 0
+		if bypass&(1<<uint(offset)) != 0 {
+			level = s.p.chip.Pins.PadInput(pin)
+		}
+		if level {
 			v |= 1 << uint(i)
 		}
 	}
@@ -1224,7 +1245,7 @@ func (s *pioSM) execWait(instr uint16) bool {
 func (s *pioSM) inSource(src int) uint32 {
 	switch src {
 	case 0:
-		return s.readPins(int((s.pinctrl>>15)&0x1F)) & pinCountMask(s.inCountPins())
+		return s.readPinsN(int((s.pinctrl>>15)&0x1F), s.inCountPins())
 	case 1:
 		return s.x
 	case 2:
@@ -1441,7 +1462,7 @@ func (s *pioSM) execMov(instr uint16) {
 	var v uint32
 	switch src {
 	case 0:
-		v = s.readPins(int((s.pinctrl>>15)&0x1F)) & pinCountMask(s.inCountPins())
+		v = s.readPinsN(int((s.pinctrl>>15)&0x1F), s.inCountPins())
 	case 1:
 		v = s.x
 	case 2:
