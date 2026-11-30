@@ -921,7 +921,9 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		c.profile.observe(c, c.core, pc, cpu.R[13], psp)
 	}
 	cpu.Step()
-	c.hangSample(c.core, cpu.R[15])
+	if c.HangCycles != 0 {
+		c.hangSample(c.core, cpu.R[15])
+	}
 	c.writeCore = -1
 }
 
@@ -967,12 +969,17 @@ func (c *Chip) tickPeripherals() {
 		c.ppb[1].tickSysTick(c.Cycles)
 	}
 	for i := range c.tmr {
-		c.tmr[i].tick(c.Cycles)
+		// An unarmed timer only advances its counter, and every register read
+		// ticks it lazily first. Per-cycle ticking is only needed to fire an
+		// alarm at the exact cycle.
+		if c.tmr[i].armed != 0 {
+			c.tmr[i].tick(c.Cycles)
+		}
 	}
 	if c.pwm != nil && c.pwm.busy() {
 		c.pwm.tick()
 	}
-	if c.adc != nil {
+	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
 		c.adc.tick()
 	}
 	// Slow peripherals run once per microsecond. Tick every boundary crossed
@@ -1019,10 +1026,7 @@ func (c *Chip) tickPeripherals() {
 	// PIO clock dividers are free-running and GPIO inputs are synchronized
 	// even while every state machine is disabled. Both the level computation
 	// and the per-block tick are skipped when they provably have nothing to do.
-	pioInputs := c.pioInputCacheLevels
-	if !c.pioInputStable() {
-		pioInputs = c.pioInputLevels()
-	}
+	pioInputs := c.pioInputLevels()
 	for _, p := range c.pio {
 		if p == nil {
 			continue

@@ -15,6 +15,7 @@ type adcBlock struct {
 	fifo        [8]uint16
 	head, count int
 	inProgress  bool
+	active      bool
 	doneAt      uint64
 	irq         bool
 }
@@ -108,6 +109,7 @@ func (a *adcBlock) reset() {
 	a.result = 0
 	a.head, a.count = 0, 0
 	a.inProgress = false
+	a.active = false
 	a.doneAt = 0
 	a.irq = false
 	a.block.regs[2] = 0
@@ -142,6 +144,7 @@ func (a *adcBlock) writeCS(v uint32) {
 	a.block.regs[0] = cs
 	if v&adcCSEn == 0 {
 		a.inProgress = false
+		a.active = false
 		return
 	}
 	if v&adcCSStartOnce != 0 && v&adcCSStartMany == 0 {
@@ -150,6 +153,7 @@ func (a *adcBlock) writeCS(v uint32) {
 	if v&adcCSStartMany != 0 && !a.inProgress {
 		a.start()
 	}
+	a.active = a.inProgress || a.block.regs[0]&adcCSStartMany != 0
 }
 
 func (a *adcBlock) fcs() uint32 {
@@ -188,6 +192,7 @@ func (a *adcBlock) start() {
 		return
 	}
 	a.inProgress = true
+	a.active = true
 	cycles := max(uint64(float64(adcConversionCycles)*(1+a.div())), 1)
 	a.doneAt = a.chip.Cycles + cycles
 }
@@ -213,6 +218,7 @@ func (a *adcBlock) tick() {
 	if a.block.regs[0]&adcCSStartMany != 0 {
 		a.start()
 	}
+	a.active = a.inProgress
 }
 
 func (a *adcBlock) push(v uint16) {

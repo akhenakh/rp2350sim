@@ -36,6 +36,9 @@ func traceCore(core int) int {
 
 // traceRead32Core services the core-local ITM/DWT registers.
 func (c *Chip) traceRead32Core(coreArg int, addr uint32) (uint32, bool) {
+	if addr < itmBase || addr > demcr {
+		return 0, false
+	}
 	core := traceCore(coreArg)
 	switch {
 	case addr >= itmBase && addr < itmBase+0x80:
@@ -70,6 +73,9 @@ func (c *Chip) traceRead32Core(coreArg int, addr uint32) (uint32, bool) {
 
 // traceReadN reads a byte or halfword from the trace registers.
 func (c *Chip) traceReadN(addr uint32, size int) (uint32, bool) {
+	if addr < itmBase || addr > demcr {
+		return 0, false
+	}
 	v, ok := c.traceRead32Core(c.core, addr&^3)
 	if !ok {
 		return 0, false
@@ -86,6 +92,9 @@ func (c *Chip) traceReadN(addr uint32, size int) (uint32, bool) {
 // each accessed byte is emitted to the word's port. Other ITM/DWT registers
 // get a read-modify-write.
 func (c *Chip) traceWriteN(addr uint32, v uint32, size int) bool {
+	if addr < itmBase || addr > demcr {
+		return false
+	}
 	if addr >= itmBase && addr < itmBase+0x80 {
 		port := int((addr - itmBase) / 4)
 		for i := range size {
