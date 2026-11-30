@@ -216,3 +216,60 @@ func TestQMIDirectTXEMPTY(t *testing.T) {
 		t.Fatalf("DIRECT_CSR should be RXEMPTY: %#x", v)
 	}
 }
+
+// TestQMIIDRestartsAfterCSDeassert checks a partial JEDEC ID transfer does not
+// leak its byte index into the next command when ASSERT_CS is released.
+func TestQMIIDRestartsAfterCSDeassert(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	drain := func(n int) [8]byte {
+		var got [8]byte
+		for i := range n {
+			got[i] = byte(c.Read32(qmiBase + 8))
+		}
+		return got
+	}
+	c.Write32(qmiBase, 1|1<<2) // EN | ASSERT_CS0N
+	c.Write32(qmiBase+4, 0x9F)
+	for range 3 {
+		c.Write32(qmiBase+4, 0xFF)
+	}
+	drain(4)
+	c.Write32(qmiBase, 1)      // release CS0
+	c.Write32(qmiBase, 1|1<<2) // assert it again
+	c.Write32(qmiBase+4, 0x9F)
+	for range 2 {
+		c.Write32(qmiBase+4, 0xFF)
+	}
+	got := drain(3)
+	if got != [8]byte{0xEF, 0x40, 0x18} {
+		t.Fatalf("ID after CS deassert = % x", got[:3])
+	}
+}
+
+// TestQMIIDRestartsAfterAutoCS checks AUTO_CS transfers also end after the
+// eight-byte JEDEC ID, so a later read starts at byte zero.
+func TestQMIIDRestartsAfterAutoCS(t *testing.T) {
+	c := New()
+	c.ConfigurePSRAM(8*1024*1024, 0, 8)
+	read := func() [8]byte {
+		c.Write32(qmiBase+4, 0x9F)
+		for range 7 {
+			c.Write32(qmiBase+4, 0xFF)
+		}
+		var got [8]byte
+		for i := range got {
+			got[i] = byte(c.Read32(qmiBase + 8))
+		}
+		return got
+	}
+	c.Write32(qmiBase, 1|1<<7) // EN | AUTO_CS1N
+	first := read()
+	second := read()
+	if first != second {
+		t.Fatalf("AUTO_CS ID reads differ: % x vs % x", first, second)
+	}
+	if second[5] != psramIDKGD || second[6] != psramIDEID {
+		t.Fatalf("second AUTO_CS ID = % x", second)
+	}
+}

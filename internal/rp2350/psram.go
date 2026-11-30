@@ -46,7 +46,10 @@ type qmiBlock struct {
 	enabled bool
 	idMode  bool
 	idIndex int
-	rx      []byte
+	// csBits is the manual ASSERT_CS0N/ASSERT_CS1N state from the last
+	// DIRECT_CSR write. A change ends the current command.
+	csBits uint32
+	rx     []byte
 }
 
 func newQMI() *qmiBlock {
@@ -82,10 +85,23 @@ func newQMI() *qmiBlock {
 		switch off {
 		case 0x00:
 			en := v&1 != 0
-			if en && !q.enabled {
+			cs := v & (1<<2 | 1<<3)
+			switch {
+			case en && !q.enabled:
 				q.rx = q.rx[:0]
 				q.idMode = false
 				q.idIndex = 0
+				q.csBits = cs
+			case !en:
+				q.idMode = false
+				q.idIndex = 0
+				q.csBits = 0
+			case cs != q.csBits:
+				// A CS transition is a transfer boundary. The next command
+				// byte starts a fresh direct-mode sequence.
+				q.idMode = false
+				q.idIndex = 0
+				q.csBits = cs
 			}
 			q.enabled = en
 		case 0x04:
@@ -120,6 +136,11 @@ func newQMI() *qmiBlock {
 				}
 				q.rx = append(q.rx, resp)
 				q.idIndex++
+				if q.idIndex >= 8 {
+					// The JEDEC ID is eight bytes; end the sequence even when
+					// the transfer uses AUTO_CS and has no explicit deassert.
+					q.idMode = false
+				}
 			}
 		}
 	}
@@ -149,6 +170,7 @@ func (q *qmiBlock) reset() {
 	q.enabled = false
 	q.idMode = false
 	q.idIndex = 0
+	q.csBits = 0
 	q.rx = q.rx[:0]
 	q.block.regs[0x04/4] = 0
 	q.block.regs[0x08/4] = 0
