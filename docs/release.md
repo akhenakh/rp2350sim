@@ -48,6 +48,85 @@ release page consistent without retroactively editing the tagged commit.
 
 Working notes for changes after v0.6 go here.
 
+- Board files are now a headless feature too. The UI and the runner share the
+  same `boards.yaml` schema, loader, validation and embedded list in
+  `internal/board`; `rp2350sim -boards PATH -board ID` runs a board file and
+  `-list-boards` prints it. Board mode is the only hardware description for
+  that run: device flags such as `-lcd`, `-sd`, `-cyw43439` and
+  `-i2c-plugin` are rejected with exit code 2, while output and assertion
+  flags still apply and `-sd-dir`, `-sd-image` and `-otp` may override the
+  board fixture. The attach covers the LCD/touch/IMU/SD/battery,
+  W5500/W6300/CH9120, CYW43439/BLE, WS2812, audio/MIDI,
+  GPS/CAN/1-Wire/DHT/HC-SR04, I2C/SPI presets, Lua/WASM plugins, analog
+  sources and input seeds. The smoke suite runs a board file and asserts the
+  rejection.
+- The docs teach the flags → one board file → scenario anchors workflow:
+  `docs/workflow_guide.md`, `boards-yaml.md`, `cli.md`, `ci.md`, `ui.md` and
+  `tinygo.md`. The example board uses the GEEK LCD/SD wiring and the Plus-W
+  CYW43439 pins so one firmware runs in flag mode, board mode and the UI; the
+  scenario file derives healthy, low-battery and missing-gauge fixtures with
+  YAML anchors and shallow-merge-safe nested mappings.
+- Six datasheet-checked bus presets join the built-ins, driven by the stock
+  `tinygo.org/x/drivers` packages: AT24Cxx EEPROM, MCP23017, PCA9685, SHT4x,
+  DS3231 and MCP3008. They model the details that usually break a driver:
+  EEPROM page wrap and write-cycle address NACK, MCP23017 BANK/SEQOP, IPOL,
+  DEFVAL/INTCON, INTF/INTCAP, pull-ups and open-drain INT, PCA9685
+  SLEEP-gated prescaler and RESTART, SHT4x CRC-8 and measurement NACK, DS3231
+  virtual-time BCD, alarm masks and OSF, and MCP3008 start/SGL/DIFF framing
+  and differential pairs. Presets take `,key=value` options, show live state
+  in the Bus tab, and make MCP23017 inputs clickable:
+  `-i2c-preset 0:mcp23017@0x20,int=21,inputs=0x0001`. See
+  [cli.md](cli.md#built-in-i2cspi-presets) for the preset table and options.
+- The `pico2-devicelab` board and `firmware/presets` exercise all six with the
+  stock drivers (EEPROM write/read-back, expander interrupt, servo pulse
+  read-back, SHT4x measurement, ADC scan, DS3231 alarm); the smoke suite
+  asserts every result. The demo also fixed the floating CS20 line: every chip
+  select is configured high before the first SPI transfer.
+- The Waveshare RP2350B-Plus-W is the `plusw` board, and
+  `-cyw43439-pins pico2w|plusw` selects the radio pin map (GP36-39 on the
+  Plus-W). `firmware/plusw` runs the stock SPI3w stack from PIO0 with
+  GPIOBASE 16 and proves the guest can drive the radio above GPIO31; the
+  smoke suite keeps the Pico 2 W build against the Plus-W pins as a negative
+  check.
+- The virtual AP's DNS returns every A/AAAA record in resolver order, accepts
+  per-`hosts` address lists with optional round-robin, and can advertise a
+  server list through DHCP option 6. Per-server `drop`, `servfail`, `nxdomain`
+  and virtual-time `delay` model real failures; DNS servers that are not the
+  gateway get their own ARP MAC, and `no_hairpin` models a bridge that does not
+  reflect a frame sent to the AP MAC. NTP can be NATed to the real server.
+- `-serial-tcp usb:HOST:PORT` bridges the emulated USB CDC console like a
+  `uart:` bridge: firmware output fans out to stdout and the client, and client
+  bytes enter the CDC OUT endpoint through a bounded queue.
+- Cortex-M33: the parallel add/sub DSP group (S/Q/SH/U/UQ 16- and 8-bit lanes,
+  SASX/SSAX) is implemented with the datasheet saturating/halving behavior; the
+  QEMU corpus grows to 1904 cases. ITSTATE survives an exception return
+  (`BX LR`, `POP {pc}`, `LDR pc`), so an RTOS handler's `IT EQ; POPEQ {pc}`
+  no longer corrupts the thread's condition state. UDF.W and the unallocated
+  `B<c>.W` condition halt instead of branching.
+- VFP and DCP: only `VRINTX` raises Inexact; `VRINTR`/`VRINTX` honor
+  `FPSCR.RMode`; the FE-space decoder rejects `.F64`/`.F16` encodings on
+  FPv5-SP instead of executing them as `.F32`. DCP NTDC/NRDC convert into X
+  immediately, so a nested user no longer loses a rounded/truncated result.
+- RP2350 clocks and reset: PLL_PWR uses the documented
+  PD/DSMPD/POSTDIVPD/VCOPD bits and reset value; `CLK_SYS_DIV` is 16.16 and
+  `CLK_PERI_DIV` has a 2-bit integer field, so FC0 no longer reports 1.5x/2x
+  as 128x/1x. PSM reports DONE with PROC1 clear while FRCE_OFF.
+- Peripheral fixes: PWM W1C flags clear through the `+0x3000` CLR alias;
+  UARTDR.OE clears when the FIFO accepts a new byte and UARTECR is a
+  write-any-value RSR clear; external pull-ups are included when a pin starts
+  driving; the SD card deselects on the rising CS so partial frames do not
+  survive; idle skip never runs past an already-due event; the UI resets its
+  frozen scope and trace ring with the chip.
+- DMA: DBG_CTDREQ reads the live six-bit credit counter and clears it on
+  write; an ENDLESS channel started with a zero count halts immediately; the
+  UART RX DREQ check takes the queue lock; PWM wrap credits are counted.
+- PIO forced instructions no longer hang when a disabled or divided SM stalls
+  on a FIFO; they tick at sys_clk and retry after the FIFO fill. W6300 keeps
+  buffered RX across a peer FIN and drops the duplicate `pendingTx` reset; the
+  I2C controller can NACK a target's own address during a write cycle (EEPROM
+  ACK polling); the bus bridge keeps its listener and dialer alive after a
+  failed hello.
+
 ## v0.6 highlights
 
 v0.6 models the Pico 2 W's CYW43439 at the gSPI pins: the stock TinyGo Wi-Fi
