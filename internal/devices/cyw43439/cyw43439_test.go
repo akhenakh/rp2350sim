@@ -401,9 +401,7 @@ func TestResetNetworkDoesNotRaceDNSQueues(t *testing.T) {
 	d.mu.Unlock()
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -412,7 +410,7 @@ func TestResetNetworkDoesNotRaceDNSQueues(t *testing.T) {
 				d.queueDataFrame([]byte{0, 1, 2, 3})
 			}
 		}
-	}()
+	})
 	for range 5 {
 		d.resetNetwork()
 	}

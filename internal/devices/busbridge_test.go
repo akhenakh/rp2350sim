@@ -48,15 +48,15 @@ func (l *scriptListener) Addr() net.Addr { return testAddr("listener") }
 // write must not kill the listener, or a wild reconnect can never recover.
 func TestBusBridgeSurvivesHelloFailure(t *testing.T) {
 	br := NewI2CBridge(0, []uint8{0x50}, "127.0.0.1:0", "")
-	br.BusBridge.Hello = "HELLO"
-	br.BusBridge.Timeout = 100 * time.Millisecond
+	br.Hello = "HELLO"
+	br.Timeout = 100 * time.Millisecond
 
 	client, server := net.Pipe()
 	go func() { _, _ = io.Copy(io.Discard, client) }()
 	l := &scriptListener{conns: []net.Conn{deadConn{}, server}}
 	done := make(chan struct{})
 	go func() {
-		br.BusBridge.acceptLoop(l)
+		br.acceptLoop(l)
 		close(done)
 	}()
 	select {
@@ -64,7 +64,7 @@ func TestBusBridgeSurvivesHelloFailure(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("acceptLoop did not reach the end of the script")
 	}
-	if _, _, addr, connected := br.BusBridge.Status(); !connected || addr == "" {
+	if _, _, addr, connected := br.Status(); !connected || addr == "" {
 		t.Fatalf("second client not connected: addr=%q connected=%v", addr, connected)
 	}
 }
