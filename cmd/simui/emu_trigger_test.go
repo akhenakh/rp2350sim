@@ -182,3 +182,18 @@ func TestScopeTriggerRise(t *testing.T) {
 		t.Fatal("rearm triggered on an old sample")
 	}
 }
+
+// TestResetChipRearmsScopeTrigger checks a rebuilt machine starts scanning
+// from the new ring baseline instead of dropping the first chunk.
+func TestResetChipRearmsScopeTrigger(t *testing.T) {
+	e := NewEmu()
+	e.SetBoard(&BoardDef{ID: "scope-rearm", Scope: []int{5}})
+	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: 5})
+	e.resetChip()
+	if e.scope == nil {
+		t.Fatal("reset did not build a scope")
+	}
+	if !e.frozenScope.scanInit || e.frozenScope.seen != e.scope.LatestT() {
+		t.Fatalf("scope trigger not armed at reset: %+v", e.frozenScope)
+	}
+}

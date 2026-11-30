@@ -1711,6 +1711,9 @@ func (e *Emu) resetChip() {
 	e.lcdFrame = nil
 	e.otpGen, e.otpRows = 0, nil
 	e.lcdDuty = -1
+	// Start the trigger scan at the new ring's baseline. Without this the
+	// first chunk after Reset() arms on its last sample and is never scanned.
+	e.armScopeScanLocked()
 }
 
 // PluginInfo is the UI view of one loaded Lua/WASM device model.
