@@ -3,7 +3,13 @@ package rp2350
 import (
 	"log/slog"
 	"math/bits"
+	"os"
 )
+
+// pioTrace gates the per-instruction PIO debug records. RP2350SIM_USB_LOG
+// enables the debug logger for USB diagnostics; without this separate gate it
+// also floods the log with every PIO FIFO operation.
+var pioTrace = os.Getenv("RP2350SIM_PIO_LOG") != ""
 
 // pioBlock models one RP2350 PIO block: 32 shared instruction words, four state
 // machines with their own config, scratch registers and FIFOs, and eight shared
@@ -363,15 +369,19 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		case 0x08: // SHIFTCTRL
 			old := s.shiftctrl
 			s.shiftctrl = normalizePIOFIFOJoin(v)
-			p.chip.Logger.Debug("pio shiftctrl",
-				slog.Uint64("cycle", p.chip.Cycles),
-				slog.Int("block", p.id), slog.Int("sm", int(i)),
-				slog.String("from", fmtHex(old)), slog.String("to", fmtHex(s.shiftctrl)))
+			if pioTrace {
+				p.chip.Logger.Debug("pio shiftctrl",
+					slog.Uint64("cycle", p.chip.Cycles),
+					slog.Int("block", p.id), slog.Int("sm", int(i)),
+					slog.String("from", fmtHex(old)), slog.String("to", fmtHex(s.shiftctrl)))
+			}
 			if (old^s.shiftctrl)&pioFIFOJoinMask != 0 {
 				s.txN, s.rxN = 0, 0
-				p.chip.Logger.Debug("pio fifo flush",
-					slog.Uint64("cycle", p.chip.Cycles),
-					slog.Int("block", p.id), slog.Int("sm", int(i)))
+				if pioTrace {
+					p.chip.Logger.Debug("pio fifo flush",
+						slog.Uint64("cycle", p.chip.Cycles),
+						slog.Int("block", p.id), slog.Int("sm", int(i)))
+				}
 				p.updateIRQ()
 			}
 		case 0x0C: // ADDR is read-only
@@ -596,10 +606,12 @@ func (s *pioSM) txFull() bool { return s.txN >= s.txCap() }
 func (s *pioSM) rxFull() bool { return s.rxN >= s.rxCap() }
 
 func (s *pioSM) pushTx(v uint32) {
-	s.p.chip.Logger.Debug("pio tx push",
-		slog.Uint64("cycle", s.p.chip.Cycles),
-		slog.Int("block", s.p.id), slog.Int("sm", s.idx),
-		slog.String("value", fmtHex(v)))
+	if pioTrace {
+		s.p.chip.Logger.Debug("pio tx push",
+			slog.Uint64("cycle", s.p.chip.Cycles),
+			slog.Int("block", s.p.id), slog.Int("sm", s.idx),
+			slog.String("value", fmtHex(v)))
+	}
 	if s.txFull() {
 		s.p.fdebug |= 1 << uint(16+s.idx) // TXOVER
 		return
@@ -610,10 +622,12 @@ func (s *pioSM) pushTx(v uint32) {
 }
 
 func (s *pioSM) popTx() (uint32, bool) {
-	s.p.chip.Logger.Debug("pio tx pop",
-		slog.Uint64("cycle", s.p.chip.Cycles),
-		slog.Int("block", s.p.id), slog.Int("sm", s.idx),
-		slog.Int("depth", s.txN))
+	if pioTrace {
+		s.p.chip.Logger.Debug("pio tx pop",
+			slog.Uint64("cycle", s.p.chip.Cycles),
+			slog.Int("block", s.p.id), slog.Int("sm", s.idx),
+			slog.Int("depth", s.txN))
+	}
 	if s.txN == 0 {
 		return 0, false
 	}
