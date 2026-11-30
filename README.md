@@ -100,7 +100,7 @@ The full user guide is in **[docs/](docs/README.md)** and published at
 | I want to… | Read |
 |---|---|
 | install, build, use TinyGo | [docs/README.md](docs/README.md), [docs/tinygo.md](docs/tinygo.md) |
-| follow a board from schematic to CI | [docs/workflow_guide.md](docs/workflow_guide.md) |
+| go from CLI flags to a board file and CI scenarios | [docs/workflow_guide.md](docs/workflow_guide.md) |
 | use the CLI and its flags | [docs/cli.md](docs/cli.md) |
 | tour the desktop UI | [docs/ui.md](docs/ui.md) |
 | wire a board or add one | [docs/boards.md](docs/boards.md), [docs/boards-yaml.md](docs/boards-yaml.md) |

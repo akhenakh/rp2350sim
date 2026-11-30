@@ -151,17 +151,45 @@ rp2350sim -fw fw.elf -seconds 5 -input $'status\n' \
 
 ## Devices and boards (headless runner)
 
+There are two ways to describe the hardware.
+
+**Flag mode (the default).** No `-boards`/`-board`: the device flags below
+attach the built-in wirings and the configurable buses. This is the quick path
+for one-off tests.
+
+**Board mode.** A `boards.yaml` file is the only hardware description:
+
+| flag | meaning |
+|---|---|
+| `-boards PATH` | board YAML file (default: the embedded list) |
+| `-board ID` | board to select (optional when the file has one board) |
+| `-list-boards` | print the board ids and exit |
+
+```sh
+rp2350sim -boards my-board.yaml -board my-node -fw build/app.elf -seconds 5 \
+  -quiet -expect "boot: ok" -stop-on-expect
+```
+
+In board mode, device-selection flags such as `-lcd`, `-sd`, `-eth`,
+`-cyw43439`, `-i2c-preset`, `-i2c-plugin`, `-serial-tcp` and `-psram` are
+rejected with exit code 2: the board already declares them, and mixing the two
+descriptions would be ambiguous. Run, assert and output flags still apply
+(`-seconds`, `-expect`, `-lcd-png`, `-sensors`, `-trace-pins`, `-logic-*`,
+`-cyw43439-pcap`, …), and `-sd-dir`, `-sd-image` and `-otp` may override the
+board's fixture for one run. See the [boards.yaml reference](boards-yaml.md)
+and the [workflow guide](workflow_guide.md).
+
 [peripherals.md](peripherals.md) gives one end-to-end recipe per device and maps
-every UI board to its flags and demo firmware. The flags are:
+every UI board to its flags and demo firmware. These flags are for flag mode:
 
 | flag | attaches |
 |---|---|
 | `-lcd` | ST7789 240×135 on SPI1 (CS GP9, DC GP8, RST GP12), GEEK wiring |
 | `-touch-lcd2` | RP2350-Touch-LCD-2: 240×320 LCD on SPI0, CST816D, QMI8658, battery ADC, microSD |
-| `-touch x,y` | inject a tap at native panel coordinates (needs `-touch-lcd2`) |
+| `-touch x,y` | inject a tap at native panel coordinates (needs `-touch-lcd2` or a board with `touch`) |
 | `-touch-at D`, `-touch-hold D` | when the tap goes down and how long it lasts (default 150 ms / 100 ms) |
 | `-sensors` | print touch, IMU, battery, backlight and SD state at exit |
-| `-lcd-png PATH` | write the LCD framebuffer to a PNG at exit (implies `-lcd` unless `-touch-lcd2` is used) |
+| `-lcd-png PATH` | write the LCD framebuffer to a PNG at exit (implies `-lcd` in flag mode; uses the board LCD in board mode) |
 | `-sd` | microSD on SPI0 (CS GP23), GEEK wiring |
 | `-sd-dir PATH` | back the card with a host directory (read/write files from the host) |
 | `-sd-image PATH` | raw FAT16 image for `-sd`/`-touch-lcd2` (default: built-in FAT16) |

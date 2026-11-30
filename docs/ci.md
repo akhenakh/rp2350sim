@@ -33,6 +33,26 @@ Pico SDK C projects keep the same `rp2350sim` invocation after their
 `cmake --build`; only the build step differs. The GitHub Actions example below
 installs TinyGo; a C job installs the ARM toolchain and `PICO_SDK_PATH` instead.
 
+### Use the board file in CI
+
+When the firmware has a `boards.yaml`, let the board describe the hardware
+instead of repeating the flags:
+
+```sh
+rp2350sim -boards boards/my-board.yaml -board my-sensor-node \
+  -fw build/app.elf -seconds 8 -quiet \
+  -expect "boot: ok" -expect "battery:" -stop-on-expect \
+  -lcd-png build/lcd.png -sensors \
+  -summary-file build/summary.json > build/firmware.log
+```
+
+The board file can also carry Lua/WASM device models (`i2c_plugins`,
+`spi_plugins`, `serial_plugins`), so the CI fixture is the same file the UI
+uses. Device-selection flags are rejected in board mode; use the board for the
+hardware and the flags for the run (`-expect`, `-seconds`, artifacts). A
+scenario file with YAML anchors can drive a matrix; see the
+[workflow guide](workflow_guide.md#scenarios).
+
 ## Interacting with the firmware
 
 Most firmware reads commands from the USB CDC console. Pipe a script:

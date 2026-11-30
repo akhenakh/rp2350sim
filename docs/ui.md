@@ -24,7 +24,7 @@ macOS or **Ctrl+Q** elsewhere quits.
 ## Startup: the board picker
 
 The picker is a scrollable list loaded from the embedded
-`cmd/simui/boards.yaml`. Each card shows the board name, description and device
+`internal/board/boards.yaml`. Each card shows the board name, description and device
 badges. Selecting one attaches its devices to the emulated chip and builds the
 matching tabs; boards without a device do not get that tab.
 

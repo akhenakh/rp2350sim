@@ -121,7 +121,7 @@ rp2350sim-ui --board geek --tab lcd --run 0.6 --png ui.png build/firmware.elf
 ## Choosing hardware
 
 The headless runner attaches devices with flags (`-lcd`, `-eth`, `-w6300`,
-`-ch9120`, `-ws2812`); the UI uses board definitions in `cmd/simui/boards.yaml`. Use
+`-ch9120`, `-ws2812`); the UI uses board definitions in `internal/board/boards.yaml`. Use
 the flag that matches the wiring your firmware expects. The Pico 2 itself needs
 no flags.
 

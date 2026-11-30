@@ -1,33 +1,53 @@
 # `boards.yaml` reference
 
-The desktop UI builds its board list from `cmd/simui/boards.yaml`. Each board
-describes the RP2350 package and the external devices wired to it; the UI adds a
-tab for every device that exists. This page is the complete field reference.
-For the built-in boards and their wiring, see [boards.md](boards.md).
+The desktop UI and the headless runner build their board list from
+`internal/board/boards.yaml`. Each board describes the RP2350 package and the
+external devices wired to it; the UI adds a tab for every device that exists.
+This page is the complete field reference. For the built-in boards and their
+wiring, see [boards.md](boards.md); for the guided workflow, see
+[workflow_guide.md](workflow_guide.md).
 
-`boards.yaml` is **UI-only**. The headless runner attaches devices with flags
-(`-i2c-preset`, `-eth`, `-audio-pwm`, …); see
-[peripherals.md](peripherals.md) for that mapping.
+## Two ways to describe the hardware
+
+- **Flags, no board file.** Omit `-boards`/`-board`: every existing device flag
+  works as before (`-lcd`, `-sd`, `-eth`, `-i2c-preset`, `-i2c-plugin`, …).
+  This is the quick, one-off path.
+- **A board file.** Pass `-boards PATH` and `-board ID` (or rely on the
+  embedded list). The board is the only hardware description for that run:
+  device-selection flags are rejected with exit code 2, while run, assert and
+  output flags (`-seconds`, `-expect`, `-lcd-png`, `-sensors`, …) still apply.
+  `-sd-dir`, `-sd-image` and `-otp` may override the board's fixture for one
+  run.
+
+The rule exists so one run never mixes two descriptions of the same pin, chip
+select or I2C address.
 
 ## Loading and overriding
 
 ```text
-cmd/simui/boards.yaml             embedded in the binary
-RP2350SIM_BOARDS=/path/boards.yaml   replaces the embedded list
+internal/board/boards.yaml            embedded in both binaries
+RP2350SIM_BOARDS=/path/boards.yaml     replaces the embedded list
+-boards /path/boards.yaml              CLI: explicit file
+-board ID                              CLI: board to select
 ```
 
-After editing the embedded file, rebuild the UI. For experiments, point
-`RP2350SIM_BOARDS` at a copy:
+The UI reads `RP2350SIM_BOARDS` (or the picker). The CLI reads `-boards`, or
+the same environment variable when `-boards` is omitted. `-list-boards` works
+in both:
 
 ```sh
 RP2350SIM_BOARDS=./my-boards.yaml rp2350sim-ui --list-boards
-RP2350SIM_BOARDS=./my-boards.yaml rp2350sim-ui
+rp2350sim -boards ./my-boards.yaml -list-boards
+rp2350sim -boards ./my-boards.yaml -board my-node -fw build/app.elf -seconds 5
 ```
 
+If the file has one board, `-board` may be omitted; with several boards the CLI
+asks for an id. Paths such as `sd.dir`, preset `file`, plugin `file` and OTP
+`file` are expanded for `~` and environment variables and, when relative,
+resolved against the directory of the board file.
+
 The file has one `boards:` list. `id` is required and must be unique; `name`
-defaults to the id. `dir`/`image` paths in `sd` are expanded for `~` and
-environment variables and, when relative, resolved against the directory of the
-custom `boards.yaml`.
+defaults to the id.
 
 ```yaml
 boards:
@@ -816,4 +836,58 @@ boards:
 ```
 
 Start the UI with `RP2350SIM_BOARDS=./custom-boards.yaml rp2350sim-ui`, or copy
-the entry into `cmd/simui/boards.yaml` and rebuild.
+the entry into `internal/board/boards.yaml` and rebuild.
+
+## Scenarios with YAML anchors
+
+A scenario is the same board with one device changed: a healthy battery, a low
+battery, a gauge that starts failing, a corrupt flash. YAML anchors and merge
+keys (`<<`) let one base board feed several variants. The parser is
+`gopkg.in/yaml.v3`, so both are native.
+
+```yaml
+boards:
+  - &sensor-node
+    id: node-ok
+    name: Sensor node — healthy
+    package: qfn80
+    lcd: { spi: 1, cs: 9, dc: 8, rst: 12, width: 240, height: 135, rotation: 90 }
+    sd: &sd
+      spi: 0
+      cs: 23
+      dir: sdcards/node-ok
+    i2c_plugins:
+      - { bus: 0, addr: 0x36, file: plugins/fuel-gauge.lua, config: { soc: 60 } }
+
+  - <<: *sensor-node
+    id: node-low-battery
+    name: Sensor node — low battery
+    sd:
+      <<: *sd
+      dir: sdcards/node-low-battery
+    i2c_plugins:
+      - { bus: 0, addr: 0x36, file: plugins/fuel-gauge.lua, config: { soc: 2 } }
+
+  - <<: *sensor-node
+    id: node-gauge-fault
+    name: Sensor node — gauge fails after 3 reads
+    i2c_plugins:
+      - { bus: 0, addr: 0x36, file: plugins/fuel-gauge-faulty.wasm, config: { fail_after: 3 } }
+```
+
+Rules to remember:
+
+- **Merge is shallow.** `<<: *sensor-node` copies top-level keys. A nested
+  `sd:` in a variant replaces the base `sd`; anchor the nested mapping
+  (`sd: &sd`) and merge it explicitly when you need a partial override.
+- **Sequences are replaced, not merged.** A variant's `i2c_plugins:` replaces
+  the base list. For a base list plus one extra, repeat the list or use item
+  anchors (`- *gauge`, `- *extra`).
+- **Every variant needs a unique `id`.** The base entry is a real board (here
+  the healthy scenario) unless you put the anchor under a top-level
+  `templates:` mapping, which the loader ignores.
+- **The UI lists every variant.** Point `RP2350SIM_BOARDS` at the scenario file
+  to reproduce a CI failure interactively; the CLI selects one with `-board`.
+
+A CI matrix can then run the same firmware against each fixture; see the
+[workflow guide](workflow_guide.md#scenarios).
