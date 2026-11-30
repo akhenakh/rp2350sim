@@ -975,6 +975,55 @@ func TestPIOForcedStallRunsAtSysClk(t *testing.T) {
 	}
 }
 
+// SMx_INSTR ignores the state machine clock divider even while the SM is
+// enabled: a stalled forced instruction completes on the next system clock.
+func TestPIOForcedStallIgnoresEnabledDivider(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	c.Write32(pioBase0+0xC8, 60<<16) // CLKDIV 60
+	s.shiftctrl = 1 << 17            // autopull
+	s.outCount = 32
+	c.Write32(pioBase0+0x10, 0x33)   // TxPut
+	c.Write32(pioBase0+0x00, 1)      // enable SM0
+	c.Write32(pioBase0+0xD8, 0x6020) // out x, 32
+	if !s.stalled {
+		t.Fatal("forced OUT did not stall for the refill")
+	}
+	p.tick()
+	if s.stalled {
+		t.Fatal("forced OUT still stalled behind the enabled SM divider")
+	}
+	if s.x != 0x33 {
+		t.Fatalf("x = %#x, want 0x33", s.x)
+	}
+}
+
+// Disabling a state machine while its forced instruction is stalled must not
+// freeze it: tickPeripherals still ticks the forced bit even with every SM
+// disabled and the GPIO inputs steady.
+func TestPIOForcedStallSurvivesDisable(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	s.shiftctrl = 1 << 17
+	s.outCount = 32
+	c.Write32(pioBase0+0x10, 0x44)
+	c.Write32(pioBase0+0x00, 1)      // enable SM0
+	c.Write32(pioBase0+0xD8, 0x6040) // out y, 32
+	if !s.stalled {
+		t.Fatal("forced OUT did not stall for the refill")
+	}
+	c.Write32(pioBase0+0x00, 0) // disable SM0
+	c.tickPeripherals()
+	if s.stalled {
+		t.Fatal("disabling the SM froze its stalled forced instruction")
+	}
+	if s.y != 0x44 {
+		t.Fatalf("y = %#x, want 0x44", s.y)
+	}
+}
+
 // A disabled SM with the default divider is normally not ticked at all; a
 // pending forced instruction must still be serviced.
 func TestPIOForcedStallTicksWithDefaultDivider(t *testing.T) {

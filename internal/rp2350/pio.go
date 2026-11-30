@@ -702,18 +702,19 @@ func (s *pioSM) advanceClock(cycles uint64) {
 }
 
 func (s *pioSM) tick() {
-	if !s.enabled {
-		// An instruction written to SMx_INSTR executes at sys_clk, not on the
-		// SM clock: keep the divider free-running, but a stalled forced
-		// instruction must complete on the very next cycle, before another
-		// SMx_INSTR write can replace it (piolib's SetX followed by SetY).
-		s.clockTick()
-		if s.stalled && s.stallSource == pioSourceForced {
-			s.resumeStalled()
-		}
+	// The divider is free-running, even while the SM is disabled. An
+	// instruction written to SMx_INSTR executes at sys_clk and ignores it,
+	// so a stalled forced instruction completes on any cycle, before another
+	// SMx_INSTR write can replace it (piolib's SetX followed by SetY).
+	pulsed := s.clockTick()
+	if s.stalled && s.stallSource == pioSourceForced {
+		s.resumeStalled()
 		return
 	}
-	if !s.clockTick() {
+	if !s.enabled {
+		return
+	}
+	if !pulsed {
 		return
 	}
 	s.applySticky()
@@ -885,8 +886,10 @@ func (s *pioSM) forceInstruction(instr uint16) {
 		s.execStalled = false
 	}
 	s.attemptInstruction(instr, pioSourceForced)
-	if s.stalled && s.stallSource == pioSourceForced && !s.enabled {
+	if s.stalled && s.stallSource == pioSourceForced {
 		// Tick this SM at sys_clk until the stalled instruction completes.
+		// This also covers an enabled SM that firmware disables while the
+		// forced instruction is still waiting for its resource.
 		s.p.forced |= bit
 	}
 }
