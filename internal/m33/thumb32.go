@@ -646,6 +646,15 @@ func (c *CPU) exec32Branch(hw1, hw2 uint16, pc uint32) {
 	switch {
 	case t == 2 && hw2&0x1000 == 0: // B<c>.W (T3)
 		cond := uint8(hw1 >> 6 & 0xF)
+		if cond >= 14 {
+			// cond 1111 is UDF.W; cond 1110 is unallocated (B.W uses T4).
+			if cond == 15 {
+				c.Halt("UDF.W instruction")
+			} else {
+				c.Halt("undefined B<c>.W condition")
+			}
+			return
+		}
 		imm6 := uint32(hw1 & 0x3F)
 		imm := s<<20 | j2<<19 | j1<<18 | imm6<<12 | uint32(hw2&0x7FF)<<1
 		if imm&(1<<20) != 0 {

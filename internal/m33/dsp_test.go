@@ -2,6 +2,28 @@ package m33
 
 import "testing"
 
+// UDF.W (B<c>.W T3 with cond 1111) and the unallocated cond 1110 must halt,
+// not branch through condTrue's AL fallback.
+func TestUDFWideHalts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hw1  uint16
+	}{
+		{"udf.w", 0xF7F0}, // cond 1111
+		{"cond 1110", 0xF7B0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := codeBus()
+			put16(t, bus, 0x9000, tc.hw1, 0xA000)
+			c := New(bus)
+			stepAt(t, c, 0x9000)
+			if !c.Halted {
+				t.Fatal("undefined wide branch did not halt")
+			}
+		})
+	}
+}
+
 // The encodings come from llvm-mc -triple=thumbv8m.main -mattr=+dsp.
 func TestParallelAddSub(t *testing.T) {
 	cases := []struct {
