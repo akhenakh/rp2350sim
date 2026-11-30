@@ -137,7 +137,10 @@ const (
 )
 
 func pllPowered(c *Chip, base uint32) bool {
-	return c.Read32(base+4)&0x5 == 0
+	// PWR: PD=0, DSMPD=2, POSTDIVPD=3, VCOPD=5. DSMPD is the normal integer
+	// mode, not a powerdown; the output exists when PD, VCOPD and the post
+	// divider are all up.
+	return c.Read32(base+4)&0x29 == 0
 }
 
 func clockSourceKHz(c *Chip, b *regBlock, src uint32) uint32 {
@@ -185,7 +188,7 @@ func clockSysKHz(c *Chip, b *regBlock) uint32 {
 			base = clkXOSCKHz
 		}
 	}
-	return base / clockDivider(b.peek(0x40))
+	return base / clockDividerSys(b.peek(0x40))
 }
 
 func clockPeriKHz(c *Chip, b *regBlock) uint32 {
@@ -206,14 +209,24 @@ func clockPeriKHz(c *Chip, b *regBlock) uint32 {
 	case 4:
 		base = clkXOSCKHz
 	}
-	return base / clockDivider(b.peek(0x4C))
+	return base / clockDividerPeri(b.peek(0x4C))
 }
 
-func clockDivider(div uint32) uint32 {
-	if n := div >> 8 & 0xFF; n != 0 {
+// clockDividerSys reads the RP2350 CLK_SYS_DIV layout: a 16-bit INT at 31:16
+// (0 means 65536) and a 16-bit FRAC at 15:0. FC0 reports the integer part.
+func clockDividerSys(div uint32) uint32 {
+	if n := div >> 16; n != 0 {
 		return n
 	}
-	return 1
+	return 1 << 16
+}
+
+// clockDividerPeri reads CLK_PERI_DIV: a 2-bit INT at 17:16 (0 means 4).
+func clockDividerPeri(div uint32) uint32 {
+	if n := (div >> 16) & 3; n != 0 {
+		return n
+	}
+	return 4
 }
 
 // ---- XOSC ----
@@ -241,11 +254,11 @@ func newPLL(c *Chip, base uint32) *regBlock {
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		if off == 0 { // CS
 			v := b.regs[0]
-			// LOCK is a PLL status bit, not a function of the CS configuration
-			// fields. It sets only when the PLL is powered (PD and VCOPD
-			// cleared); a configured CS with PWR.PD still asserted must read
-			// LOCK=0 or bring-up firmware spins forever.
-			if b.regs[1]&0x5 == 0 {
+			// LOCK is a status bit, not a function of the CS fields: it needs
+			// the VCO up, i.e. PD (bit 0) and VCOPD (bit 5) clear. DSMPD
+			// (bit 2) is the normal integer mode and must not gate it, or a
+			// firmware writing the documented 0x2D power value spins forever.
+			if b.regs[1]&0x21 == 0 {
 				v |= 1 << 31 // LOCK
 			} else {
 				v &^= 1 << 31
@@ -253,6 +266,10 @@ func newPLL(c *Chip, base uint32) *regBlock {
 			return v, true
 		}
 		return 0, false
+	}
+	b.resetFn = func(c *Chip) {
+		b.regs[0] = 0x01 // CS.REFDIV = 1
+		b.regs[1] = 0x2D // PWR: PD|VCOPD|POSTDIVPD|DSMPD, as documented
 	}
 	return b
 }

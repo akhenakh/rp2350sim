@@ -119,20 +119,72 @@ func TestClocksFrequencyCounter(t *testing.T) {
 		}
 		return c.Read32(0x40010000+0xa8) >> 5
 	}
+	// Both PLLs reset powered down: PWR=0x2D (PD|VCOPD|POSTDIVPD|DSMPD) and
+	// LOCK=0 until PD and VCOPD are cleared.
+	for _, base := range []uint32{0x40050000, 0x40058000} {
+		if got := c.Read32(base + 4); got != 0x2D {
+			t.Fatalf("PLL PWR at %#x = %#x, want 0x2d", base, got)
+		}
+		if c.Read32(base)&(1<<31) != 0 {
+			t.Fatalf("PLL at %#x reported LOCK while powered down", base)
+		}
+	}
+	if got := measure(1); got != 0 {
+		t.Fatalf("powered-down PLL_SYS = %d kHz, want 0", got)
+	}
+	if got := measure(2); got != 0 {
+		t.Fatalf("powered-down PLL_USB = %d kHz, want 0", got)
+	}
+
+	// Clear PD|VCOPD; DSMPD (bit 2) stays set as the normal integer mode.
+	c.Write32(0x40050004, 0x0C)
+	if c.Read32(0x40050000)&(1<<31) == 0 {
+		t.Fatal("PLL_SYS did not lock with DSMPD set")
+	}
+	c.Write32(0x40050004, 0x04) // post divider up, as pll_init does after lock
 	if got := measure(1); got != clkPLLSysKHz {
 		t.Fatalf("PLL_SYS = %d kHz, want %d", got, clkPLLSysKHz)
 	}
+	c.Write32(0x40058004, 0x04)
 	if got := measure(2); got != clkPLLUSBKHz {
 		t.Fatalf("PLL_USB = %d kHz, want %d", got, clkPLLUSBKHz)
 	}
+	// A still-asserted VCOPD must not report LOCK.
+	c.Write32(0x40050004, 0x20)
+	if c.Read32(0x40050000)&(1<<31) != 0 {
+		t.Fatal("VCOPD-only PLL reported LOCK")
+	}
+	c.Write32(0x40050004, 0x04)
+
 	if got := measure(5); got != clkXOSCKHz {
 		t.Fatalf("XOSC = %d kHz, want %d", got, clkXOSCKHz)
 	}
 	// Route clk_sys to PLL_SYS (aux source 0, divide by 1) and measure it.
 	c.Write32(0x40010000+0x3c, 1)
-	c.Write32(0x40010000+0x40, 1<<8)
+	c.Write32(0x40010000+0x40, 1<<16)
 	if got := measure(9); got != clkPLLSysKHz {
 		t.Fatalf("CLK_SYS = %d kHz, want %d", got, clkPLLSysKHz)
+	}
+	// The RP2350 divider is 16.16, not the RP2040 8.8 layout.
+	c.Write32(0x40010000+0x40, 2<<16)
+	if got := measure(9); got != clkPLLSysKHz/2 {
+		t.Fatalf("CLK_SYS /2 = %d kHz, want %d", got, clkPLLSysKHz/2)
+	}
+	// INT=0 means max+1 (65536).
+	c.Write32(0x40010000+0x40, 0)
+	if got := measure(9); got != 2 {
+		t.Fatalf("CLK_SYS /65536 = %d kHz, want 2", got)
+	}
+	// CLK_PERI_DIV INT is [17:16] and 0 means 4.
+	c.Write32(0x40010000+0x40, 1<<16)
+	c.Write32(0x40010000+0x48, 1<<11) // ENABLE, AUXSRC=clk_sys
+	c.Write32(0x40010000+0x4c, 2<<16)
+	if got := measure(10); got != clkPLLSysKHz/2 {
+		t.Fatalf("CLK_PERI /2 = %d kHz, want %d", got, clkPLLSysKHz/2)
+	}
+	c.Write32(0x40010000+0x4c, 0)
+	if got := measure(10); got != clkPLLSysKHz/4 {
+		t.Fatalf("CLK_PERI /4 = %d kHz, want %d", got, clkPLLSysKHz/4)
 	}
 	// A powered-down PLL reads zero.
 	c.Write32(0x40050004, 1) // PLL_SYS PWR.PD
