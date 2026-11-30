@@ -578,6 +578,10 @@ func TestDMADebugAbortAndIdentity(t *testing.T) {
 	if got := c.Read32(dmaBase + 0x460); got != 0 {
 		t.Fatalf("FIFO_LEVELS = %#x, want no modelled FIFO occupancy", got)
 	}
+	c.dma.dreqCount[0] = 5
+	if got := c.Read32(dmaBase + 0x800); got != 5 {
+		t.Fatalf("DBG_CTDREQ = %d, want the 5 pending credits", got)
+	}
 	c.Write32(dmaBase+0x800, 123)
 	if got := c.Read32(dmaBase + 0x800); got != 0 {
 		t.Fatalf("DBG_CTDREQ after reset write = %#x, want 0", got)

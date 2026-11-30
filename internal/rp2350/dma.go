@@ -191,6 +191,8 @@ func newDMA(c *Chip) *dmaBlock {
 			reg := (off - 0x800) % 0x40
 			switch reg {
 			case 0: // DBG_CTDREQ: any write clears the DREQ counter.
+				ch := int((off - 0x800) / 0x40)
+				d.dreqCount[ch] = 0
 				d.block.regs[off/4] = 0
 			case 4: // DBG_TCR is read-only.
 				ch := int((off - 0x800) / 0x40)
@@ -284,7 +286,7 @@ func newDMA(c *Chip) *dmaBlock {
 			ch := int((off - 0x800) / 0x40)
 			switch (off - 0x800) % 0x40 {
 			case 0:
-				return 0, true // DBG_CTDREQ, no DREQ pacing in this model
+				return uint32(d.dreqCount[ch]), true
 			case 4:
 				return d.ch[ch].reload, true
 			}
