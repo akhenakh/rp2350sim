@@ -126,6 +126,21 @@ Working notes for changes after v0.6 go here.
   I2C controller can NACK a target's own address during a write cycle (EEPROM
   ACK polling); the bus bridge keeps its listener and dialer alive after a
   failed hello.
+- Performance pass: PSRAM data stores no longer flush the whole predecode
+  cache (only pages actually fetched as code are tracked), trace register
+  accesses fast-reject outside `0xE0000000`–`0xE000EDFC`, 1 MHz timers tick on
+  the microsecond grid, and SysTick caches its next deadline. Native Linux
+  improves from 11.45 to 12.70 Mcycles/s at 1 virtual second (~11%) and from
+  12.82 to 13.86 Mcycles/s over 5 seconds (~8%) on a Ryzen 9 7900X; see
+  `bench/README.md` in the repository.
+- Audit fixes: PIO side-set wins over overlapping OUT/SET/MOV and survives a
+  restart or GPIOBASE move; the two-core-register VFP `VMOV` decodes odd
+  single pairs and rejects D16-D31; clearing `SIE_CTRL.PULLUP_EN` detaches and
+  re-enumerates USB, CDC class requests use the discovered interface, and the
+  ADDRENDP CLR alias works; QMI JEDEC ID sequences end at a CS change or after
+  eight bytes; board inputs and battery return after a watchdog/ROM reset; an
+  active ADC conversion refuses an idle fast-forward; PWM overrides respect pad
+  isolation; and a rebuilt UI machine re-arms the scope trigger.
 
 ## v0.6 highlights
 
