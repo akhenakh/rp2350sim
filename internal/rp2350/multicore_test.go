@@ -123,6 +123,23 @@ func TestCore1LaunchResyncsPrefix(t *testing.T) {
 	}
 }
 
+// TestPSMDone reports every modelled power domain up, except processor 1
+// while it is forced off.
+func TestPSMDone(t *testing.T) {
+	c := New()
+	if got := c.Read32(psmBase + psmDone); got != psmDoneMask {
+		t.Fatalf("DONE = %#x, want %#x", got, psmDoneMask)
+	}
+	c.Write32(psmBase+psmFrceOff, psmFrceOffProc1)
+	if got := c.Read32(psmBase + psmDone); got&psmFrceOffProc1 != 0 {
+		t.Fatalf("DONE still reports PROC1 with it forced off: %#x", got)
+	}
+	c.Write32(psmBase+0x3000+psmFrceOff, psmFrceOffProc1)
+	if got := c.Read32(psmBase + psmDone); got != psmDoneMask {
+		t.Fatalf("DONE after release = %#x, want %#x", got, psmDoneMask)
+	}
+}
+
 // TestPSMResetCore1 checks multicore_reset_core1(): FRCE_OFF.PROC1 resets
 // processor 1 and flushes FIFO/launch state, and clearing it makes the
 // bootrom drain and push the 0 acknowledgement core 0 waits for.

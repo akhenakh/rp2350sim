@@ -7,12 +7,24 @@ package rp2350
 const (
 	psmBase         = 0x40018000
 	psmFrceOff      = 0x04
+	psmDone         = 0x0C
 	psmFrceOffProc1 = 1 << 24
+	psmDoneMask     = 0x01FFFFFF // PROC_COLD through PROC1
 )
 
 func newPSM(c *Chip) *regBlock {
 	b := newRegBlock(psmBase, 0x1000)
 	forced := false
+	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
+		if off != psmDone {
+			return 0, false
+		}
+		done := uint32(psmDoneMask)
+		if forced {
+			done &^= psmFrceOffProc1
+		}
+		return done, true
+	}
 	b.writeFn = func(c *Chip, off, v uint32) {
 		if off != psmFrceOff {
 			return
