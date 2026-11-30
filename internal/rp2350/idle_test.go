@@ -318,3 +318,36 @@ func TestForcedPIOInstructionRefusesIdleSkip(t *testing.T) {
 		t.Fatal("a clear forced mask should allow the fast-forward")
 	}
 }
+
+// TestIdleSkipRefusedWhileADCConverting keeps conversion completion on its
+// cycle deadline instead of quantizing it to the 1 us scheduler grid.
+func TestIdleSkipRefusedWhileADCConverting(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	if !c.canIdleSkip() {
+		t.Fatal("idle chip refused the fast-forward")
+	}
+	c.Write32(adcBase, adcCSEn|adcCSStartOnce)
+	if !c.adc.inProgress {
+		t.Fatal("ADC conversion did not start")
+	}
+	if c.canIdleSkip() {
+		t.Fatal("idle skip allowed during an ADC conversion")
+	}
+	c.Run(adcConversionCycles)
+	if c.adc.inProgress {
+		t.Fatalf("conversion still running after %d cycles", adcConversionCycles)
+	}
+	if !c.canIdleSkip() {
+		t.Fatal("one-shot conversion left the fast-forward disabled")
+	}
+	c.Write32(adcBase, adcCSEn|adcCSStartMany)
+	if !c.adc.inProgress || c.canIdleSkip() {
+		t.Fatal("START_MANY should keep the per-cycle schedule")
+	}
+	c.Write32(adcBase, 0)
+	if !c.canIdleSkip() {
+		t.Fatal("disabling the ADC did not restore the fast-forward")
+	}
+}

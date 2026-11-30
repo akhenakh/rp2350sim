@@ -807,6 +807,11 @@ func (c *Chip) canIdleSkip() bool {
 	if c.pwm != nil && c.pwm.busy() {
 		return false
 	}
+	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
+		// A conversion has a cycle deadline, and START_MANY starts the next
+		// one as soon as it finishes; a microsecond jump would quantize it.
+		return false
+	}
 	for _, p := range c.pio {
 		if p == nil {
 			continue
