@@ -112,7 +112,9 @@ func (p *PinState) Levels() uint64 {
 		for m := p.pwmPins; m != 0; m &= m - 1 {
 			pin := bits.TrailingZeros64(m)
 			bit := uint64(1) << uint(pin)
-			if oe&bit == 0 {
+			if oe&bit == 0 || p.padISO&bit != 0 {
+				// An isolated pad keeps its latched level; the peripheral
+				// override must not show through.
 				continue
 			}
 			if level, ok := p.LevelOverride(pin); ok {

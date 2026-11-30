@@ -327,3 +327,23 @@ func TestSIOE2SpinlockWriteMirror(t *testing.T) {
 		t.Fatalf("0x180 write did not release SPINLOCK0: %#x", got)
 	}
 }
+
+// TestLevelsHonorPadIsolationForPWM checks the bit-parallel Levels path does
+// not let a PWM override drive through an isolated pad's latched level.
+func TestLevelsHonorPadIsolationForPWM(t *testing.T) {
+	p := NewPinState()
+	const pin = 5
+	bit := uint64(1) << pin
+	p.padISO = bit
+	p.OE = bit
+	p.latchedOE = bit
+	p.latchedOut = 0
+	p.pwmPins = bit
+	p.LevelOverride = func(int) (bool, bool) { return true, true }
+	if p.Level(pin) {
+		t.Fatal("Level used the PWM override through isolation")
+	}
+	if p.Levels()&bit != 0 {
+		t.Fatal("Levels used the PWM override through isolation")
+	}
+}
