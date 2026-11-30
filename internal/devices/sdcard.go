@@ -64,7 +64,19 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir string) (*SDCard, error
 	if err != nil {
 		return nil, err
 	}
-	return &SDCard{Chip: chip, CS: cs, image: img, Dir: dir, manifest: manifest}, nil
+	card := &SDCard{Chip: chip, CS: cs, image: img, Dir: dir, manifest: manifest}
+	if cs >= 0 {
+		// The SPI handlers skip a device while its chip select is high, so
+		// Transfer never observes the deassertion. Reset the frame state on
+		// the rising edge instead of leaking a partial command into the next
+		// selection.
+		chip.Pins.AddChangeListener(func(pin int, level bool) {
+			if pin == cs && level {
+				card.deselect()
+			}
+		})
+	}
+	return card, nil
 }
 
 // Source describes the backing store for the UI and diagnostics.

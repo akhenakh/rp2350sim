@@ -22,6 +22,29 @@ func sdFixture(t *testing.T) *SDCard {
 	return card
 }
 
+// TestSDDeselectOnCSRise: the SPI handlers skip Transfer while CS is high, so
+// the card must reset its frame state from the pin edge.
+func TestSDDeselectOnCSRise(t *testing.T) {
+	card := sdFixture(t)
+	const cs = 7
+	// Start CMD17 and leave the frame incomplete.
+	for _, b := range []byte{0x51, 0, 0, 0, 0} {
+		card.Transfer(b)
+	}
+	if card.cmdLen != 5 {
+		t.Fatalf("partial command length = %d, want 5", card.cmdLen)
+	}
+	// Let the pad drive, then raise CS through SIO.
+	card.Chip.Write32(0x40038000+0x04+uint32(cs)*4, 0x116&^(1<<8))
+	card.Chip.Write32(rp2350.SIOBase+0x18, 1<<cs) // GPIO_OUT_SET
+	if card.cmdLen != 0 {
+		t.Fatalf("CS rise left a partial command: len=%d", card.cmdLen)
+	}
+	if len(card.out) != 0 {
+		t.Fatalf("CS rise left %d response byte(s) queued", len(card.out))
+	}
+}
+
 func sdCommand(t *testing.T, card *SDCard, cmd byte, arg uint32) byte {
 	t.Helper()
 	frame := []byte{0x40 | cmd, byte(arg >> 24), byte(arg >> 16), byte(arg >> 8), byte(arg), 0x01}
