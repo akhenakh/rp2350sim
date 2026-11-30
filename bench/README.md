@@ -51,9 +51,9 @@ figures are one run. `c6b1078` is the starting point.
 
 Attribution, measured by alternating binaries:
 
-- Trace-register address guard (`fa8b5c0`): ~3–5% (the narrow trace call was
-  made on every fetch and data access).
-- 1 MHz timer grid (`715306e`): ~3.5–5% (removed two constant-divisor
+- Trace-register address guard (`fa8b5c0`): ~2.5–3.5% (the narrow trace call
+  was made on every fetch and data access).
+- 1 MHz timer grid (`715306e`): ~3–4.5% (removed two constant-divisor
   divisions and the alarm loop from the per-cycle path).
 - Cached SysTick deadline (`2c7ecdb`): ~2.5–4.5% (removed the per-cycle period
   recomputation).
