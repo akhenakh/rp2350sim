@@ -155,11 +155,11 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 	case a == 0xEE80 && b == 0x0AC0 && op == 0xC:
 		c.S[sd&31] = c.vfpToUint32(c.vfpS(sm)) // VCVT.U32.F32
 	case a == 0xEE80 && b == 0x0AC0 && op == 6:
-		c.vfpSetRound(sd, sm, func(f float64) float64 { return math.Trunc(f) }) // VRINTZ
+		c.vfpSetRound(sd, sm, func(f float64) float64 { return math.Trunc(f) }, false) // VRINTZ
 	case a == 0xEE80 && b == 0x0A40 && op == 6:
-		c.vfpSetRound(sd, sm, math.RoundToEven) // VRINTR (default rounding mode)
+		c.vfpSetRound(sd, sm, c.vfpRounding(), false) // VRINTR (current mode)
 	case a == 0xEE80 && b == 0x0A40 && op == 7:
-		c.vfpSetRound(sd, sm, math.RoundToEven) // VRINTX (exact current mode)
+		c.vfpSetRound(sd, sm, c.vfpRounding(), true) // VRINTX (exact current mode)
 	default:
 		c.Halt(fmt.Sprintf("unimplemented VFP instruction (%04x %04x)", hw1, hw2))
 	}
@@ -168,8 +168,10 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 // vfpRound handles the ARMv8 VRINTA/N/P/M forms, which live in the FE
 // instruction space rather than the EE data-processing space.
 func (c *CPU) vfpRound(hw1, hw2 uint16) {
-	if hw1&0x00B0 != 0x00B0 {
-		c.Halt(fmt.Sprintf("unimplemented VFP instruction (%04x %04x)", hw1, hw2))
+	// Only the .F32 form exists on FPv5-SP: hw2[11:8] selects the size
+	// (0xA for F32, 0x9 for F16, 0xB for F64) and bit 4 must be clear.
+	if hw1&0x00B0 != 0x00B0 || hw2&0x0FD0 != 0x0A40 {
+		c.Halt(fmt.Sprintf("undefined VFP round encoding (%04x %04x)", hw1, hw2))
 		return
 	}
 	sd := int((hw2>>11)&0x1E) | int((hw1>>6)&1)
@@ -188,15 +190,30 @@ func (c *CPU) vfpRound(hw1, hw2 uint16) {
 		c.Halt(fmt.Sprintf("unimplemented VFP instruction (%04x %04x)", hw1, hw2))
 		return
 	}
-	c.vfpSetRound(sd, sm, round)
+	c.vfpSetRound(sd, sm, round, false)
 }
 
-// vfpSetRound applies a round-to-integral operation and reports an inexact
-// result when the value actually changed.
-func (c *CPU) vfpSetRound(sd, sm int, round func(float64) float64) {
+// vfpRounding maps FPSCR.RMode to the Go rounding function. VRINTR and
+// VRINTX use the current mode; the other VRINT forms have a fixed one.
+func (c *CPU) vfpRounding() func(float64) float64 {
+	switch (c.FPSCR >> 22) & 3 {
+	case 1: // round toward +Infinity
+		return math.Ceil
+	case 2: // round toward -Infinity
+		return math.Floor
+	case 3: // round toward zero
+		return math.Trunc
+	default: // round to nearest, ties to even
+		return math.RoundToEven
+	}
+}
+
+// vfpSetRound applies a round-to-integral operation. Only VRINTX reports an
+// inexact result; VRINTA/N/P/M/Z/R leave FPSCR.IXC alone.
+func (c *CPU) vfpSetRound(sd, sm int, round func(float64) float64, exact bool) {
 	f := float64(c.vfpS(sm))
 	r := round(f)
-	if !math.IsNaN(f) && r != f {
+	if exact && !math.IsNaN(f) && r != f {
 		c.FPSCR |= fpscrIXC
 	}
 	c.vfpSetS(sd, float32(r))

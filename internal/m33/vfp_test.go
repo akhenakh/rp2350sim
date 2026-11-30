@@ -264,6 +264,65 @@ func TestVFPVMOVDoubleStillWorks(t *testing.T) {
 	}
 }
 
+// Only VRINTX reports inexact; the other VRINT forms leave FPSCR.IXC alone
+// (ARMv8 FPRoundInt's exact argument). The FE-space forms are .F32 only on
+// FPv5-SP; F16 and F64 encodings are UNDEFINED and must halt.
+func TestVFPRoundFlagsAndDecoding(t *testing.T) {
+	run := func(hw1, hw2 uint16, in float32) (*CPU, float32) {
+		t.Helper()
+		cpu := New(newTestBus())
+		cpu.S[1] = math.Float32bits(in)
+		cpu.exec32Coproc(hw1, hw2)
+		return cpu, math.Float32frombits(cpu.S[0])
+	}
+
+	if cpu, got := run(0xFEB9, 0x0A60, 2.5); got != 2 || cpu.FPSCR&fpscrIXC != 0 {
+		t.Fatalf("vrintn 2.5 = %v IXC=%v, want 2 and no inexact", got, cpu.FPSCR&fpscrIXC != 0)
+	}
+	if cpu, got := run(0xEEB7, 0x0A60, 2.5); got != 2 || cpu.FPSCR&fpscrIXC == 0 {
+		t.Fatalf("vrintx 2.5 = %v IXC=%v, want 2 and inexact", got, cpu.FPSCR&fpscrIXC != 0)
+	}
+	if cpu, got := run(0xEEB6, 0x0A60, 1.9); got != 2 || cpu.FPSCR&fpscrIXC != 0 {
+		t.Fatalf("vrintr 1.9 = %v IXC=%v, want 2 and no inexact", got, cpu.FPSCR&fpscrIXC != 0)
+	}
+	if cpu, got := run(0xEEB6, 0x0A60, -1.9); got != -2 || cpu.FPSCR&fpscrIXC != 0 {
+		t.Fatalf("vrintr -1.9 = %v IXC=%v", got, cpu.FPSCR&fpscrIXC != 0)
+	}
+
+	// RMode=11 (toward zero): VRINTR and VRINTX honour it.
+	cpu := New(newTestBus())
+	cpu.FPSCR = 3 << 22
+	cpu.S[1] = math.Float32bits(1.9)
+	cpu.exec32Coproc(0xEEB6, 0x0A60) // vrintr
+	if got := math.Float32frombits(cpu.S[0]); got != 1 {
+		t.Fatalf("vrintr RZ = %v, want 1", got)
+	}
+	cpu = New(newTestBus())
+	cpu.FPSCR = 3 << 22
+	cpu.S[1] = math.Float32bits(-1.9)
+	cpu.exec32Coproc(0xEEB7, 0x0A60) // vrintx
+	if got := math.Float32frombits(cpu.S[0]); got != -1 {
+		t.Fatalf("vrintx RZ = %v, want -1", got)
+	}
+	if cpu.FPSCR&fpscrIXC == 0 {
+		t.Fatal("vrintx did not report inexact")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		hw1, hw2 uint16
+	}{
+		{"vrinta.f64", 0xFEB8, 0x0B41},
+		{"vrinta.f16", 0xFEB8, 0x0940},
+	} {
+		cpu := New(newTestBus())
+		cpu.exec32Coproc(tc.hw1, tc.hw2)
+		if !cpu.Halted {
+			t.Fatalf("%s did not halt", tc.name)
+		}
+	}
+}
+
 // TestVFPRoundToIntegral covers the ARMv8 VRINT forms emitted by floorf,
 // ceilf and friends (read_vsys uses vrintm.f32).
 func TestVFPRoundToIntegral(t *testing.T) {
