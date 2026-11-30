@@ -41,11 +41,6 @@ func (s *sysTickBlock) divisor() uint64 {
 	return cyclesPerMicrosecond
 }
 
-// period is the number of cycles between wraps at the current counter value.
-func (s *sysTickBlock) period() uint64 {
-	return (uint64(s.base) + 1) * s.divisor()
-}
-
 // value returns the current counter value.
 func (s *sysTickBlock) value(now uint64) uint32 {
 	if !s.enabled() {
