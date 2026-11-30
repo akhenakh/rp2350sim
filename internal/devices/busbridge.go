@@ -164,8 +164,13 @@ func (b *BusBridge) acceptLoop(ln net.Listener) {
 		if err != nil {
 			return
 		}
-		if !b.setConn(conn) {
-			return
+		if err := b.setConn(conn); err != nil {
+			if errors.Is(err, errBusClosed) {
+				return
+			}
+			// A client that vanished before the hello line was written is a
+			// transient failure, not a reason to kill the listener.
+			continue
 		}
 	}
 }
@@ -184,8 +189,14 @@ func (b *BusBridge) dialLoop() {
 			}
 			continue
 		}
-		if !b.setConn(conn) {
-			return
+		if err := b.setConn(conn); err != nil {
+			if errors.Is(err, errBusClosed) {
+				return
+			}
+			if b.sleep(250 * time.Millisecond) {
+				return
+			}
+			continue
 		}
 		select {
 		case <-b.done:
@@ -205,12 +216,12 @@ func (b *BusBridge) sleep(d time.Duration) bool {
 	}
 }
 
-func (b *BusBridge) setConn(conn net.Conn) bool {
+func (b *BusBridge) setConn(conn net.Conn) error {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
 		_ = conn.Close()
-		return false
+		return errBusClosed
 	}
 	old := b.conn
 	client := conn.RemoteAddr().String()
@@ -228,7 +239,7 @@ func (b *BusBridge) setConn(conn net.Conn) bool {
 		b.ioMu.Unlock()
 		if err != nil {
 			b.dropConn(conn)
-			return false
+			return err
 		}
 	}
 	b.logger().Info("bus bridge client",
@@ -239,7 +250,7 @@ func (b *BusBridge) setConn(conn net.Conn) bool {
 	case b.connCh <- struct{}{}:
 	default:
 	}
-	return true
+	return nil
 }
 
 // firstWait consumes the one-time wait for a client. A client that is already

@@ -3,11 +3,71 @@ package devices
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
 	"time"
 )
+
+type testAddr string
+
+func (a testAddr) Network() string { return "test" }
+func (a testAddr) String() string  { return string(a) }
+
+// deadConn fails every write, like a client that disappears before the hello
+// line is flushed.
+type deadConn struct{}
+
+func (deadConn) Read([]byte) (int, error)         { return 0, io.EOF }
+func (deadConn) Write([]byte) (int, error)        { return 0, io.ErrClosedPipe }
+func (deadConn) Close() error                     { return nil }
+func (deadConn) LocalAddr() net.Addr              { return testAddr("local") }
+func (deadConn) RemoteAddr() net.Addr             { return testAddr("remote") }
+func (deadConn) SetDeadline(time.Time) error      { return nil }
+func (deadConn) SetReadDeadline(time.Time) error  { return nil }
+func (deadConn) SetWriteDeadline(time.Time) error { return nil }
+
+type scriptListener struct {
+	conns []net.Conn
+	i     int
+}
+
+func (l *scriptListener) Accept() (net.Conn, error) {
+	if l.i >= len(l.conns) {
+		return nil, io.EOF
+	}
+	c := l.conns[l.i]
+	l.i++
+	return c, nil
+}
+func (l *scriptListener) Close() error   { return nil }
+func (l *scriptListener) Addr() net.Addr { return testAddr("listener") }
+
+// TestBusBridgeSurvivesHelloFailure: a client that vanishes before the hello
+// write must not kill the listener, or a wild reconnect can never recover.
+func TestBusBridgeSurvivesHelloFailure(t *testing.T) {
+	br := NewI2CBridge(0, []uint8{0x50}, "127.0.0.1:0", "")
+	br.BusBridge.Hello = "HELLO"
+	br.BusBridge.Timeout = 100 * time.Millisecond
+
+	client, server := net.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, client) }()
+	l := &scriptListener{conns: []net.Conn{deadConn{}, server}}
+	done := make(chan struct{})
+	go func() {
+		br.BusBridge.acceptLoop(l)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("acceptLoop did not reach the end of the script")
+	}
+	if _, _, addr, connected := br.BusBridge.Status(); !connected || addr == "" {
+		t.Fatalf("second client not connected: addr=%q connected=%v", addr, connected)
+	}
+}
 
 func dialBridge(t *testing.T, br *BusBridge) net.Conn {
 	t.Helper()
