@@ -94,6 +94,14 @@ type pioSM struct {
 	stickyLevelVal  uint32
 	stickyDirMask   uint32
 	stickyDirVal    uint32
+
+	// Last side-set drive. A PIO program often holds the same side-set value
+	// for many instructions; re-driving an unchanged pin is pure overhead.
+	sideLastValid bool
+	sideLastBase  int
+	sideLastCount int
+	sideLastV     uint32
+	sideLastDirs  bool
 }
 
 const (
@@ -948,9 +956,18 @@ func (s *pioSM) sideSet(instr uint16) (base, count int, v uint32, dirs, enabled 
 
 func (s *pioSM) applySide(instr uint16) {
 	base, count, v, dirs, enabled := s.sideSet(instr)
-	if enabled {
-		s.writePinRange(base, count, v, dirs)
+	if !enabled {
+		s.sideLastValid = false
+		return
 	}
+	if s.sideLastValid && s.sideLastBase == base && s.sideLastCount == count &&
+		s.sideLastV == v && s.sideLastDirs == dirs {
+		return
+	}
+	s.writePinRange(base, count, v, dirs)
+	s.sideLastValid = true
+	s.sideLastBase, s.sideLastCount = base, count
+	s.sideLastV, s.sideLastDirs = v, dirs
 }
 
 func (s *pioSM) instructionDelay(instr uint16) int {
