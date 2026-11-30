@@ -809,6 +809,22 @@ func (u *usbBlock) pollControl() {
 	req := u.requests[u.step]
 	in := req.reqType&0x80 != 0
 
+	// A stalled EP0 abandons the request instead of waiting forever. The
+	// device clears the stall on the next SETUP; a real host would move on,
+	// and a string descriptor it does not implement must not block the
+	// console enumeration.
+	if req.request == 6 && req.value&0xFF00 == 0x0300 &&
+		(u.word(usbBufCtrlOff(0))&usbBufStall != 0 ||
+			u.word(usbBufCtrlOffOut(0))&usbBufStall != 0 ||
+			u.regs.regs[usbEPSTALLARM/4]&3 != 0) {
+		u.chip.Logger.Debug("usb ep0 stall", slog.Int("step", u.step))
+		u.setWord(usbBufCtrlOff(0), u.word(usbBufCtrlOff(0))&^usbBufStall)
+		u.setWord(usbBufCtrlOffOut(0), u.word(usbBufCtrlOffOut(0))&^usbBufStall)
+		u.regs.regs[usbEPSTALLARM/4] &^= 3
+		u.finishStep()
+		return
+	}
+
 	// A control-IN data stage ends with an OUT zero-length status packet from
 	// the host. TinyUSB arms the opposite direction and only completes the
 	// request (and processes the next SETUP) once that packet arrives.
