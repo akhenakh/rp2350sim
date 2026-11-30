@@ -513,17 +513,42 @@ spi_presets:
 
 | key | fields |
 |---|---|
-| `i2c_presets` | `bus` 0/1, `preset`, `addr` (`0` selects the model's first address) |
-| `spi_presets` | `bus` 0/1, `cs`, `preset` |
+| `i2c_presets` | `bus` 0/1, `preset`, `addr` (`0` selects the model's first address), optional `int`/`int_a`/`int_b`/`sqw` pins, `file`, `inputs`, `pullups`, `toggle_ms`, `wr_ms`, `temp`, `rh` |
+| `spi_presets` | `bus` 0/1, `cs`, `preset`, optional `volts` |
 
 Built-in presets:
 
-| name | kind | addresses |
-|---|---|---|
-| `bme280` | I2C | `0x76`, `0x77` |
-| `mpu6050` | I2C | `0x68`, `0x69` |
-| `ssd1306` | I2C | `0x3c`, `0x3d` |
-| `w25q16` | SPI | any CS |
+| name | kind | addresses | state shown in the Bus tab |
+|---|---|---|---|
+| `bme280` | I2C | `0x76`, `0x77` | calibration sample |
+| `mpu6050` | I2C | `0x68`, `0x69` | WHO_AM_I and axes |
+| `ssd1306` | I2C | `0x3c`, `0x3d` | GDDRAM |
+| `at24cx` | I2C | `0x50`–`0x57` | hex around the pointer, write cycle |
+| `mcp23017` | I2C | `0x20`–`0x27` | port inputs/outputs, INTF, input toggles |
+| `pca9685` | I2C | `0x40`–`0x4f` | frequency, 16 pulse widths |
+| `sht4x` | I2C | `0x44`, `0x45` | temperature, humidity, measurement window |
+| `ds3231` | I2C | `0x68` | time, flags, SQW, alarm count |
+| `w25q16` | SPI | any CS | JEDEC ID |
+| `mcp3008` | SPI | any CS | channel voltages and counts |
+
+`at24cx` accepts `file` to persist the array across runs; `wr_ms` selects the
+write-cycle time (the default 2 ms matches the TinyGo driver's wait, the
+datasheet allows up to 10 ms at 3.3 V). `mcp23017` seeds `inputs`/`pullups`,
+drives `int` (or separate `int_a`/`int_b`) and flips GPA0 every `toggle_ms`
+for interrupt tests. `ds3231` needs `sqw` for the INT/SQW pin and runs on
+virtual time; `sht4x` takes `temp`/`rh` and `pca9685` accepts any address
+from `0x40` to `0x4f`. `mcp3008` takes up to eight `volts` values (0..5 V).
+
+```yaml
+i2c_presets:
+  - { bus: 0, preset: mcp23017, addr: 0x20, int: 21, inputs: 0x0001, toggle_ms: 500 }
+  - { bus: 0, preset: at24cx, addr: 0x50, file: build/eeprom.bin }
+  - { bus: 1, preset: ds3231, addr: 0x68, sqw: 22 }
+spi_presets:
+  - { bus: 0, cs: 20, preset: mcp3008, volts: [0.25, 0.5, 1.0, 1.5] }
+```
+
+The embedded `pico2-devicelab` board wires all of these.
 
 Run `rp2350sim -list-presets` for the current list.
 

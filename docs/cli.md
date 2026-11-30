@@ -450,20 +450,44 @@ rp2350sim -fw build/protocols.elf -seconds 5 \
   -i2c-preset 0:mpu6050@0x68 -spi-preset 0:w25q16@17
 ```
 
-- `-i2c-preset bus:name[@addr]` attaches one built-in target. `addr` selects
-  an alternate address and defaults to the first supported one.
-- `-spi-preset bus:name@cs` attaches one built-in SPI target on a chip select.
+- `-i2c-preset bus:name[@addr][,key=value...]` attaches one built-in target.
+  `addr` selects an alternate address and defaults to the first supported one.
+- `-spi-preset bus:name@cs[,key=value...]` attaches one built-in SPI target on
+  a chip select.
 - `-list-presets` prints every preset and its addresses.
-- `bme280` (0x76/0x77) exposes chip id 0x60, calibration and a datasheet
-  sample; `ssd1306` (0x3c/0x3d) accepts command and data streams and keeps the
-  GDDRAM; `mpu6050` (0x68/0x69) reports WHO_AM_I 0x68 and 1 g on Z; `w25q16`
-  is a 2 MiB JEDEC SPI flash (EF 40 15) with read, program, erase and write
-  enable.
 - A preset is attached directly to the controller; it does not listen on TCP.
   It cannot share an I2C address or SPI chip select with another device.
-- `firmware/presets` probes all four models; `task run:presets` builds and runs
-  it and prints `bme280: 60`, `mpu6050: 68`, `ssd1306: ok` and
-  `w25q16: ef 40 15`.
+
+| preset | bus | addresses | notes |
+|---|---|---|---|
+| `bme280` | I2C | `0x76`, `0x77` | chip id 0x60, calibration and a datasheet sample |
+| `ssd1306` | I2C | `0x3c`, `0x3d` | command/data streams, GDDRAM retained |
+| `mpu6050` | I2C | `0x68`, `0x69` | WHO_AM_I 0x68, 1 g on Z |
+| `at24cx` | I2C | `0x50`–`0x57` | AT24C32/64 EEPROM, page writes, write-cycle NACK |
+| `mcp23017` | I2C | `0x20`–`0x27` | 16-bit expander, interrupt-on-change |
+| `pca9685` | I2C | `0x40`–`0x4f` | 16-channel PWM, prescaler/SLEEP rules |
+| `sht4x` | I2C | `0x44`, `0x45` | command-only measurement, CRC-8 |
+| `ds3231` | I2C | `0x68` | BCD RTC on virtual time, alarms, SQW |
+| `w25q16` | SPI | any CS | 2 MiB JEDEC flash (EF 40 15) |
+| `mcp3008` | SPI | any CS | 10-bit 8-channel ADC |
+
+I2C options: `int`, `int_a`, `int_b`, `sqw` (GPIO for device pins), `file`
+(AT24C persistence), `inputs`/`pullups` (MCP23017 seeds), `toggle_ms`
+(MCP23017 input toggle), `wr_ms` (AT24C write cycle), `temp`/`rh` (SHT4x).
+SPI options: `volts` (MCP3008 channel voltages, colon separated).
+
+```sh
+rp2350sim -fw build/presets.elf -seconds 8 \
+  -i2c-preset 0:mcp23017@0x20,int=21,inputs=0x0001,toggle_ms=500 \
+  -i2c-preset 0:at24cx@0x50,file=build/eeprom.bin \
+  -i2c-preset 1:ds3231@0x68,sqw=22 \
+  -spi-preset 0:mcp3008@20,volts=0.25:0.5:1.0:1.5
+```
+
+`firmware/presets` probes the original four plus the device lab models;
+`task run:presets` and `task run:devicelab` build and run it. The Bus tab
+renders each attached preset's live state (EEPROM hex, RTC time, ADC counts,
+PWM pulse widths, expander ports) and lets you toggle MCP23017 inputs.
 
 `tools/busfake` is a ready-made host device (EEPROM at 0x50, JEDEC flash on
 the CS pin). It connects to a listening bridge:

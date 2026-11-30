@@ -37,6 +37,7 @@ and reference firmware. In short:
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` |
+| `pico2-devicelab` | `-i2c-preset`, `-spi-preset` with options (see [peripherals.md](peripherals.md)) |
 | `pico2-analog` | `-logic-*` (the generated waveform is UI-only) |
 | `pico2-psram` | `-psram 8` |
 
@@ -257,6 +258,35 @@ shows with the wrong firmware. The smoke suite keeps that negative case.
 The guest may drive the radio from PIO with `GPIOBASE=16` (the upstream driver
 uses PIO window-relative pin indices and then remaps the pads); `firmware/plusw`
 covers that path with `-target=pico-plus2`.
+
+## Device lab (MCP23017, PCA9685, SHT4x, AT24C, DS3231, MCP3008)
+
+The `pico2-devicelab` board attaches six first-class I2C/SPI models, driven by
+the stock `tinygo.org/x/drivers` packages:
+
+| Device | Bus | Address | What it exercises |
+|---|---|---|---|
+| MCP23017 | I2C0 | 0x20 (INT GP21) | 16-bit ports, pull-ups, interrupt-on-change, INT pin |
+| PCA9685 | I2C0 | 0x40 | MODE1/2, prescaler, 16 PWM channels, RESTART |
+| SHT4x | I2C0 | 0x44 | command-only measurements, CRC-8, measurement window |
+| AT24C32 | I2C0 | 0x50 | two-byte addressing, page wrap, write-cycle address NACK |
+| DS3231 | I2C1 | 0x68 (SQW GP22) | BCD time on virtual time, alarms, INT/SQW |
+| MCP3008 | SPI0 CS 20 | — | start/SGL/DIFF framing, 10-bit results |
+
+`firmware/presets` probes them and prints `at24c: devicelab-at24c`,
+`mcp23017: intf 01`, `pca9685: on 307 off 0`, `sht4x: 24.5 C 45.0 %`,
+`mcp3008: ch0 4992` and a DS3231 alarm. `task run:devicelab` runs the headless
+demo; `task ui:devicelab` opens the Bus tab, which shows each model's live
+state and toggles MCP23017 inputs.
+
+The models follow the datasheets where it matters for firmware: AT24Cxx page
+writes wrap inside the page and NACK their address during the self-timed write
+cycle; MCP23017 implements BANK/SEQOP, IPOL, DEFVAL/INTCON, INTF/INTCAP and
+the open-drain INT pin; DS3231 keeps time from the virtual clock, with alarm
+mask bits, OSF and the square-wave/INT selection; PCA9685 blocks PRE_SCALE
+writes while awake and enforces the minimum value; MCP3008 accepts leading
+zeros before the start bit and repeats the result LSB-first after the frame;
+SHT4x NACKs reads while measuring and encodes both words with CRC-8.
 
 ## Breadboard W5500
 

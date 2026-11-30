@@ -672,7 +672,8 @@ The token reference, transcripts and fake-peripheral recipes are in
 
 **Built-in presets.** `-i2c-preset` and `-spi-preset` attach an embedded
 device model directly, with no external process: `bme280`, `ssd1306`,
-`mpu6050` (I2C) and `w25q16` (SPI). `-list-presets` prints the registry. For
+`mpu6050`, `at24cx`, `mcp23017`, `pca9685`, `sht4x` and `ds3231` (I2C);
+`w25q16` and `mcp3008` (SPI). `-list-presets` prints the registry. For
 example:
 
 ```sh
@@ -703,8 +704,9 @@ The address byte is `addr << 1`. `-bus-timeout` (1 s) bounds a request;
 `-bus-wait` (2 s) waits once for the first client, then a missing client
 NAKs/returns `0xff`. `tools/busfake` is a ready-made EEPROM/JEDEC device.
 
-The demo `firmware/presets` probes all four models; `task run:presets` prints
-each result. **UI.** The **Bus** tab lists built-in presets and TCP bridges. A board with
+The demo `firmware/presets` probes the original four models and, with the
+device lab presets, the six new ones; `task run:presets` and
+`task run:devicelab` print each result. **UI.** The **Bus** tab lists built-in presets and TCP bridges. A board with
 `i2c_presets`/`spi_presets` (for example `pico2-presets`) shows the attached
 models and needs no terminal. For a bridge, select it, press **Connect
 terminal**, queue `ACK`/`NAK`/hex tokens, then run the firmware. Each bridge
@@ -920,6 +922,7 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` | `task ui:serial` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` | `task ui:bus` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` | — (built-in models) |
+| `pico2-devicelab` | `-i2c-preset`, `-spi-preset` with options | `task run:devicelab`, `task ui:devicelab` |
 | `pico2-plugins` | `-i2c-plugin`, `-spi-plugin`, `-uart-plugin` | `task ui:plugins`, `task wasm:plugins` |
 | `pico2-onewire` | `-onewire 6` | `task run:onewire` |
 | `pico2-dht` | `-dht 6` | `task run:dht` |
