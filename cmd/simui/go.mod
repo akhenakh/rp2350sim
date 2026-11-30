@@ -6,7 +6,6 @@ require (
 	github.com/akhenakh/rp2350sim v0.0.0
 	github.com/go-fft/fft v0.49.0
 	go.hasen.dev/shirei v0.10.0
-	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -29,6 +28,7 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 	gvisor.dev/gvisor v0.0.0-20261126195700-26a23e1b54ab // indirect
 )
 

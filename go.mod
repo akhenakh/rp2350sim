@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/tetratelabs/wazero v1.12.0
+	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20261126195700-26a23e1b54ab
 )
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -206,6 +207,9 @@ func main() {
 	defer shutdown()
 	var (
 		path         = flag.String("fw", "", "firmware file (.uf2, .elf or .bin)")
+		boardsPath   = flag.String("boards", "", "board YAML file for this run (default: embedded boards.yaml)")
+		boardName    = flag.String("board", "", "board id to attach from -boards or the embedded list")
+		listBoards   = flag.Bool("list-boards", false, "list boards and exit")
 		steps        = flag.Uint64("steps", 50_000_000, "maximum cycles to execute")
 		secs         = flag.Float64("seconds", 0, "virtual seconds to run (overrides -steps)")
 		unhandled    = flag.Bool("unhandled", false, "report unmapped peripheral accesses at exit")
@@ -392,6 +396,207 @@ func main() {
 	if *listPresets {
 		printBusPresets()
 		return
+	}
+	if *listBoards {
+		printBoards(*boardsPath)
+		return
+	}
+	boardDef, err := selectBoard(*boardsPath, *boardName)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		exit(2)
+	}
+	boardMode := boardDef != nil
+	ethKind := ""
+	ethSPI, ethCS := 0, 17
+	ch9120On := false
+	chUART, chCfg0, chRST, chTCPCS := 1, 18, 19, 17
+	if boardMode {
+		if err := rejectDeviceFlags(flag.CommandLine, boardDef); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			exit(2)
+		}
+		b := boardDef
+		if b.Package == "qfn80" {
+			*rp2350b = true
+		}
+		if b.PSRAM != nil {
+			*psramMB = b.PSRAM.SizeMB
+			*psramLat = b.PSRAM.LatencyCycles()
+			*psramCS = b.PSRAM.CS
+		}
+		if w := b.Wifi; w != nil {
+			if w.Kind == "cyw43439" {
+				*cywFlag = true
+				*cywRegOn, *cywData, *cywCS, *cywCLK = w.RegOn, w.Data, w.CS, w.CLK
+				if w.MAC != "" {
+					*cywMAC = w.MAC
+				}
+				*cywSSID, *cywPass = w.SSID, w.Pass
+				cywHosts = w.HostIPs
+				cywFaults = w.DNSFaultMap
+				*cywDNSRotate = w.DNSRotate
+				*cywNoHairpin = w.NoHairpin
+				*cywNTPPassthrough = w.NTPPassthrough
+				*cywNoNet = w.NoNet
+				if len(w.DNSIPs) > 0 {
+					*cywDNS = joinDNS(w.DNSIPs)
+				}
+			} else {
+				ch9120On = true
+				chUART, chCfg0, chRST, chTCPCS = w.UART, w.CFG0, w.RST, w.TCPCS
+			}
+		}
+		if e := b.Ethernet; e != nil {
+			ethKind, ethSPI, ethCS = e.Kind, e.SPI, e.CS
+			if ethKind == "" {
+				ethKind = "w5500"
+			}
+			if ethKind == "ch9120" {
+				ch9120On = true
+				chUART, chCfg0, chRST, chTCPCS = e.UART, e.CFG0, e.RST, e.TCPCS
+			}
+		}
+		if b.BLE != nil {
+			if b.Wifi != nil && b.Wifi.Kind == "cyw43439" {
+				fmt.Fprintln(os.Stderr, "board declares both wifi kind cyw43439 and ble; choose the gSPI or the symbol-hook transport")
+				exit(2)
+			}
+			*bleFlag = true
+			addr := b.BLE.Addr
+			if addr == "" {
+				addr = "C0:DE:12:34:56:78"
+			}
+			hostWake := b.BLE.HostWake
+			if hostWake == 0 {
+				hostWake = 24
+			}
+			seed := b.BLE.Seed
+			if seed == 0 {
+				seed = 42
+			}
+			*bleAddr, *bleHostWake, *bleSeed = addr, hostWake, seed
+		}
+		if b.WS2812 != nil {
+			*wsPin = b.WS2812.Pin
+		}
+		if a := b.Audio; a != nil {
+			switch a.Kind {
+			case "i2s":
+				spec := fmt.Sprintf("%d,%d,%d", a.BCLK, a.LRCLK, a.Data)
+				if a.Bits > 0 {
+					spec += fmt.Sprintf(",%d", a.Bits)
+				}
+				*audioI2S = spec
+			case "pdm":
+				spec := fmt.Sprintf("%d,%d", a.Data, a.Clock)
+				if a.Decimation > 0 {
+					spec += fmt.Sprintf(",%d", a.Decimation)
+				}
+				*audioPDM = spec
+			default:
+				*audioPWM = a.Pin
+			}
+			if a.Rate > 0 {
+				*audioRate = a.Rate
+			}
+		}
+		if m := b.MIDI; m != nil {
+			if m.Kind == "usb" {
+				*usbMIDI = true
+			} else {
+				*midiUART = m.UART
+			}
+		}
+		if len(b.Serial) > 0 {
+			parts := make([]string, 0, len(b.Serial))
+			for _, s := range b.Serial {
+				listen := s.Listen
+				if listen == "" {
+					listen = "127.0.0.1:0"
+				}
+				parts = append(parts, fmt.Sprintf("%d:%s", s.UART, listen))
+			}
+			*serialTCP = strings.Join(parts, ",")
+		}
+		for _, d := range b.I2CTCP {
+			listen, connect := d.Listen, d.Connect
+			if listen == "" && connect == "" {
+				listen = "127.0.0.1:0"
+			}
+			ep := "@" + listen
+			if connect != "" {
+				ep = "=" + connect
+			}
+			addrs := make([]string, len(d.Addrs))
+			for i, a := range d.Addrs {
+				addrs[i] = fmt.Sprintf("0x%02x", a)
+			}
+			i2cTCPFlag = append(i2cTCPFlag, fmt.Sprintf("%d:%s%s", d.Bus, strings.Join(addrs, ","), ep))
+		}
+		for _, d := range b.SPITCP {
+			listen, connect := d.Listen, d.Connect
+			if listen == "" && connect == "" {
+				listen = "127.0.0.1:0"
+			}
+			ep := "@" + listen
+			if connect != "" {
+				ep = "=" + connect
+			}
+			spiTCPFlag = append(spiTCPFlag, fmt.Sprintf("%d:%d%s", d.Bus, d.CS, ep))
+		}
+		if l := b.Logic; l != nil && (*logicOut != "" || *logicPins != "" || *logicUART != "" || *logicI2C != "" || *logicSPI != "") {
+			if *logicPins == "" {
+				pins := b.LogicPins()
+				vals := make([]string, len(pins))
+				for i, p := range pins {
+					vals[i] = strconv.Itoa(p)
+				}
+				*logicPins = strings.Join(vals, ",")
+			}
+			if *logicUART == "" && l.UART != nil {
+				*logicUART = fmt.Sprintf("%d,%d,%d", l.UART.TX, l.UART.RX, l.UART.Baud)
+			}
+			if *logicI2C == "" && l.I2C != nil {
+				*logicI2C = fmt.Sprintf("%d,%d", l.I2C.SDA, l.I2C.SCL)
+			}
+			if *logicSPI == "" && l.SPI != nil {
+				spec := fmt.Sprintf("%d,%d", l.SPI.SCK, l.SPI.MOSI)
+				if l.SPI.MISOPin() >= 0 {
+					spec += fmt.Sprintf(",%d", l.SPI.MISOPin())
+				}
+				if l.SPI.CSPin() >= 0 {
+					if l.SPI.MISOPin() < 0 {
+						spec += ","
+					}
+					spec += fmt.Sprintf(",%d", l.SPI.CSPin())
+				}
+				*logicSPI = spec
+			}
+		}
+		switch {
+		case *lcdPNG != "" && b.LCD == nil:
+			fmt.Fprintln(os.Stderr, "-lcd-png needs an lcd in the board")
+			exit(2)
+		case *dviPNG != "" && !b.HSTX:
+			fmt.Fprintln(os.Stderr, "-dvi-png needs hstx: true in the board")
+			exit(2)
+		case *audioOut != "" && b.Audio == nil:
+			fmt.Fprintln(os.Stderr, "-audio-out needs audio in the board")
+			exit(2)
+		case (*cywPcap != "" || *cywBLELog != "") && (b.Wifi == nil || b.Wifi.Kind != "cyw43439"):
+			fmt.Fprintln(os.Stderr, "the CYW43439 capture flags need wifi kind cyw43439 in the board")
+			exit(2)
+		case *bleHCILog != "" && b.BLE == nil:
+			fmt.Fprintln(os.Stderr, "-ble-hci-log needs ble in the board")
+			exit(2)
+		case *touchStr != "" && b.Touch == nil:
+			fmt.Fprintln(os.Stderr, "-touch needs touch in the board")
+			exit(2)
+		case (*sdDir != "" || *sdImage != "") && b.SD == nil:
+			fmt.Fprintln(os.Stderr, "-sd-dir/-sd-image need sd in the board")
+			exit(2)
+		}
 	}
 	// A named preset replaces the four pin flags; they are easy to transpose
 	// on boards that move the radio away from the Pico W pins.
@@ -593,6 +798,11 @@ func main() {
 		otpSeeded = otpfile.Apply(c, rows)
 		if !*quiet {
 			log.Info("otp seeded", slog.String("path", *otpIn), slog.Int("rows", otpSeeded))
+		}
+	} else if boardMode && boardDef.OTP != nil {
+		otpSeeded = applyOTPRows(c, boardDef.OTP.Seed)
+		if !*quiet && otpSeeded > 0 {
+			log.Info("otp seeded", slog.String("source", boardDef.OTP.Source), slog.Int("rows", otpSeeded))
 		}
 	}
 	if os.Getenv("RP2350SIM_DCP_LOG") != "" {
@@ -800,48 +1010,93 @@ func main() {
 	lastBoot := c.BootCount()
 
 	var lcd *devices.ST7789
-	var lcdSPI = 1
-	if *lcdFlag || (*lcdPNG != "" && !*touchLCD2) {
-		lcd = devices.NewST7789(c, 9, 8, 12, 135, 240)
-		lcdSPI = 1
-		if os.Getenv("RP2350SIM_LCD_LOG") != "" {
-			lcd.Logger = debugLog()
-		}
-	}
-
+	lcdSPI := 1
+	lcdCS := 9
 	var touch *devices.CST816D
 	var imu *devices.QMI8658
 	var card *devices.SDCard
 	spiCardBus := 1
-	if *touchLCD2 {
-		if *lcdFlag {
-			log.Error("-lcd and -touch-lcd2 are mutually exclusive")
-			exit(2)
+	sdCS := 25
+	if boardMode {
+		if d := boardDef.LCD; d != nil {
+			w, h := d.Width, d.Height
+			if d.Rotation == 90 || d.Rotation == 270 {
+				w, h = h, w
+			}
+			lcd = devices.NewST7789(c, d.CS, d.DC, d.RST, w, h)
+			lcdSPI, lcdCS = d.SPI, d.CS
+			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
+				lcd.Logger = debugLog()
+			}
 		}
-		lcd = devices.NewST7789(c, 17, 16, 20, 240, 320)
-		lcdSPI = 0
-		if os.Getenv("RP2350SIM_LCD_LOG") != "" {
-			lcd.Logger = debugLog()
+		if d := boardDef.Touch; d != nil {
+			touch = devices.NewCST816D(c, uint8(d.Addr), d.RSTPin(), d.INT)
+			touch.Width, touch.Height = d.Width, d.Height
+			touch.TouchRotate = d.Rotation
+			c.AttachI2C(d.Bus, uint8(d.Addr), touch)
+			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, touch.Tick)
 		}
-		touch = devices.NewCST816D(c, 0x15, 20, 29)
-		c.AttachI2C(0, 0x15, touch)
-		c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, touch.Tick)
-		imu = devices.NewQMI8658(c, 0x6b, 14, -1)
-		c.AttachI2C(0, 0x6b, imu)
-		c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, imu.Tick)
-		c.Pins.SetAnalog(28, 3.9/3) // battery divider
-		card, err = newRunnerCard(c, 25, *sdImage, *sdDir)
-		if err != nil {
-			log.Error("sd card", slog.Any("err", err))
-			exit(1)
+		if d := boardDef.IMU; d != nil {
+			imu = devices.NewQMI8658(c, uint8(d.Addr), d.INT, d.INT2Pin())
+			c.AttachI2C(d.Bus, uint8(d.Addr), imu)
+			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, imu.Tick)
 		}
-	} else if *sdFlag {
-		card, err = newRunnerCard(c, 23, *sdImage, *sdDir)
-		if err != nil {
-			log.Error("sd card", slog.Any("err", err))
-			exit(1)
+		if d := boardDef.Battery; d != nil {
+			c.Pins.SetAnalog(d.Pin, float32(d.Volts/d.Divider))
 		}
-		spiCardBus = 0
+		if d := boardDef.SD; d != nil {
+			image, dir := d.Image, d.Dir
+			if *sdDir != "" {
+				image, dir = "", *sdDir
+			}
+			if *sdImage != "" {
+				image, dir = *sdImage, ""
+			}
+			card, err = newRunnerCard(c, d.CS, image, dir)
+			if err != nil {
+				log.Error("sd card", slog.Any("err", err))
+				exit(1)
+			}
+			spiCardBus, sdCS = d.SPI, d.CS
+		}
+	} else {
+		if *lcdFlag || (*lcdPNG != "" && !*touchLCD2) {
+			lcd = devices.NewST7789(c, 9, 8, 12, 135, 240)
+			lcdSPI = 1
+			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
+				lcd.Logger = debugLog()
+			}
+		}
+		if *touchLCD2 {
+			if *lcdFlag {
+				log.Error("-lcd and -touch-lcd2 are mutually exclusive")
+				exit(2)
+			}
+			lcd = devices.NewST7789(c, 17, 16, 20, 240, 320)
+			lcdSPI = 0
+			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
+				lcd.Logger = debugLog()
+			}
+			touch = devices.NewCST816D(c, 0x15, 20, 29)
+			c.AttachI2C(0, 0x15, touch)
+			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, touch.Tick)
+			imu = devices.NewQMI8658(c, 0x6b, 14, -1)
+			c.AttachI2C(0, 0x6b, imu)
+			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, imu.Tick)
+			c.Pins.SetAnalog(28, 3.9/3) // battery divider
+			card, err = newRunnerCard(c, 25, *sdImage, *sdDir)
+			if err != nil {
+				log.Error("sd card", slog.Any("err", err))
+				exit(1)
+			}
+		} else if *sdFlag {
+			card, err = newRunnerCard(c, 23, *sdImage, *sdDir)
+			if err != nil {
+				log.Error("sd card", slog.Any("err", err))
+				exit(1)
+			}
+			spiCardBus, sdCS = 0, 23
+		}
 	}
 
 	if err := attachOneWire(c, oneWireSpecs); err != nil {
@@ -873,22 +1128,31 @@ func main() {
 				slog.String("ctrl", hex(ctrl)))
 		}
 	}
-	if *ethFlag && *w6300Flag {
-		log.Error("-eth and -w6300 are mutually exclusive")
-		exit(2)
+	if !boardMode {
+		if *ethFlag && *w6300Flag {
+			log.Error("-eth and -w6300 are mutually exclusive")
+			exit(2)
+		}
+		if *w6300Flag {
+			ethKind = "w6300"
+		}
+		if *ethFlag {
+			ethKind = "w5500"
+		}
+		ch9120On = *ch9120Flag
 	}
 
 	var w5500 *devices.W5500
 	var w6300 *devices.W6300
 	var ch9120 *devices.CH9120
-	if *w6300Flag {
-		w6300 = devices.NewW6300(c, 17)
+	if ethKind == "w6300" {
+		w6300 = devices.NewW6300(c, ethCS)
 		if os.Getenv("RP2350SIM_W6300_LOG") != "" {
 			w6300.Logger = debugLog()
 		}
 	}
-	if *ethFlag {
-		w5500 = devices.NewW5500(c, 17)
+	if ethKind == "w5500" {
+		w5500 = devices.NewW5500(c, ethCS)
 		if os.Getenv("RP2350SIM_ETH_LOG") != "" {
 			w5500.Logger = debugLog()
 		}
@@ -903,10 +1167,6 @@ func main() {
 	spiLogger := log
 	if spiLog {
 		spiLogger = debugLog()
-	}
-	type spiDev struct {
-		cs int
-		fn func(byte) byte
 	}
 	var spi0, spi1 []spiDev
 	if canSpec != "" {
@@ -926,23 +1186,31 @@ func main() {
 		}
 	}
 	if w6300 != nil {
-		spi0 = append(spi0, spiDev{17, w6300.Transfer})
+		if ethSPI == 1 {
+			spi1 = append(spi1, spiDev{ethCS, w6300.Transfer})
+		} else {
+			spi0 = append(spi0, spiDev{ethCS, w6300.Transfer})
+		}
 	}
 	if w5500 != nil {
-		spi0 = append(spi0, spiDev{17, w5500.Transfer})
+		if ethSPI == 1 {
+			spi1 = append(spi1, spiDev{ethCS, w5500.Transfer})
+		} else {
+			spi0 = append(spi0, spiDev{ethCS, w5500.Transfer})
+		}
 	}
 	if lcd != nil {
 		if lcdSPI == 1 {
-			spi1 = append(spi1, spiDev{9, lcd.Transfer})
+			spi1 = append(spi1, spiDev{lcdCS, lcd.Transfer})
 		} else {
-			spi0 = append(spi0, spiDev{17, lcd.Transfer})
+			spi0 = append(spi0, spiDev{lcdCS, lcd.Transfer})
 		}
 	}
 	if card != nil {
 		if spiCardBus == 0 {
-			spi0 = append(spi0, spiDev{23, card.Transfer})
+			spi0 = append(spi0, spiDev{sdCS, card.Transfer})
 		} else {
-			spi1 = append(spi1, spiDev{25, card.Transfer})
+			spi1 = append(spi1, spiDev{sdCS, card.Transfer})
 		}
 	}
 	i2cSpecs, err := parseBusBridgeSpecs(devices.BusI2C, i2cTCPFlag)
@@ -1011,6 +1279,22 @@ func main() {
 	loadPlugins("i2c", i2cPluginFlag)
 	loadPlugins("spi", spiPluginFlag)
 	loadPlugins("uart", uartPluginFlag)
+	if boardMode {
+		presetSelects, pluginBusSelects, plugins, err := attachBoardDevices(c, boardDef, log, addSPI)
+		if err != nil {
+			log.Error("board devices", slog.Any("err", err))
+			exit(1)
+		}
+		loadedPlugins = append(loadedPlugins, plugins...)
+		if len(presetSelects) > 0 {
+			c.Pins.OnChange = chainPinCallbacks(c.Pins.OnChange, func(pin int, level bool) {
+				if f := presetSelects[pin]; f != nil && !level {
+					f()
+				}
+			})
+		}
+		maps.Copy(pluginSelects, pluginBusSelects)
+	}
 	if len(pluginSelects) > 0 {
 		c.Pins.OnChange = chainPinCallbacks(c.Pins.OnChange, func(pin int, level bool) {
 			if f := pluginSelects[pin]; f != nil {
@@ -1098,7 +1382,7 @@ func main() {
 
 	if *touchStr != "" {
 		if touch == nil {
-			log.Error("-touch needs -touch-lcd2")
+			log.Error("-touch needs a board with touch (or -touch-lcd2)")
 			exit(2)
 		}
 		parts := strings.Split(*touchStr, ",")
@@ -1127,8 +1411,8 @@ func main() {
 		}).Schedule(end)
 	}
 
-	if *ch9120Flag {
-		ch9120 = devices.NewCH9120(c, 1, 18, 19, 17)
+	if ch9120On {
+		ch9120 = devices.NewCH9120(c, chUART, chCfg0, chRST, chTCPCS)
 		if os.Getenv("RP2350SIM_CH9120_LOG") != "" {
 			ch9120.Logger = debugLog()
 		}
@@ -1865,6 +2149,14 @@ func main() {
 		}
 		if *touchLCD2 {
 			attrs = append(attrs, "battery", 3.9, "backlight", c.PinBrightness(15))
+		}
+		if boardMode {
+			if b := boardDef.Battery; b != nil {
+				attrs = append(attrs, "battery", b.Volts)
+			}
+			if l := boardDef.LCD; l != nil && l.Backlight != nil {
+				attrs = append(attrs, "backlight", c.PinBrightness(*l.Backlight))
+			}
 		}
 		log.Info("sensors", attrs...)
 	}

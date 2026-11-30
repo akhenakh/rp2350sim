@@ -162,6 +162,30 @@ else
 	bad "SD directory source" "$out"
 fi
 
+# --- Board file mode: attach from YAML, reject device flags -----------------
+board_yaml="$BUILD/smoke-board.yaml"
+cat >"$board_yaml" <<EOF
+boards:
+  - id: smoke-board
+    name: Smoke board
+    package: qfn60
+    lcd: { spi: 1, cs: 9, dc: 8, rst: 12, width: 240, height: 135, rotation: 90 }
+    sd: { spi: 0, cs: 23, dir: smoke-sd }
+EOF
+if "$EMU" -boards "$board_yaml" -board smoke-board -fw "$BUILD/blinky.elf" \
+	-seconds 0.1 -quiet -lcd-png "$BUILD/smoke-board.png" >/dev/null 2>&1 &&
+	[ -s "$BUILD/smoke-board.png" ]; then
+	ok "board file mode"
+else
+	bad "board file mode" "$(cat "$SMOKE_LOG")"
+fi
+if "$EMU" -boards "$board_yaml" -board smoke-board -fw "$BUILD/blinky.elf" \
+	-seconds 0.1 -lcd >/dev/null 2>&1; then
+	bad "board mode rejected a device flag"
+else
+	ok "board mode rejects device flags"
+fi
+
 fi
 
 if in_group network; then
