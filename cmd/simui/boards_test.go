@@ -677,3 +677,46 @@ func TestBoardsIncludePlusW(t *testing.T) {
 	}
 	t.Fatal("plusw board is missing")
 }
+
+// TestBoardsIncludeDeviceLab guards the device-lab wiring: five I2C presets
+// (MCP23017, PCA9685, SHT4x, AT24C on bus 0 and DS3231 on bus 1) and the
+// MCP3008/W25Q16 pair on SPI0.
+func TestBoardsIncludeDeviceLab(t *testing.T) {
+	boards, err := LoadBoards()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range boards {
+		b := &boards[i]
+		if b.ID != "pico2-devicelab" {
+			continue
+		}
+		if len(b.I2CPresets) != 5 || len(b.SPIPresets) != 2 {
+			t.Fatalf("devicelab presets = %d I2C, %d SPI", len(b.I2CPresets), len(b.SPIPresets))
+		}
+		want := map[string]struct {
+			bus  int
+			addr int
+		}{
+			"mcp23017": {0, 0x20}, "pca9685": {0, 0x40}, "sht4x": {0, 0x44},
+			"at24cx": {0, 0x50}, "ds3231": {1, 0x68},
+		}
+		for _, p := range b.I2CPresets {
+			w, ok := want[p.Preset]
+			if !ok || p.Bus != w.bus || p.Addr != w.addr {
+				t.Fatalf("unexpected I2C preset %+v", p)
+			}
+			if p.Preset == "mcp23017" && (p.Int == nil || *p.Int != 21 || p.ToggleMS != 500) {
+				t.Fatalf("mcp23017 wiring = %+v", p)
+			}
+			if p.Preset == "at24cx" && p.File == "" {
+				t.Fatal("at24cx has no persistence file")
+			}
+		}
+		if b.SPIPresets[0].Preset != "w25q16" || b.SPIPresets[1].Preset != "mcp3008" {
+			t.Fatalf("SPI presets = %+v", b.SPIPresets)
+		}
+		return
+	}
+	t.Fatal("pico2-devicelab board is missing")
+}

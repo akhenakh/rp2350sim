@@ -429,6 +429,27 @@ tasks:
     cmds:
       - '{{.EMU}} -fw {{.BUILD}}/presets.elf -seconds 2 -i2c-preset 0:bme280@0x76 -i2c-preset 0:mpu6050@0x68 -i2c-preset 0:ssd1306@0x3c -spi-preset 0:w25q16@17'
 
+  run:devicelab:
+    desc: Run the device lab presets (MCP23017, PCA9685, SHT4x, AT24C, DS3231, MCP3008)
+    deps: [build, firmware:presets]
+    cmds:
+      - >-
+        {{.EMU}} -fw {{.BUILD}}/presets.elf -seconds 10
+        -i2c-preset 0:mcp23017@0x20,int=21,inputs=0x0001,toggle_ms=500
+        -i2c-preset 0:pca9685@0x40
+        -i2c-preset 0:sht4x@0x44,temp=24.5,rh=45
+        -i2c-preset 0:at24cx@0x50,file={{.BUILD}}/eeprom-devicelab.bin
+        -i2c-preset 1:ds3231@0x68,sqw=22
+        -spi-preset 0:mcp3008@20,volts=0.25:0.5:1.0:1.5:2.0:2.5:3.0:3.3
+        -spi-preset 0:w25q16@17
+
+  ui:devicelab:
+    desc: Run the UI with the device lab board and its live preset state
+    deps: [firmware:presets]
+    dir: cmd/simui
+    cmds:
+      - go run . --board pico2-devicelab --tab bus '../../{{.BUILD}}/presets.elf'
+
   run:dht:
     desc: Run the DHT22 example with a 45% / 23 C sensor on GP6
     deps: [build, firmware:dht]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/akhenakh/rp2350sim/internal/devices"
@@ -93,5 +94,42 @@ func TestAttachBusPresets(t *testing.T) {
 	// A second attachment on the same address must be rejected.
 	if err := attachBusPresets(c, log, specs[:1], func(int, int, func(byte) byte) {}); err == nil {
 		t.Fatal("duplicate I2C preset was accepted")
+	}
+}
+
+// TestParsePresetOptions checks the comma-separated preset settings.
+func TestParsePresetOptions(t *testing.T) {
+	specs, err := parseBusPresetSpecs(devices.BusI2C, []string{
+		"0:mcp23017@0x20,int=21,inputs=0x0001,pullups=0x00ff,toggle_ms=500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := specs[0].opts
+	if o.Pins["int"] != 21 || o.Inputs != 1 || o.Pullups != 0xff || o.ToggleMS != 500 {
+		t.Fatalf("options = %+v", o)
+	}
+	spi, err := parseBusPresetSpecs(devices.BusSPI, []string{"0:mcp3008@20,volts=0.5:1.5:3.3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spi[0].opts.Volts) != 3 || spi[0].opts.Volts[2] != 3.3 {
+		t.Fatalf("volts = %v", spi[0].opts.Volts)
+	}
+	bad := []string{
+		"0:mcp23017@0x20,int=99",
+		"0:mcp23017@0x20,nope=1",
+		"0:mcp23017@0x20,file=",
+		"0:mcp3008@20,volts=9",
+		"0:w25q16@17,int=1",
+	}
+	for _, spec := range bad {
+		kind := devices.BusI2C
+		if strings.Contains(spec, "mcp3008") || strings.Contains(spec, "w25q16") {
+			kind = devices.BusSPI
+		}
+		if _, err := parseBusPresetSpecs(kind, []string{spec}); err == nil {
+			t.Fatalf("accepted %q", spec)
+		}
 	}
 }

@@ -382,6 +382,20 @@ boards:
     logic:
       uart: { bus: 1, tx: 21, rx: 20, baud: 115200 }
 
+  - id: pico2-devicelab
+    name: RP2350 + device lab
+    description: MCP23017, PCA9685, SHT4x and AT24C EEPROM on I2C0 · DS3231 on I2C1 · MCP3008 and W25Q16 on SPI0
+    scope: [2, 3, 4, 5, 17, 20, 21]
+    i2c_presets:
+      - { bus: 0, preset: mcp23017, addr: 0x20, int: 21, inputs: 0x0001, toggle_ms: 500 }
+      - { bus: 0, preset: pca9685, addr: 0x40 }
+      - { bus: 0, preset: sht4x, addr: 0x44, temp: 24.5, rh: 45 }
+      - { bus: 0, preset: at24cx, addr: 0x50, file: build/eeprom-devicelab.bin }
+      - { bus: 1, preset: ds3231, addr: 0x68, sqw: 22 }
+    spi_presets:
+      - { bus: 0, cs: 17, preset: w25q16 }
+      - { bus: 0, cs: 20, preset: mcp3008, volts: [0.25, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.3] }
+
   - id: pico2w-cyw
     name: Raspberry Pi Pico 2 W (CYW43439 gSPI)
     description: On-board CYW43439 at the gSPI pins · firmware download, WLC init and WL_GPIO0 LED

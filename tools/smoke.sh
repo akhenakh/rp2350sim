@@ -371,6 +371,24 @@ contains "MPU6050 preset" "mpu6050: 68" "$out"
 contains "SSD1306 preset" "ssd1306: ok" "$out"
 contains "W25Q16 preset" "w25q16: ef 40 15" "$out"
 
+# --- device lab: MCP23017, PCA9685, SHT4x, AT24C, DS3231, MCP3008 -----------
+out=$("$EMU" -fw "$BUILD/presets.elf" -seconds 8 -quiet \
+	-i2c-preset 0:mcp23017@0x20,int=21,inputs=0x0001,toggle_ms=500 \
+	-i2c-preset 0:pca9685@0x40 \
+	-i2c-preset 0:sht4x@0x44,temp=24.5,rh=45 \
+	-i2c-preset 0:at24cx@0x50,file="$BUILD/eeprom-devicelab.bin" \
+	-i2c-preset 1:ds3231@0x68,sqw=22 \
+	-spi-preset 0:mcp3008@20,volts=0.25:0.5:1.0:1.5:2.0:2.5:3.0:3.3 \
+	-spi-preset 0:w25q16@17 2>/dev/null)
+contains "AT24C EEPROM preset" "at24c: devicelab-at24c" "$out"
+contains "MCP23017 preset" "mcp23017: pins 0001" "$out"
+contains "MCP23017 interrupt" "mcp23017: intf 01" "$out"
+contains "PCA9685 preset" "pca9685: on 307 off 0" "$out"
+contains "SHT4x preset" "sht4x: 24.5 C 45.0 %" "$out"
+contains "MCP3008 preset" "mcp3008: ch0 4992" "$out"
+contains "DS3231 time" "ds3231: 2025-03-14T15:09:26" "$out"
+contains "DS3231 alarm" "ds3231: alarm true" "$out"
+
 if (cd cmd/simui && go run . --board pico2-presets --tab bus --run 0.05 \
 	--png "../../$BUILD/ui-presets-smoke.png" >/dev/null 2>&1) &&
 	"$BUILD/pngcheck" -w 2560 -h 1640 -colors 20 "$BUILD/ui-presets-smoke.png" >>"$SMOKE_LOG" 2>&1; then
