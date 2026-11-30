@@ -653,9 +653,13 @@ func (c *Chip) Run(n uint64) uint64 {
 			skip = min(skip, c.ppb[0].cyclesUntilSysTick(c.Cycles))
 			skip = min(skip, c.ppb[1].cyclesUntilSysTick(c.Cycles))
 			// Interval samplers and one-shot deadlines must be called on
-			// their grid, so the jump cannot pass the earliest one.
+			// their grid, so the jump cannot pass the earliest one. A hook
+			// that is already due gets a single cycle so tickPeripherals
+			// fires it now instead of after the jump.
 			if next := c.nextEventCycle(); next > c.Cycles {
 				skip = min(skip, next-c.Cycles)
+			} else {
+				skip = 1
 			}
 			if skip == 0 {
 				skip = 1

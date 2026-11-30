@@ -276,6 +276,32 @@ func TestStalledPIOAllowsIdleSkip(t *testing.T) {
 	}
 }
 
+// TestIdleSkipDoesNotOvershootDueEvent: an already-due periodic hook must run
+// on the next tick, not after the whole fast-forward window.
+func TestIdleSkipDoesNotOvershootDueEvent(t *testing.T) {
+	c := New()
+	c.CPU0.Parked = true
+	c.CPU1.Parked = true
+	var firedAt uint64
+	count := 0
+	c.AddPeriodicHook(8, func() {
+		count++
+		if count == 1 {
+			firedAt = c.Cycles
+		}
+	})
+	// Simulate a hook that became due after the last tickPeripherals.
+	c.Cycles = 8
+	c.periodicNext = 8
+	c.Run(1000)
+	if count == 0 {
+		t.Fatal("periodic hook never ran")
+	}
+	if firedAt != 9 {
+		t.Fatalf("due hook fired at %d, want 9", firedAt)
+	}
+}
+
 // TestForcedPIOInstructionRefusesIdleSkip: SMx_INSTR executes at sys_clk even
 // on a disabled state machine, so a stalled forced instruction must be ticked
 // per cycle instead of being jumped over.
