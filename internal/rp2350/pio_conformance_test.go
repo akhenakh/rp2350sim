@@ -268,6 +268,68 @@ func TestPIOSideSetWinsAndRunsOnStall(t *testing.T) {
 	}
 }
 
+// TestPIOSideSetCacheHonorsOverlap runs the same side-set instruction twice
+// after an OUT that drives the same pin. Side-set has priority, so the second
+// instruction must re-drive it instead of trusting the cached value.
+func TestPIOSideSetCacheHonorsOverlap(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	c.Pins.Func[0] = pioFuncSel(0)
+	c.Pins.OE |= 1 << 0
+	c.Write32(pioBase0+0xDC, 1<<29|1<<20) // side-set GP0, OUT GP0
+	for i := range 2 {
+		s.osr, s.outCount = 0, 0
+		c.Write32(pioBase0+0xD8, 0x7001) // out pins, 1 side 1
+		if !c.Pins.Level(0) {
+			t.Fatalf("force %d: overlapping OUT beat the side-set", i)
+		}
+	}
+}
+
+// TestPIOSideSetCacheClearedByRestart checks a restart drops the cached
+// side-set value even when the next instruction repeats it.
+func TestPIOSideSetCacheClearedByRestart(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	c.Pins.Func[0] = pioFuncSel(0)
+	c.Pins.OE |= 1 << 0
+	c.Write32(pioBase0+0xDC, 1<<29|1<<20) // side-set GP0, OUT GP0
+	s.osr, s.outCount = 0, 0
+	c.Write32(pioBase0+0xD8, 0x7001)
+	c.Write32(pioBase0, 1<<4) // SM_RESTART
+	s.osr, s.outCount = 0, 0
+	c.Write32(pioBase0+0xD8, 0x7001)
+	if !c.Pins.Level(0) {
+		t.Fatal("restart left the side-set cached and the OUT won")
+	}
+}
+
+// TestPIOSideSetCacheTracksGPIOBase checks a GPIOBASE move re-drives the
+// side-set on the new absolute pin.
+func TestPIOSideSetCacheTracksGPIOBase(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	c.Pins.Func[1] = pioFuncSel(0)
+	c.Pins.Func[17] = pioFuncSel(0)
+	c.Pins.OE |= 1<<1 | 1<<17
+	// side-set GP1, OUT GP0.
+	c.Write32(pioBase0+0xDC, 1<<29|1<<10|1<<20)
+	s.osr, s.outCount = 0, 0
+	c.Write32(pioBase0+0xD8, 0x7001)
+	if !c.Pins.Level(1) {
+		t.Fatal("side-set did not drive GP1")
+	}
+	c.Write32(pioBase0+0x168, 0x10) // GPIOBASE 16
+	s.osr, s.outCount = 0, 0
+	c.Write32(pioBase0+0xD8, 0x7001)
+	if !c.Pins.Level(17) {
+		t.Fatal("GPIOBASE change left the side-set on the old pin")
+	}
+}
+
 func TestPIOForcedInstructionStallAndReadback(t *testing.T) {
 	c := newPIOConformanceChip()
 	p := c.pio[0]

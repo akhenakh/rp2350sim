@@ -224,6 +224,7 @@ func (p *pioBlock) reset() {
 		s.stickyLevelVal = 0
 		s.stickyDirMask = 0
 		s.stickyDirVal = 0
+		s.sideLastValid = false
 		s.clkdiv = pioClkdivReset
 		s.divThr = 256
 		s.execctrl = pioExecctrlReset
@@ -352,6 +353,11 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off == 0x168: // GPIOBASE, only bit 4 is writable
 		p.block.regs[off/4] = v & 0x10
+		// The side-set cache holds only the PIO-relative value. A base change
+		// moves every window pin, so force the next side-set to re-drive.
+		for i := range p.sm {
+			p.sm[i].sideLastValid = false
+		}
 		return
 	case off == pioIRQ0INTE, off == pioIRQ0INTF, off == pioIRQ1INTE, off == pioIRQ1INTF:
 		p.updateIRQ()
@@ -574,6 +580,7 @@ func (p *pioBlock) flevel() uint32 {
 // ---- state machine ----
 
 func (s *pioSM) restart() {
+	s.sideLastValid = false
 	s.clearSticky()
 	s.p.forced &^= 1 << uint(s.idx)
 	s.pc = uint8((s.execctrl >> 7) & 0x1F) // wrap bottom
@@ -1045,7 +1052,28 @@ func (s *pioSM) pinMask(base, count int) uint32 {
 	return bits.RotateLeft32(1<<uint(count)-1, base&31)
 }
 
+// sideMask is the configured side-set pin window in PIO pin space. It does
+// not depend on the instruction, only on PINCTRL.
+func (s *pioSM) sideMask() uint32 {
+	count := int((s.pinctrl >> 29) & 7)
+	if count == 0 {
+		return 0
+	}
+	return s.pinMask(int((s.pinctrl>>10)&0x1F), count)
+}
+
+// noteMainMask drops the side-set cache when a main or sticky pin write can
+// overwrite one of its pins. Side-set has priority over the main instruction
+// effects, so applySide must re-drive on the next instruction.
+func (s *pioSM) noteMainMask(mask uint32) {
+	if mask&s.sideMask() != 0 {
+		s.sideLastValid = false
+	}
+}
+
 func (s *pioSM) writeMainRange(base, count int, v uint32, dirs bool) {
+	mask := s.pinMask(base, count)
+	s.noteMainMask(mask)
 	s.writePinRange(base, count, v, dirs)
 	if !s.sticky() {
 		return
@@ -1053,7 +1081,6 @@ func (s *pioSM) writeMainRange(base, count int, v uint32, dirs bool) {
 	// v is aligned to bit 0 of the range while the sticky latch is applied at
 	// offset 0 with the pre-shifted mask, so rotate it into pin positions.
 	v = bits.RotateLeft32(v, base&31)
-	mask := s.pinMask(base, count)
 	if dirs {
 		s.stickyDirMask = mask
 		s.stickyDirVal = v & mask
@@ -1067,6 +1094,7 @@ func (s *pioSM) applySticky() {
 	if !s.sticky() {
 		return
 	}
+	s.noteMainMask(s.stickyLevelMask | s.stickyDirMask)
 	if s.stickyLevelMask != 0 {
 		s.writePinMask(0, s.stickyLevelMask, s.stickyLevelVal, false)
 	}
@@ -1076,6 +1104,7 @@ func (s *pioSM) applySticky() {
 }
 
 func (s *pioSM) clearSticky() {
+	s.noteMainMask(s.stickyLevelMask | s.stickyDirMask)
 	if s.stickyLevelMask != 0 {
 		s.writePinMask(0, s.stickyLevelMask, 0, false)
 	}
@@ -1088,12 +1117,14 @@ func (s *pioSM) clearSticky() {
 
 func (s *pioSM) deassertSticky(dirs bool) {
 	if dirs {
+		s.noteMainMask(s.stickyDirMask)
 		if s.stickyDirMask != 0 {
 			s.writePinMask(0, s.stickyDirMask, 0, true)
 		}
 		s.stickyDirMask, s.stickyDirVal = 0, 0
 		return
 	}
+	s.noteMainMask(s.stickyLevelMask)
 	if s.stickyLevelMask != 0 {
 		s.writePinMask(0, s.stickyLevelMask, 0, false)
 	}
