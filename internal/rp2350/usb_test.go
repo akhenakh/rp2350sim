@@ -792,3 +792,77 @@ func TestUSBEP0MaxPacketDefaultsTo64(t *testing.T) {
 		t.Fatalf("default ep0MaxPacket = %d, want 64", got)
 	}
 }
+
+// TestUSBSoftDetach checks that clearing SIE_CTRL.PULLUP_EN, including through
+// the CLR alias, drops the host and that a later set starts a new enumeration.
+func TestUSBSoftDetach(t *testing.T) {
+	c := New()
+	u := c.usb
+	c.Write32(usbRegsBase+usbMAINCTRL, usbMainEnable)
+	c.Write32(usbRegsBase+usbSIECTRL, usbSIEPullupEn)
+	if !u.attached || u.state != usbHostResetWait {
+		t.Fatalf("attach: attached=%v state=%d", u.attached, u.state)
+	}
+	c.Write32(usbRegsBase+0x3000+usbSIECTRL, usbSIEPullupEn)
+	if u.attached || u.state != usbHostDetached {
+		t.Fatalf("CLR detach: attached=%v state=%d", u.attached, u.state)
+	}
+	if u.addr != 0 || u.tailBuilt {
+		t.Fatalf("detach kept host state: addr=%d tailBuilt=%v", u.addr, u.tailBuilt)
+	}
+	c.Write32(usbRegsBase+usbSIECTRL, usbSIEPullupEn)
+	if !u.attached || u.state != usbHostResetWait {
+		t.Fatal("re-attach did not start a fresh enumeration")
+	}
+}
+
+// TestUSBAddrEndpClearAlias checks the +0x3000 alias updates the address field
+// rather than only the shadow register file.
+func TestUSBAddrEndpClearAlias(t *testing.T) {
+	c := New()
+	c.Write32(usbRegsBase+usbADDRENDP, 5)
+	c.Write32(usbRegsBase+0x3000+usbADDRENDP, 1)
+	if got := c.Read32(usbRegsBase + usbADDRENDP); got != 4 {
+		t.Fatalf("ADDRENDP after clearing bit 0 = %d, want 4", got)
+	}
+	c.Write32(usbRegsBase+0x3000+usbADDRENDP, 0x7F)
+	if got := c.Read32(usbRegsBase + usbADDRENDP); got != 0 {
+		t.Fatalf("ADDRENDP after clearing all bits = %d, want 0", got)
+	}
+}
+
+// TestUSBCompositeCDCInterfaceIndex checks CDC class requests target the
+// communication interface discovered in the configuration descriptor, not
+// interface 0.
+func TestUSBCompositeCDCInterfaceIndex(t *testing.T) {
+	c := New()
+	u := c.usb
+	desc := []byte{
+		9, 2, 0, 0, 2, 1, 0, 0x80, 50, // configuration, 2 interfaces
+		9, 4, 1, 0, 1, 0x02, 0x02, 0, 0, // CDC communication interface 1
+		7, 5, 0x81, 0x03, 8, 0, 0xFF, // notification EP1 IN
+		9, 4, 2, 0, 2, 0x0A, 0, 0, 0, // CDC data interface 2
+		7, 5, 0x02, 0x02, 64, 0, 0, // EP2 OUT
+		7, 5, 0x82, 0x02, 64, 0, 0, // EP2 IN
+	}
+	desc[2] = byte(len(desc))
+	u.parseConfig(desc)
+	u.buildTail()
+	var line, coding *setupRequest
+	for i := range u.requests {
+		switch u.requests[i].request {
+		case 0x22:
+			line = &u.requests[i]
+		case 0x21:
+			if u.requests[i].reqType == 0xA1 {
+				coding = &u.requests[i]
+			}
+		}
+	}
+	if line == nil || line.index != 1 {
+		t.Fatalf("SET_CONTROL_LINE_STATE = %+v, want index 1", line)
+	}
+	if coding == nil || coding.index != 1 {
+		t.Fatalf("GET_LINE_CODING = %+v, want index 1", coding)
+	}
+}

@@ -52,6 +52,10 @@ type usbBlock struct {
 	// hasCDC reports whether the configuration has a CDC interface; the tail
 	// of enumeration sends SET_CONTROL_LINE_STATE/GET_LINE_CODING only then.
 	hasCDC bool
+	// cdcControlIface is the CDC communication interface number. Class
+	// requests target that interface, which is not necessarily interface 0
+	// in a composite descriptor.
+	cdcControlIface int
 
 	// requests is the dynamic enumeration sequence. The base entries are
 	// known before the configuration descriptor; the tail (strings, class
@@ -404,6 +408,7 @@ func (u *usbBlock) reset() {
 	u.collected = u.collected[:0]
 	u.hids = u.hids[:0]
 	u.hasCDC = true
+	u.cdcControlIface = 0
 	u.ep0MaxPacket = 64
 	u.iManufacturer, u.iProduct, u.iSerial = 0, 0, 0
 	u.requests = append(u.requests[:0], hostEnumerationBase...)
@@ -466,8 +471,12 @@ func (u *usbBlock) write(c *Chip, off, v uint32) {
 	case usbINTS:
 		// Read-only status after masking and forcing.
 	case usbSIECTRL:
-		if v&usbSIEPullupEn != 0 && !u.attached {
-			u.attach()
+		if v&usbSIEPullupEn != 0 {
+			if !u.attached {
+				u.attach()
+			}
+		} else if u.attached {
+			u.detach()
 		}
 	}
 	u.syncIRQ(c)
@@ -480,10 +489,19 @@ func (u *usbBlock) clear(c *Chip, off, v uint32) {
 	switch off {
 	case usbSIESTATUS, usbBUFFSTATUS, usbINTS:
 		u.write(c, off, v)
+		return
 	case usbINTF:
 		u.intf &^= v
+	case usbADDRENDP:
+		u.addr &^= v & 0x7F
+		u.regs.regs[off/4] = u.addr
 	default:
+		// A CLR alias is a write of the current value with the mask bits
+		// cleared. Route it through the write hook so registers such as
+		// SIE_CTRL observe the change (pull-up clear detaches the host).
 		u.regs.regs[off/4] &^= v
+		u.write(c, off, u.regs.regs[off/4])
+		return
 	}
 	u.syncIRQ(c)
 }
@@ -522,6 +540,30 @@ func (u *usbBlock) attach() {
 	u.attached = true
 	u.state = usbHostResetWait
 	u.wait = 2000 // let the device see a settled bus before the reset
+}
+
+// detach models clearing SIE_CTRL.PULLUP_EN: the host sees the bus go away and
+// a later attach starts a fresh enumeration. The controller registers and
+// DPRAM belong to the firmware and are deliberately left alone.
+func (u *usbBlock) detach() {
+	u.attached = false
+	u.state = usbHostDetached
+	u.step = 0
+	u.wait = 0
+	u.pollTick = 0
+	u.outSent = false
+	u.needStatus = false
+	u.statusSent = false
+	u.collected = u.collected[:0]
+	u.hids = u.hids[:0]
+	u.hasCDC = true
+	u.cdcControlIface = 0
+	u.ep0MaxPacket = 64
+	u.iManufacturer, u.iProduct, u.iSerial = 0, 0, 0
+	u.requests = append(u.requests[:0], hostEnumerationBase...)
+	u.tailBuilt = false
+	u.addr = 0
+	u.setEndpointDefaults()
 }
 
 // word reads a DPRAM word.
@@ -694,9 +736,10 @@ func (u *usbBlock) buildTail() {
 	}
 	u.requests = append(u.requests, setupRequest{0x00, 9, 1, 0, 0}) // SET_CONFIGURATION 1
 	if u.hasCDC {
+		iface := uint16(u.cdcControlIface)
 		u.requests = append(u.requests,
-			setupRequest{0x21, 0x22, 0x03, 0, 0}, // SET_CONTROL_LINE_STATE: DTR | RTS
-			setupRequest{0xA1, 0x21, 0, 0, 7},    // GET_LINE_CODING
+			setupRequest{0x21, 0x22, 0x03, iface, 0}, // SET_CONTROL_LINE_STATE: DTR | RTS
+			setupRequest{0xA1, 0x21, 0, iface, 7},    // GET_LINE_CODING
 		)
 	}
 	for i := range u.hids {
@@ -1006,6 +1049,9 @@ func (u *usbBlock) parseConfig(desc []byte) {
 				if class == 0x02 || class == 0x0A {
 					u.hasCDC = true
 					found = true
+				}
+				if class == 0x02 && desc[off+3] == 0 {
+					u.cdcControlIface = int(desc[off+2])
 				}
 			}
 		case 0x21: // HID class descriptor (report length)
