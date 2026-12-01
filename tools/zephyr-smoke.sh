@@ -115,6 +115,17 @@ else
 	bad "Zephyr philosophers build" "$(tail -20 "$OUT/phil-build.log")"
 fi
 
+# The sample feeds the watchdog five times, then lets the 1 s window expire;
+# the SoC must reset and restart. Its post-reset spin is a k_yield loop, which
+# is a legitimate busy loop, not a hang.
+if zbuild wdt zephyr/samples/drivers/watchdog; then
+	out=$(run wdt -seconds 2 -hang-cycles 0)
+	contains "Zephyr watchdog feed" "Feeding watchdog" "$out"
+	contains "Zephyr watchdog reset" '"reason":"watchdog"' "$out"
+else
+	bad "Zephyr watchdog build" "$(tail -20 "$OUT/wdt-build.log")"
+fi
+
 if [ "$fail" -ne 0 ]; then
 	exit 1
 fi
