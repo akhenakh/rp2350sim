@@ -782,13 +782,18 @@ func (s *sioBlock) syncFIFOIRQ(c *Chip, core int) {
 // repend re-evaluates the per-core FIFO and doorbell lines after an exception
 // return.
 func (s *sioBlock) repend(c *Chip) {
-	for core := range 2 {
-		s.syncFIFOIRQ(c, core)
-		if s.doorbellIn[core] != 0 {
-			c.pendCoreIRQ(core, sioIRQBell)
-		} else {
-			c.clearCorePendingIRQ(core, sioIRQBell)
-		}
+	// Only the core that just returned from its handler re-evaluates its own
+	// FIFO and doorbell lines; touching the other core's state here can drop a
+	// pending bit it has not yet serviced.
+	core := c.core
+	if core < 0 || core > 1 {
+		return
+	}
+	s.syncFIFOIRQ(c, core)
+	if s.doorbellIn[core] != 0 {
+		c.pendCoreIRQ(core, sioIRQBell)
+	} else {
+		c.clearCorePendingIRQ(core, sioIRQBell)
 	}
 }
 
