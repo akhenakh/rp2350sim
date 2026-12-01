@@ -73,7 +73,8 @@ from `tools/zephyr-smoke.sh`; it expects the workspace at `$ZEPHYR_WORKSPACE`
 `/opt/zephyr-sdk`). It is not part of `task ci` because it needs a full west
 workspace; run `task ci:full` to execute the portable `task ci` graph followed
 by the Zephyr smoke serially. Each run has a wall timeout so a hung build cannot
-block forever.
+block forever. Build directories are kept between runs; set
+`ZEPHYR_SMOKE_PRISTINE=1` to force a clean build of every image.
 
 ## Limits
 

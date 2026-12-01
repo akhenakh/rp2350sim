@@ -50,10 +50,18 @@ contains() {
 mkdir -p "$OUT"
 
 # zbuild NAME APP [extra west args...]
+#
+# The emulator change under test never lives in these Zephyr trees, so keep the
+# build dirs and let west/cmake decide when to reconfigure. Set
+# ZEPHYR_SMOKE_PRISTINE=1 to force a clean build of every image.
 zbuild() {
 	local name=$1 app=$2
 	shift 2
-	(cd "$WS" && "$WEST" build -p always -d "$OUT/$name" -b "$BOARD" "$app" "$@") \
+	local pristine=()
+	if [ "${ZEPHYR_SMOKE_PRISTINE:-0}" = 1 ]; then
+		pristine=(-p always)
+	fi
+	(cd "$WS" && "$WEST" build "${pristine[@]}" -d "$OUT/$name" -b "$BOARD" "$app" "$@") \
 		>"$OUT/$name-build.log" 2>&1
 }
 
