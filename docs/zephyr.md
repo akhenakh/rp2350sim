@@ -18,6 +18,22 @@ The board target is the HWMv2 ARM cluster, `rpi_pico2/rp2350a/m33`. Zephyr
 places its vector table at `0x10000000`, so plain `-fw` ELF loading works. The
 default configuration is supervisor-only (`CONFIG_FPU` off, no MPU/userspace).
 
+## Inter-processor mailbox
+
+The `raspberrypi,pico-mbox` driver works over the SIO FIFO. Enable the node
+(`&mbox { status = "okay"; };`) and the driver reports a 4-byte MTU and one
+channel, accepts a callback, enables IRQ 25 and sends a 32-bit message; the
+callback receives it with the right size and data, and an oversized message is
+rejected with `-EMSGSIZE`. `WOF`/`ROE` and the FIFO status bits behave as the
+driver expects.
+
+The RP2350 Zephyr port builds a single-core image, so core 1 is still parked in
+the bootrom during that probe and the reply is the bootrom's FIFO drain/echo.
+A Zephyr-to-Zephyr exchange needs a second core image, which the port does not
+provide. The underlying SIO FIFO, per-core IRQ and core-1 launch path are
+exercised by `firmware/cores`, `firmware/assigncore` and `firmware/c/multicore`.
+`firmware/zephyr/mbox` is the probe; `task zephyr:smoke` builds and runs it.
+
 ## Install (Arch / CachyOS)
 
 The Zephyr SDK comes from the AUR. The ARM-only split package is enough for the

@@ -1,0 +1,4 @@
+/* Enable the on-SoC SIO mailbox; it is disabled in the board devicetree. */
+&mbox {
+	status = "okay";
+};

@@ -126,6 +126,18 @@ else
 	bad "Zephyr watchdog build" "$(tail -20 "$OUT/wdt-build.log")"
 fi
 
+# The RP2350 port is single-core, so the reply comes from core 1's bootrom
+# FIFO echo; this still covers the driver's SIO register and IRQ path.
+if zbuild mbox "$ROOT/firmware/zephyr/mbox"; then
+	out=$(run mbox -seconds 2 -expect "mbox done" -stop-on-expect)
+	contains "Zephyr mbox configuration" "mbox mtu=4 channels=1" "$out"
+	contains "Zephyr mbox send" "mbox send=0" "$out"
+	contains "Zephyr mbox receive" "mbox rx count=1 size=4 data=12345678" "$out"
+	contains "Zephyr mbox oversize" "mbox oversize=-122" "$out"
+else
+	bad "Zephyr mbox build" "$(tail -20 "$OUT/mbox-build.log")"
+fi
+
 if [ "$fail" -ne 0 ]; then
 	exit 1
 fi
