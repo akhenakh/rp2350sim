@@ -297,9 +297,11 @@ func TestDMAAddressGenerationAndBSWAP(t *testing.T) {
 		for range 3 {
 			c.Step()
 		}
-		for i, want := range []byte{0xB0, 0xB1, 0xB2} {
-			if got := c.Read8(0x20000100 + uint32(i)); got != want {
-				t.Fatalf("byte %d = %#x, want %#x", i, got, want)
+		// With INCR cleared, REV is ignored and the read address stays
+		// constant, so every destination byte receives the first source byte.
+		for i := range 3 {
+			if got := c.Read8(0x20000100 + uint32(i)); got != 0xB0 {
+				t.Fatalf("byte %d = %#x, want 0xb0", i, got)
 			}
 		}
 	})
@@ -333,10 +335,10 @@ func TestDMAAddressGenerationAndBSWAP(t *testing.T) {
 		for range 3 {
 			c.Step()
 		}
-		for _, addr := range []uint32{0x20000100, 0x20000102, 0x20000104} {
-			if got := c.Read8(addr); got != 0xD0 {
-				t.Fatalf("write at %#x = %#x, want 0xd0", addr, got)
-			}
+		// With INCR cleared, REV is ignored and the write address stays
+		// constant.
+		if got := c.Read8(0x20000100); got != 0xD0 {
+			t.Fatalf("write at 0x20000100 = %#x, want 0xd0", got)
 		}
 	})
 

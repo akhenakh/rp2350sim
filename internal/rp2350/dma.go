@@ -553,8 +553,6 @@ func dmaAddress(addr, base, ctrl uint32, read bool, size int) uint32 {
 		} else {
 			addr += step
 		}
-	} else if rev != 0 {
-		addr += 2 * step
 	}
 	ringSize := (ctrl >> 8) & 0xF
 	selected := ctrl&dmaRingSel == 0
