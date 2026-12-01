@@ -6,6 +6,8 @@ import "fmt"
 // 0x40088000). Frames written to the data register are handed to the attached
 // device; the returned frames are served back through the receive FIFO.
 type spiBlock struct {
+	chip  *Chip
+	id    int
 	block *regBlock
 	// Transfer is called for every byte written. It returns the byte clocked
 	// in on MISO (0xFF when nothing is attached).
@@ -30,10 +32,13 @@ func (s *spiBlock) reset() {
 	s.transfers = 0
 	s.ror = false
 	s.badDSS = false
+	if s.chip != nil {
+		s.chip.ClearPendingIRQ(31 + s.id)
+	}
 }
 
 func newSPI(c *Chip, base uint32, id int) *spiBlock {
-	s := &spiBlock{block: newRegBlock(base, 0x1000)}
+	s := &spiBlock{chip: c, id: id, block: newRegBlock(base, 0x1000)}
 	s.block.resetFn = func(c *Chip) { s.reset() }
 	s.Transfer = func(tx byte) byte {
 		if id == 0 && c.OnSPI0 != nil {
@@ -113,13 +118,18 @@ func newSPI(c *Chip, base uint32, id int) *spiBlock {
 			if len(s.rx) >= spiRXDepth {
 				// Hardware drops the incoming frame and raises an overrun.
 				s.ror = true
+				s.syncIRQ(c)
 				return
 			}
 			s.rx = append(s.rx, frame)
+			s.syncIRQ(c)
+		case 0x14: // SSPIMSC
+			s.syncIRQ(c)
 		case 0x20: // SSPICR: write-1-to-clear RORIC
 			if v&1 != 0 {
 				s.ror = false
 			}
+			s.syncIRQ(c)
 		}
 	}
 	return s
@@ -134,6 +144,15 @@ func (s *spiBlock) rawInterruptStatus() uint32 {
 		ris |= 1 << 2
 	}
 	return ris
+}
+
+// syncIRQ drives the SPI NVIC line from the masked interrupt status.
+func (s *spiBlock) syncIRQ(c *Chip) {
+	if s.rawInterruptStatus()&s.block.regs[0x14/4] != 0 {
+		c.PendIRQ(31 + s.id)
+	} else {
+		c.ClearPendingIRQ(31 + s.id)
+	}
 }
 
 // AddSPI attaches a PL022 SPI controller.

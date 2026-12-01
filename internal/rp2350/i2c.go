@@ -131,6 +131,9 @@ func (i *i2cBlock) reset() {
 		i.block.regs[0x7c/4] = 1
 		i.block.regs[0xa0/4] = 7
 	}
+	if i.chip != nil {
+		i.chip.ClearPendingIRQ(36 + i.id)
+	}
 }
 
 func newI2C(c *Chip, base uint32, id int) *i2cBlock {
@@ -213,6 +216,7 @@ func newI2C(c *Chip, base uint32, id int) *i2cBlock {
 			i.dataCmd(v)
 		case i2cINTRMASK:
 			i.block.regs[i2cINTRMASK/4] = v & 0x7ff
+			i.syncIRQ(i.chip)
 		case i2cRXTL, i2cTXTL:
 			i.block.regs[off/4] = min(v&0xff, i2cFIFODepth)
 			i.refreshRaw()
@@ -275,6 +279,7 @@ func (i *i2cBlock) txThreshold() int {
 func (i *i2cBlock) refreshRaw() {
 	i.raw &^= i2cRXFull | i2cTXEmpty
 	if !i.enable {
+		i.syncIRQ(i.chip)
 		return
 	}
 	if len(i.rx) >= i.rxThreshold() {
@@ -282,6 +287,16 @@ func (i *i2cBlock) refreshRaw() {
 	}
 	if len(i.tx) <= i.txThreshold() {
 		i.raw |= i2cTXEmpty
+	}
+	i.syncIRQ(i.chip)
+}
+
+// syncIRQ drives the I2C NVIC line from the raw/masked interrupt status.
+func (i *i2cBlock) syncIRQ(c *Chip) {
+	if i.raw&i.block.regs[i2cINTRMASK/4] != 0 {
+		c.PendIRQ(36 + i.id)
+	} else {
+		c.ClearPendingIRQ(36 + i.id)
 	}
 }
 
@@ -394,11 +409,13 @@ func (i *i2cBlock) dataCmd(v uint32) {
 	}
 	if len(i.tx) >= i2cFIFODepth {
 		i.raw |= i2cTXOver
+		i.syncIRQ(i.chip)
 		return
 	}
 	i.tx = append(i.tx, v&0x7ff)
 	i.refreshRaw()
 	i.drain()
+	i.syncIRQ(i.chip)
 }
 
 func (i *i2cBlock) commandBlocked() bool {
@@ -493,6 +510,8 @@ func (i *i2cBlock) execute(cmd uint32) {
 	if stop {
 		i.stop()
 	}
+	i.refreshRaw()
+	i.syncIRQ(i.chip)
 }
 
 // AttachI2C registers a device at a 7-bit address on one of the controllers.
