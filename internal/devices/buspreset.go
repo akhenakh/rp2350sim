@@ -436,16 +436,9 @@ func (d *ssd1306) writeData(b byte) {
 	d.col++
 	if d.col > d.colEnd {
 		d.col = d.colStart
-		if d.pageMode {
-			d.page++
-			if d.page > d.pageEnd {
-				d.page = d.pageStart
-			}
-		} else {
-			d.page++
-			if d.page > d.pageEnd {
-				d.page = d.pageStart
-			}
+		d.page++
+		if d.page > d.pageEnd {
+			d.page = d.pageStart
 		}
 	}
 }

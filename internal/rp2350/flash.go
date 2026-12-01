@@ -36,7 +36,7 @@ func (c *Chip) flashChanged() {
 // eraseFlashRange fills a byte range with 0xFF. Offsets are relative to the
 // start of flash, matching the RP2350 flash_range_erase ROM service.
 func (c *Chip) eraseFlashRange(offset, count uint32) bool {
-	if offset > uint32(len(c.Flash)) || count > uint32(len(c.Flash))-offset {
+	if offset >= uint32(len(c.Flash)) || count > uint32(len(c.Flash))-offset {
 		return false
 	}
 	changed := false
@@ -56,7 +56,7 @@ func (c *Chip) eraseFlashRange(offset, count uint32) bool {
 // programFlashRange ANDs bytes into flash, the only transition real flash
 // allows (1 -> 0).
 func (c *Chip) programFlashRange(offset uint32, data []byte) bool {
-	if offset > uint32(len(c.Flash)) || uint32(len(data)) > uint32(len(c.Flash))-offset {
+	if offset >= uint32(len(c.Flash)) || uint32(len(data)) > uint32(len(c.Flash))-offset {
 		return false
 	}
 	changed := false
