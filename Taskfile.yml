@@ -140,6 +140,14 @@ tasks:
     desc: Full verification graph (internal; use `task ci`)
     deps: [lint, ci:test, ci:smoke]
 
+  ci:full:
+    desc: Full local verification including the optional Zephyr smoke (needs west and the SDK)
+    cmds:
+      # Keep the portable graph first and run the west/SDK-dependent suite
+      # afterwards, serially, so it cannot starve the QEMU and C builds.
+      - task ci
+      - task zephyr:smoke
+
   ci:test:
     deps: [test, test:drivers, test:js, test:simui, test:qemu]
 

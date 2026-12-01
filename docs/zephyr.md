@@ -71,7 +71,9 @@ from `tools/zephyr-smoke.sh`; it expects the workspace at `$ZEPHYR_WORKSPACE`
 (default `~/zephyrproject`), the venv at `$ZEPHYR_VENV` (default
 `~/zephyr-venv`) and the SDK at `$ZEPHYR_SDK_INSTALL_DIR` (default
 `/opt/zephyr-sdk`). It is not part of `task ci` because it needs a full west
-workspace. Each run has a wall timeout so a hung build cannot block forever.
+workspace; run `task ci:full` to execute the portable `task ci` graph followed
+by the Zephyr smoke serially. Each run has a wall timeout so a hung build cannot
+block forever.
 
 ## Limits
 

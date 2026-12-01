@@ -151,7 +151,9 @@ smoke slices at `min(nproc, 9)` and lets Task use every core. On GitHub Actions
 concurrent tasks), then the smoke builds and three slices at a time. That keeps
 the GDB and QEMU tests away from the C and firmware build storm. The mode is
 selected from `GITHUB_ACTIONS`; no workflow flag is needed. `task ci:all` is
-the full graph without the adaptive wrapper.
+the full graph without the adaptive wrapper. `task ci:full` runs `task ci`
+and then the optional `task zephyr:smoke` serially; it is local-only because it
+needs a west workspace and the Zephyr SDK.
 
 ## Pull request reports
 

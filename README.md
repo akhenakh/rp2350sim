@@ -119,6 +119,7 @@ The full user guide is in **[docs/](docs/README.md)** and published at
 ```sh
 go test ./...
 task ci        # lint, unit tests, QEMU corpus, C examples, smoke suite
+task ci:full   # the same, then the optional Zephyr smoke (needs west + SDK)
 ```
 
 `task ci` adapts to the host: all cores locally, a capped, less parallel run on
