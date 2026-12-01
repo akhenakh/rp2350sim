@@ -113,6 +113,8 @@ type Chip struct {
 	// writeCore identifies the core executing a bus write. -1 denotes a host
 	// or DMA write, which is remote to both cores.
 	writeCore int
+	// inMPUFault guards against recursion when raising a MemManage fault.
+	inMPUFault bool
 	// Paused advances time without executing instructions.
 	Paused bool
 	// Halted reports that a core stopped on an unexpected condition.
@@ -911,6 +913,11 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	if c.Debug != nil && c.Debug.checkPC(c.core, pc, c.Cycles) {
 		return
 	}
+	if !c.inMPUFault && !c.mpuAllowed(pc, 2, false, true) {
+		c.mpuFault(pc, false, true)
+		c.writeCore = -1
+		return
+	}
 	if len(c.symbolHooks) != 0 {
 		if fn := c.symbolHooks[pc&^1]; fn != nil {
 			c.writeCore = c.core
@@ -1565,6 +1572,10 @@ func (c *Chip) LoadSegment(addr uint32, data []byte) error {
 // Bus interface implementation.
 
 func (c *Chip) Read8(addr uint32) uint8 {
+	if !c.mpuAllowed(addr, 1, false, false) {
+		c.mpuFault(addr, false, false)
+		return 0
+	}
 	if addr >= itmBase {
 		if v, ok := c.traceReadN(addr, 1); ok {
 			return uint8(v)
@@ -1605,6 +1616,10 @@ func (c *Chip) Read8(addr uint32) uint8 {
 }
 
 func (c *Chip) Read16(addr uint32) uint16 {
+	if !c.mpuAllowed(addr, 2, false, false) {
+		c.mpuFault(addr, false, false)
+		return 0
+	}
 	if addr >= itmBase {
 		if v, ok := c.traceReadN(addr, 2); ok {
 			return uint16(v)
@@ -1652,6 +1667,10 @@ func (c *Chip) Read16(addr uint32) uint16 {
 }
 
 func (c *Chip) Read32(addr uint32) uint32 {
+	if !c.mpuAllowed(addr, 4, false, false) {
+		c.mpuFault(addr, false, false)
+		return 0
+	}
 	if addr >= itmBase {
 		if v, ok := c.traceRead32Core(c.core, addr); ok {
 			return v
@@ -1695,6 +1714,10 @@ func (c *Chip) Read32(addr uint32) uint32 {
 }
 
 func (c *Chip) Write8(addr uint32, v uint8) {
+	if !c.mpuAllowed(addr, 1, true, false) {
+		c.mpuFault(addr, true, false)
+		return
+	}
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 1) {
 			return
@@ -1747,6 +1770,10 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 }
 
 func (c *Chip) Write16(addr uint32, v uint16) {
+	if !c.mpuAllowed(addr, 2, true, false) {
+		c.mpuFault(addr, true, false)
+		return
+	}
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 2) {
 			return
@@ -1802,6 +1829,10 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 }
 
 func (c *Chip) Write32(addr uint32, v uint32) {
+	if !c.mpuAllowed(addr, 4, true, false) {
+		c.mpuFault(addr, true, false)
+		return
+	}
 	if addr >= itmBase {
 		if c.traceWrite32Core(c.core, addr, v) {
 			return
