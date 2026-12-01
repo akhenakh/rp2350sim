@@ -84,6 +84,10 @@ type Chip struct {
 	// one of these pages; ordinary RAM traffic in PSRAM leaves code cached.
 	psramCodePages [PSRAMMaxSize / 4096 / 64]uint64
 	psramCodeAny   bool
+	// sramCodePages mirrors psramCodePages for the 520 KiB SRAM window so a
+	// store to a data-only page skips InvalidatePredecode entirely.
+	sramCodePages [SRAMSize / 4096 / 64]uint64
+	sramCodeAny   bool
 	// psramStall guards the engine advance charged for PSRAM latency: a DMA
 	// engine ticked from inside the stall may itself access PSRAM, and the
 	// outer advance already owns the virtual clock.
@@ -903,7 +907,6 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	} else {
 		c.core = 1
 	}
-	cpu.Bus = c
 	pc := cpu.R[15]
 	if c.Debug != nil && c.Debug.checkPC(c.core, pc, c.Cycles) {
 		return
@@ -933,7 +936,7 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		c.profile.observe(c, c.core, pc, cpu.R[13], psp)
 	}
 	cpu.Step()
-	if c.HangCycles != 0 {
+	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {
 		c.hangSample(c.core, cpu.R[15])
 	}
 	c.writeCore = -1
@@ -1207,6 +1210,8 @@ func (c *Chip) invalidateCodeAll() {
 	}
 	clear(c.psramCodePages[:])
 	c.psramCodeAny = false
+	clear(c.sramCodePages[:])
+	c.sramCodeAny = false
 	if c.CPU0 != nil {
 		c.CPU0.InvalidatePredecodeAll(c.memGen)
 	}
@@ -1223,11 +1228,13 @@ func (c *Chip) codeWrite(addr, size uint32) {
 		return
 	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize {
+		off := addr - SRAMBase
+		if !c.sramCodeTouched(off, size) {
+			return
+		}
+		// The two cores share one PredecodeCache, so invalidate once.
 		if c.CPU0 != nil {
 			c.CPU0.InvalidatePredecode(addr, size)
-		}
-		if c.CPU1 != nil {
-			c.CPU1.InvalidatePredecode(addr, size)
 		}
 	}
 }
@@ -1653,6 +1660,11 @@ func (c *Chip) Read32(addr uint32) uint32 {
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize-3 {
 		o := addr - SRAMBase
 		return binary.LittleEndian.Uint32(c.SRAM[o:])
+	}
+	// Flat XIP is the common case for literal-pool loads: skip the partition
+	// translation call.
+	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+FlashSize-3 {
+		return binary.LittleEndian.Uint32(c.Flash[addr-FlashBase:])
 	}
 	if o, ok := c.flashIndex(addr, 4); ok {
 		return binary.LittleEndian.Uint32(c.Flash[o:])

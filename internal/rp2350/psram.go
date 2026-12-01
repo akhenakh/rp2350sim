@@ -316,6 +316,12 @@ func (c *Chip) psramAccess() {
 // from the CPU's predecode-miss hook, so the bitmap tracks exactly the pages
 // whose cached instructions a store could invalidate.
 func (c *Chip) markCodeFetch(pc uint32) {
+	if pc >= SRAMBase && pc < SRAMBase+SRAMSize {
+		page := (pc - SRAMBase) >> 12
+		c.sramCodePages[page>>6] |= uint64(1) << (page & 63)
+		c.sramCodeAny = true
+		return
+	}
 	if c.psramSize == 0 || pc < PSRAMBase || pc >= PSRAMNoXlateBase+PSRAMWindowSize {
 		return
 	}
@@ -338,6 +344,22 @@ func (c *Chip) psramCodeTouched(off, size uint32) bool {
 	last := (off + size - 1) >> 12
 	for page := first; page <= last; page++ {
 		if c.psramCodePages[page>>6]&(uint64(1)<<(page&63)) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// sramCodeTouched reports whether [off, off+size) covers an SRAM page that
+// has been fetched as code since the last invalidation.
+func (c *Chip) sramCodeTouched(off, size uint32) bool {
+	if !c.sramCodeAny || size == 0 {
+		return false
+	}
+	first := off >> 12
+	last := (off + size - 1) >> 12
+	for page := first; page <= last; page++ {
+		if c.sramCodePages[page>>6]&(uint64(1)<<(page&63)) != 0 {
 			return true
 		}
 	}
