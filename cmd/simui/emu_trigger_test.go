@@ -16,7 +16,9 @@ func TestResetChipClearsScopeAndTrace(t *testing.T) {
 	e.frozenScope.triggered = true
 	e.frozenScope.info = "stale"
 	e.traceEvents = append(e.traceEvents, rp2350.TraceEvent{})
+	e.mu.Lock()
 	e.resetChip()
+	e.mu.Unlock()
 	if e.frozenScope.triggered || e.frozenScope.info != "" {
 		t.Fatalf("frozen scope survived the reset: %+v", e.frozenScope)
 	}
@@ -189,7 +191,9 @@ func TestResetChipRearmsScopeTrigger(t *testing.T) {
 	e := NewEmu()
 	e.SetBoard(&BoardDef{ID: "scope-rearm", Scope: []int{5}})
 	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: 5})
+	e.mu.Lock()
 	e.resetChip()
+	e.mu.Unlock()
 	if e.scope == nil {
 		t.Fatal("reset did not build a scope")
 	}

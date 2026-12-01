@@ -61,7 +61,9 @@ func TestUIGDBAddBreakpointCreatesDebugger(t *testing.T) {
 	}
 	// A live reload builds a fresh chip and reattaches e.debugger; the
 	// breakpoint must survive that swap.
+	e.mu.Lock()
 	e.resetChip()
+	e.mu.Unlock()
 	if e.chip.Debug != e.debugger || !e.chip.Debug.Breakpoints[0x10000008] {
 		t.Fatal("breakpoint lost across a machine reload")
 	}
