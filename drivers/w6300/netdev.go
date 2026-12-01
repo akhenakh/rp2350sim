@@ -237,9 +237,11 @@ func (d *Device) Accept(sockfd int) (int, netip.AddrPort, error) {
 
 	d.openSocket(lsock.sockn, lsock.protocol)
 	if err = d.bindSocket(lsock.sockn, lsock.port); err != nil {
+		lsock.sockn, csock.sockn = csock.sockn, lsock.sockn
 		return -1, netip.AddrPort{}, errors.New("w6300: could not bind listening socket: " + err.Error())
 	}
 	if err = d.listen(lsock.sockn); err != nil {
+		lsock.sockn, csock.sockn = csock.sockn, lsock.sockn
 		return -1, netip.AddrPort{}, errors.New("w6300: could not set listening socket: " + err.Error())
 	}
 

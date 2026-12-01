@@ -371,6 +371,7 @@ func returnToBoardPicker() {
 }
 
 func selectBoard(b *BoardDef) {
+	webPrepareBoard(b)
 	releaseBoardResources()
 	clearInputViews()
 	selectedBoard = b
