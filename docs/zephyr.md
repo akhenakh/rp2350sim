@@ -12,6 +12,7 @@ targets and tests:
 | `tests/kernel/sched/schedule_api` | all suites pass |
 | `tests/kernel/fpu_sharing/generic` | `test_load_store` and `test_pi` pass (lazy FP + context switch) |
 | `samples/basic/blinky` | GP25 toggles |
+| `samples/drivers/watchdog` | the `raspberrypi,pico-watchdog` driver feeds five times, then the 1 s window expires and the SoC resets |
 
 The board target is the HWMv2 ARM cluster, `rpi_pico2/rp2350a/m33`. Zephyr
 places its vector table at `0x10000000`, so plain `-fw` ELF loading works. The
@@ -49,8 +50,8 @@ cd ~/zephyrproject
 ```
 
 `task zephyr:smoke` builds and runs hello, threads, blinky, philosophers, the
-FPU-sharing test and the kernel context/scheduler suites from
-`tools/zephyr-smoke.sh`; it expects the workspace at `$ZEPHYR_WORKSPACE`
+watchdog sample, the FPU-sharing test and the kernel context/scheduler suites
+from `tools/zephyr-smoke.sh`; it expects the workspace at `$ZEPHYR_WORKSPACE`
 (default `~/zephyrproject`), the venv at `$ZEPHYR_VENV` (default
 `~/zephyr-venv`) and the SDK at `$ZEPHYR_SDK_INSTALL_DIR` (default
 `/opt/zephyr-sdk`). It is not part of `task ci` because it needs a full west
@@ -63,3 +64,10 @@ workspace. Each run has a wall timeout so a hung build cannot block forever.
 - Usage/bus/mem fault escalation is not generated; tests that deliberately
   fault (for example `tests/arch/arm/arm_interrupt`'s ESF test) halt instead.
 - MSPLIM/PSPLIM are stored but violations are not checked.
+- The watchdog counts at a fixed 1 µs tick. Zephyr's RP2350 path programs the
+  TICKS watchdog generator to 1 MHz, which matches, but a different TICKS rate
+  would not change the emulated period. Any watchdog event is a full chip
+  reset (watchdog scratch preserved, `REASON` updated); the PSM/RESETS/POWMAN
+  WDSEL reset-level selection is not modelled, so a CPU-core-only reset resets
+  the whole chip. `CTRL.PAUSE_DBG0/1` and `PAUSE_JTAG` are accepted but the
+  countdown keeps running while a debugger has the core stopped.
