@@ -572,8 +572,10 @@ func (c *CPU) Exception(n uint32) {
 	// use the FPU itself.
 	c.flushLazy()
 
-	asp := c.FPCCR&fpcASPN != 0
-	fp := asp && c.FPUActive
+	// Exception entry stacks FP state when FPCA (CONTROL bit 2) is set,
+	// regardless of ASPEN: ASPEN only gates whether an FP instruction
+	// sets FPCA automatically; software may set it via MSR.
+	fp := c.CONTROL&4 != 0
 	lazy := fp && fromThread && c.FPCCR&fpcLSPEN != 0
 
 	// Stack frame layout (QEMU-verified, matches Zephyr's hw_frame_fpu):

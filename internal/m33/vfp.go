@@ -87,23 +87,29 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 	case h1n == 0xEE80 && h2n == 0x0A00:
 		c.vfpSetS(sd, c.vfpDiv(c.vfpS(sn), c.vfpS(sm)))
 		return
-	case h1n == 0xEE00 && h2n == 0x0A00:
-		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false))
+	case h1n == 0xEE00 && h2n == 0x0A00: // VMLA (chained)
+		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, false))
 		return
-	case h1n == 0xEE00 && h2n == 0x0A40:
-		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true))
+	case h1n == 0xEE00 && h2n == 0x0A40: // VMLS (chained)
+		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, false))
 		return
-	case h1n == 0xEEA0 && h2n == 0x0A00: // VFMA
-		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false))
+	case h1n == 0xEE10 && h2n == 0x0A00: // VNMLA (chained)
+		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, false))
 		return
-	case h1n == 0xEEA0 && h2n == 0x0A40: // VFMS
-		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true))
+	case h1n == 0xEE10 && h2n == 0x0A40: // VNMLS (chained)
+		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, false))
 		return
-	case h1n == 0xEE90 && h2n == 0x0A40: // VFNMA
-		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false))
+	case h1n == 0xEEA0 && h2n == 0x0A00: // VFMA (fused)
+		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, true))
 		return
-	case h1n == 0xEE90 && h2n == 0x0A00: // VFNMS
-		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true))
+	case h1n == 0xEEA0 && h2n == 0x0A40: // VFMS (fused)
+		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, true))
+		return
+	case h1n == 0xEE90 && h2n == 0x0A40: // VFNMA (fused)
+		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, true))
+		return
+	case h1n == 0xEE90 && h2n == 0x0A00: // VFNMS (fused)
+		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, true))
 		return
 	}
 
@@ -277,7 +283,7 @@ func (c *CPU) vfpSqrt(a float32) float32 {
 	return result
 }
 
-func (c *CPU) vfpFMA(a, b, addend float32, subtract bool) float32 {
+func (c *CPU) vfpFMA(a, b, addend float32, subtract, fused bool) float32 {
 	product := b * addend
 	var result float32
 	if subtract {
@@ -295,9 +301,16 @@ func (c *CPU) vfpFMA(a, b, addend float32, subtract bool) float32 {
 	if subtract {
 		invalid = invalid || (math.IsInf(float64(a), 0) && math.IsInf(exactProduct, 0) && math.Signbit(float64(a)) == math.Signbit(exactProduct))
 	}
-	c.vfpRecord(a, b, result, exact, invalid, false)
+	recordResult := result
+	if fused {
+		recordResult = float32(exact)
+	}
+	c.vfpRecord(a, b, recordResult, exact, invalid, false)
 	if vfpSignalingNaN(addend) {
 		c.FPSCR |= fpscrIOC
+	}
+	if fused {
+		return float32(exact)
 	}
 	return result
 }
