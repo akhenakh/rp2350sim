@@ -10,6 +10,7 @@ import (
 // interrupt-driven console drivers.
 const (
 	uartRXIM  = 1 << 4 // UARTIMSC/UARTRIS/UARTICR RX bit
+	uartTXIM  = 1 << 5 // UARTIMSC/UARTRIS/UARTICR TX bit
 	uartRXIRQ = 33     // UART0; UART1 is 34
 
 	uartFEN       = 1 << 4
@@ -305,7 +306,10 @@ func (u *uartBlock) updateInterruptsLocked(c *Chip) {
 		u.oePending = false
 		u.oeIRQ = true
 	}
-	u.raw &^= uartRXIM | uartOEIRQ
+	u.raw &^= uartRXIM | uartTXIM | uartOEIRQ
+	// TX completes instantaneously, so the TX FIFO is always empty and TXRIS
+	// stays asserted while TXIM is enabled.
+	u.raw |= uartTXIM
 	if len(u.rx) >= u.rxThresholdLocked() {
 		u.raw |= uartRXIM
 	}
