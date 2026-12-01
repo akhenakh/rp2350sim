@@ -86,7 +86,7 @@ type Chip struct {
 	psramCodeAny   bool
 	// sramCodePages mirrors psramCodePages for the 520 KiB SRAM window so a
 	// store to a data-only page skips InvalidatePredecode entirely.
-	sramCodePages [SRAMSize / 4096 / 64]uint64
+	sramCodePages [(SRAMSize/4096 + 63) / 64]uint64
 	sramCodeAny   bool
 	// psramStall guards the engine advance charged for PSRAM latency: a DMA
 	// engine ticked from inside the stall may itself access PSRAM, and the
