@@ -64,9 +64,10 @@ USB DPRAM/boot RAM keep their lane-oriented memory writes.
 - Use `-lcd` (runner) or the `geek` UI board; `-lcd-png out.png` exports the
   framebuffer.
 - Reference firmware: `firmware/lcd`, a font splash using
-  `tinygo.org/x/tinyfont` and `freesans`. The title color and accent bars
-  cycle through the palette, exercising full-frame fills, text rendering,
-  partial updates and rotation.
+  `tinygo.org/x/tinyfont` and `freesans`. The accent line and subtitle cycle
+  through the palette; the static splash is painted once and only those regions
+  are repainted, so the demo exercises text rendering and partial updates
+  without wasting SPI bandwidth on an unchanged background.
 
 ## Waveshare RP2350-Touch-LCD-2
 

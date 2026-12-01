@@ -1,6 +1,8 @@
-// Drive the RP2350-GEEK's ST7789 panel with a TinyGo font splash. The title
-// color and the accent bars cycle through the palette, so full-frame fills,
-// text rendering and partial updates are all exercised.
+// Drive the RP2350-GEEK's ST7789 panel with a TinyGo font splash. The accent
+// line and the subtitle cycle through the palette, so the static splash is
+// painted once and only those two regions are touched afterwards. Repainting
+// the whole frame every 50 ms is pure SPI traffic no panel can use, and it
+// keeps the emulator and the browser demo far below real-time.
 // Build with `task lcd`, which also exports a PNG of the framebuffer.
 package main
 
@@ -36,25 +38,35 @@ func main() {
 
 	uart.Write([]byte("lcd example running\r\n"))
 
+	drawStatic(&display)
+
+	// The palette changes every 90 frames (4.5 s), so the animated parts are
+	// repainted only when the colour actually changes.
+	last := -1
 	var frame int
 	for {
-		p := accent[(frame/90)%len(accent)]
-
-		_ = display.FillRectangle(0, 0, 240, 135, background)
-
-		// A thin accent line and three palette swatches keep the animation
-		// visible without hiding the text.
-		_ = display.FillRectangle(0, 0, 240, 3, p)
-		for i, c := range accent {
-			_ = display.FillRectangle(int16(12+i*14), 116, 10, 6, c)
+		if idx := (frame / 90) % len(accent); idx != last {
+			last = idx
+			p := accent[idx]
+			_ = display.FillRectangle(0, 0, 240, 3, p)
+			// Clear just the subtitle line before drawing it in the new
+			// colour; the rest of the splash is static.
+			_ = display.FillRectangle(12, 52, 228, 20, background)
+			tinyfont.WriteLine(&display, &freesans.Regular9pt7b, 12, 66, "RP2350-GEEK", p)
 		}
-
-		tinyfont.WriteLine(&display, &freesans.Bold18pt7b, 12, 38, "rp2350sim", white)
-		tinyfont.WriteLine(&display, &freesans.Regular9pt7b, 12, 66, "RP2350-GEEK", p)
-		tinyfont.WriteLine(&display, &freesans.Regular9pt7b, 12, 90, "ST7789 240x135", muted)
-		tinyfont.WriteLine(&display, &freesans.Regular9pt7b, 12, 110, "TinyGo fonts", white)
-
 		frame++
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// drawStatic paints everything that never changes. The three palette swatches
+// are static samples of the colours the subtitle cycles through.
+func drawStatic(display *st7789.Device) {
+	_ = display.FillRectangle(0, 0, 240, 135, background)
+	for i, c := range accent {
+		_ = display.FillRectangle(int16(12+i*14), 116, 10, 6, c)
+	}
+	tinyfont.WriteLine(display, &freesans.Bold18pt7b, 12, 38, "rp2350sim", white)
+	tinyfont.WriteLine(display, &freesans.Regular9pt7b, 12, 90, "ST7789 240x135", muted)
+	tinyfont.WriteLine(display, &freesans.Regular9pt7b, 12, 110, "TinyGo fonts", white)
 }

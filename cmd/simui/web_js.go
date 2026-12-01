@@ -226,13 +226,18 @@ func webYield() {
 func webChunk() uint64 { return 600_000 }
 
 // webFrameInterval paces the browser UI. The emulator and renderer share one
-// thread, so only the waveform tabs need display-rate repaints. Board and
-// OTP repaint at 10 fps, other static tabs at 5 fps; clicks and typing still
-// request their own frames immediately.
+// thread, so waveforms repaint at display rate and the LCD panel at 30 fps;
+// board, OTP and other static tabs repaint at 10 fps or less. Clicks and typing
+// still request their own frames immediately.
 func webFrameInterval(tab int) time.Duration {
 	switch tab {
-	case tabScope, tabLogic, tabLCD:
+	case tabScope, tabLogic:
 		return 16 * time.Millisecond
+	case tabLCD:
+		// The panel cannot repaint faster than the firmware writes it, and a
+		// full-window image costs software WebGL far more than the emulator.
+		// 30 fps still leaves the demo smooth and keeps the interpreter fed.
+		return 33 * time.Millisecond
 	case tabBoard, tabOTP:
 		return 100 * time.Millisecond
 	case tabConsole:
