@@ -1,0 +1,161 @@
+package rp2350
+
+import (
+	"encoding/binary"
+	"testing"
+)
+
+// mpuTestChip builds a machine with the MPU enabled, region 0 covering
+// [0x20000000, 0x2003FFFF] (code, vectors and stack) and the given AP/XN.
+// Everything above 0x20040000 is left uncovered.
+func mpuTestChip(t *testing.T, ap uint32, xn uint32, privdef bool) *Chip {
+	t.Helper()
+	c := New()
+	n := c.ppb[0]
+	n.write(0xD98, 0) // MPU_RNR
+	n.write(0xD9C, 0x20000000|(ap<<1)|xn)
+	n.write(0xDA0, (0x2003FFFF&^0x1F)|1)
+	ctrl := uint32(1)
+	if privdef {
+		ctrl |= 4
+	}
+	n.write(0xD94, ctrl)
+
+	binary.LittleEndian.PutUint32(c.SRAM[0x100+16:], 0x20000201) // MemManage
+	binary.LittleEndian.PutUint32(c.SRAM[0x100+12:], 0x20000201) // HardFault
+	c.CPU0.VTOR = 0x20000100
+	c.CPU0.MSP = 0x2003F000
+	c.CPU0.R[13] = 0x2003F000
+	c.CPU0.IPSR = 0
+	c.CPU0.CONTROL = 1 // unprivileged thread
+	c.CPU1.Parked = true
+	c.core = 0
+	return c
+}
+
+func stackPC(c *Chip) uint32 {
+	sp := c.CPU0.MSP
+	return binary.LittleEndian.Uint32(c.SRAM[sp+24-0x20000000:])
+}
+
+func TestMPUDataFaultStacksFaultingPC(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)                  // AP=01 RW any, XN=0
+	binary.LittleEndian.PutUint16(c.SRAM[0:], 0x6808) // ldr r0, [r1]
+	binary.LittleEndian.PutUint16(c.SRAM[2:], 0xE7FE) // b .
+	c.CPU0.R[15] = 0x20000000
+	c.CPU0.R[1] = 0x20040000 // uncovered
+
+	c.Step()
+
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage (4)", c.CPU0.IPSR)
+	}
+	if c.CPU0.R[15] != 0x20000200 {
+		t.Fatalf("PC = %#x, want handler 0x20000200", c.CPU0.R[15])
+	}
+	if pc := stackPC(c); pc != 0x20000000 {
+		t.Fatalf("stacked PC = %#x, want faulting 0x20000000", pc)
+	}
+	n := c.ppb[0]
+	if n.mmfar != 0x20040000 {
+		t.Fatalf("MMFAR = %#x", n.mmfar)
+	}
+	if n.cfsr&0x80 == 0 || n.cfsr&2 == 0 {
+		t.Fatalf("CFSR = %#x, want DACCVIOL+MMARVALID", n.cfsr)
+	}
+}
+
+func TestMPUUnprivilegedWriteDenied(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)
+	c.Write32(0x20040000, 0xDEADBEEF) // host write, must bypass the MPU
+	if got := binary.LittleEndian.Uint32(c.SRAM[0x40000:]); got != 0xDEADBEEF {
+		t.Fatalf("host write = %#x", got)
+	}
+
+	// Now a CPU store through the unprivileged context.
+	binary.LittleEndian.PutUint16(c.SRAM[0x10:], 0x6008) // str r0, [r1]
+	binary.LittleEndian.PutUint16(c.SRAM[0x12:], 0xE7FE)
+	c.CPU0.R[15] = 0x20000010
+	c.CPU0.R[0] = 0x11223344
+	c.CPU0.R[1] = 0x20040000
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	if got := binary.LittleEndian.Uint32(c.SRAM[0x40000:]); got != 0xDEADBEEF {
+		t.Fatalf("denied store changed memory to %#x", got)
+	}
+}
+
+func TestMPUPrivilegedDefaultMap(t *testing.T) {
+	// PRIVDEFENA=0: a privileged access outside every region faults.
+	c := mpuTestChip(t, 1, 0, false)
+	c.CPU0.CONTROL = 0
+	binary.LittleEndian.PutUint16(c.SRAM[0x20:], 0x6808) // ldr r0, [r1]
+	binary.LittleEndian.PutUint16(c.SRAM[0x22:], 0xE7FE)
+	c.CPU0.R[15] = 0x20000020
+	c.CPU0.R[1] = 0x20040000
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("PRIVDEFENA=0 privileged access did not fault (IPSR=%d)", c.CPU0.IPSR)
+	}
+
+	// PRIVDEFENA=1: the background map allows it.
+	c = mpuTestChip(t, 1, 0, true)
+	c.CPU0.CONTROL = 0
+	binary.LittleEndian.PutUint16(c.SRAM[0x20:], 0x6808)
+	binary.LittleEndian.PutUint16(c.SRAM[0x22:], 0xE7FE)
+	c.CPU0.R[15] = 0x20000020
+	c.CPU0.R[1] = 0x20040000
+	c.Step()
+	if c.CPU0.IPSR != 0 {
+		t.Fatalf("PRIVDEFENA=1 privileged access faulted (IPSR=%d)", c.CPU0.IPSR)
+	}
+}
+
+func TestMPUExecuteNever(t *testing.T) {
+	c := mpuTestChip(t, 1, 1, false) // XN set
+	c.CPU0.R[15] = 0x20000000
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	if c.ppb[0].cfsr&1 == 0 {
+		t.Fatalf("CFSR = %#x, want IACCVIOL", c.ppb[0].cfsr)
+	}
+}
+
+func TestMPUDMABypassesMPU(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)
+	binary.LittleEndian.PutUint32(c.SRAM[0x41000:], 0xCAFEBABE)
+	c.dma.ch[0] = dmaChannel{
+		active: true,
+		read:   0x20041000,
+		write:  0x20042000,
+		count:  1,
+		reload: 1,
+		ctrl:   dmaCtrlEN | (2 << 2), // 32-bit transfers
+	}
+	c.dma.step(0, &c.dma.ch[0])
+	if got := binary.LittleEndian.Uint32(c.SRAM[0x42000:]); got != 0xCAFEBABE {
+		t.Fatalf("DMA copy = %#x, want 0xCAFEBABE", got)
+	}
+	if c.ppb[0].cfsr != 0 {
+		t.Fatalf("DMA raised CFSR %#x", c.ppb[0].cfsr)
+	}
+}
+
+func TestMPUReadOnlyRegion(t *testing.T) {
+	c := mpuTestChip(t, 2, 0, false) // AP=10: RO privileged
+	c.CPU0.IPSR = 3                  // privileged handler mode
+	binary.LittleEndian.PutUint32(c.SRAM[0x1000:], 0x12345678)
+	c.CPU0.R[15] = 0x20000030
+	binary.LittleEndian.PutUint16(c.SRAM[0x30:], 0x6008) // str r0, [r1]
+	binary.LittleEndian.PutUint16(c.SRAM[0x32:], 0xE7FE)
+	c.CPU0.R[0] = 0
+	c.CPU0.R[1] = 0x20001000
+	c.Step()
+	if c.ppb[0].cfsr&2 == 0 {
+		t.Fatalf("privileged write to RO region did not fault (CFSR=%#x)", c.ppb[0].cfsr)
+	}
+}

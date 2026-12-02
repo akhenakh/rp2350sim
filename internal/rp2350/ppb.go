@@ -96,6 +96,9 @@ func (n *NVIC) reset() {
 	n.cpacr = 0
 	n.fpdscr = 0
 	n.mpuCtrl = 0
+	if n.chip != nil {
+		n.chip.updateMPUActive()
+	}
 	n.mpuRnr = 0
 	n.mpuRbar = [mpuRegions]uint32{}
 	n.mpuRlar = [mpuRegions]uint32{}
@@ -706,6 +709,7 @@ func (n *NVIC) write(off, v uint32) {
 		n.cpacr = v & 0x00F0_FFFF
 	case off == 0xD94:
 		n.mpuCtrl = v & 7
+		n.chip.updateMPUActive()
 	case off == 0xD98:
 		n.mpuRnr = v & 7
 	case off == 0xD9C:

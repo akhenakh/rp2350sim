@@ -27,7 +27,9 @@ cacheability decisions, which the emulator does not model.
 No flags are needed. Firmware that calls `ARM_MPU_Enable()` (or writes
 `MPU_CTRL` directly) gets enforcement automatically. The Debug tab shows
 `MMFSR`/`MMFAR` in the fault registers when a violation occurs, and the
-hang detector reports the faulting PC.
+hang detector reports the faulting PC. A violation is entered after the
+offending instruction retires, so the stacked return address points at that
+instruction and the handler can repair the cause and retry it.
 
 Typical use: Zephyr `CONFIG_USERSPACE` and FreeRTOS MPU stack guards now
 isolate tasks the way they do on silicon.
@@ -36,4 +38,6 @@ isolate tasks the way they do on silicon.
 
 - SAU/IDAU (TrustZone partitioning) registers are stored but not enforced.
 - Cacheability/shareability attributes are ignored (no cache model).
-- A region that straddles a 32-byte boundary is treated as a fault.
+- An access that crosses a region boundary is treated as a fault.
+- DMA, host devices and the debugger bypass the MPU, as they are not the core
+  executing an instruction.

@@ -411,16 +411,19 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 - **Floating point exceptions:** extended frames, eager and lazy (ASPEN/LSPEN,
   LSPACT) stacking are modelled, including handlers that save EXC_RETURN before
   their first FP instruction.
-- **Not enforced:** MSPLIM/PSPLIM violations, CPACR gating and the MPU/SAU
-  registers (they are stored and readable, but no protection is applied), so
-  `CONFIG_USERSPACE` isolation and stack-guard faults are not modelled.
+- **Memory protection:** the Cortex-M33 MPU is enforced on CPU fetches and data
+  accesses (AP/XN, `PRIVDEFENA`, `MMFAR`, MemManage with escalation to
+  HardFault); DMA, host devices and the debugger bypass it, as they are not
+  core accesses. See [mpu.md](mpu.md).
+- **Not enforced:** MSPLIM/PSPLIM violations, CPACR gating and SAU/TrustZone
+  partitioning (the SAU registers are stored but no isolation is applied).
   TrustZone/ACCESSCTRL/security isolation and the full interrupt matrix are
-  outside the model. Fault escalation beyond masked SVC (bus/usage/mem faults)
-  is not generated.
+  outside the model. Fault escalation beyond masked SVC and MemManage
+  (bus/usage faults) is not generated.
 - **Peripheral interrupts:** NVIC lines are wired for DMA (10-13), both timers
-  (0-7), UART RX (33/34), USB (14), PIO (15-20), TRNG (39), POWMAN (45), SIO
-  FIFO (25), doorbell (26) and PWM wrap (8/9). SPI, I2C, ADC, GPIO-edge and
-  UART TX interrupt lines are not delivered yet.
+  (0-7), SPI0/1 (31/32), UART0/1 RX and TX (33/34), ADC FIFO (35), I2C0/1
+  (36/37), USB (14), PIO (15-20), TRNG (39), POWMAN (45), SIO FIFO (25),
+  doorbell (26) and PWM wrap (8/9). GPIO-edge interrupts are not delivered yet.
 - **BOOTSEL:** the Board tab's BOOTSEL control (and a YAML `bootsel` input)
   pulls the QSPI chip-select line low. It latches so it can stay held through a
   Reset; the board diagram button is momentary. Firmware reads the line through

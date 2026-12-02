@@ -115,6 +115,23 @@ type Chip struct {
 	writeCore int
 	// inMPUFault guards against recursion when raising a MemManage fault.
 	inMPUFault bool
+	// inCPU is set while the active core is executing an instruction, so bus
+	// accesses can be attributed to it. DMA, host devices and the debugger
+	// leave it false and are never checked against the CPU's MPU.
+	inCPU bool
+	// remoteBus counts nested DMA accesses made while a core executes (a PSRAM
+	// stall ticks engines from inside an instruction); they bypass the MPU.
+	remoteBus int
+	// execPC is the address of the instruction currently executing, used to
+	// stack the right PC when a deferred MPU fault is raised.
+	execPC uint32
+	// pendingMPU records a MemManage violation during the current instruction.
+	// The access is dropped and the fault is entered once the instruction
+	// retires, so the exception frame points at the faulting instruction.
+	pendingMPU bool
+	// mpuAny is the cached OR of both cores' MPU_CTRL.ENABLE bits so the hot
+	// bus path skips the region lookup entirely while the MPU is off.
+	mpuAny bool
 	// Paused advances time without executing instructions.
 	Paused bool
 	// Halted reports that a core stopped on an unexpected condition.
@@ -910,11 +927,17 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		c.core = 1
 	}
 	pc := cpu.R[15]
+	c.execPC = pc
 	if c.Debug != nil && c.Debug.checkPC(c.core, pc, c.Cycles) {
 		return
 	}
-	if !c.inMPUFault && !c.mpuAllowed(pc, 2, false, true) {
+	c.inCPU = true
+	if !c.mpuAllowed(pc, 2, false, true) {
 		c.mpuFault(pc, false, true)
+		if c.pendingMPU {
+			c.raisePendingMPU(cpu)
+		}
+		c.inCPU = false
 		c.writeCore = -1
 		return
 	}
@@ -922,20 +945,29 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		if fn := c.symbolHooks[pc&^1]; fn != nil {
 			c.writeCore = c.core
 			fn(cpu)
+			if c.pendingMPU {
+				c.raisePendingMPU(cpu)
+			}
 			c.writeCore = -1
+			c.inCPU = false
 			return
 		}
 	}
 	c.writeCore = c.core
 	if c.booted && pc < ROMSize {
 		if c.rom.exec(c, cpu, pc) {
+			if c.pendingMPU {
+				c.raisePendingMPU(cpu)
+			}
 			c.writeCore = -1
+			c.inCPU = false
 			return
 		}
 		// The bootrom is a fixed mask ROM, not extendable memory. Falling
 		// through would execute the table bytes as instructions.
 		cpu.Halt(fmt.Sprintf("execution from unmapped bootrom address %#08x", pc))
 		c.writeCore = -1
+		c.inCPU = false
 		return
 	}
 	if c.profActive && c.profile != nil {
@@ -943,10 +975,14 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		c.profile.observe(c, c.core, pc, cpu.R[13], psp)
 	}
 	cpu.Step()
+	if c.pendingMPU {
+		c.raisePendingMPU(cpu)
+	}
 	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {
 		c.hangSample(c.core, cpu.R[15])
 	}
 	c.writeCore = -1
+	c.inCPU = false
 }
 
 // SignalEvent implements SEV: the event is visible to every core, and cores

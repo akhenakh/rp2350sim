@@ -498,6 +498,9 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	}
 	size := int((ch.ctrl >> 2) & 3)
 	var value uint32
+	// DMA is a bus master in its own right; its transfers are not subject to
+	// the MPU of whichever core happens to be executing.
+	d.chip.remoteBus++
 	switch size {
 	case 0:
 		value = uint32(d.chip.Read8(ch.read))
@@ -523,6 +526,7 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	default:
 		d.chip.Write32(ch.write, value)
 	}
+	d.chip.remoteBus--
 	if treq := int((ch.ctrl >> 17) & 0x3F); treq >= 32 && treq < 44 && d.dreqCount[n] > 0 {
 		d.dreqCount[n]--
 	}
