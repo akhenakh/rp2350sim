@@ -898,11 +898,21 @@ func (c *Chip) Step() {
 		// function calls per cycle for the common idle case. A debugger stop
 		// freezes both cores; StepDebug drives one core directly.
 		if c.Debug == nil || !c.Debug.Stopped {
-			if !c.CPU0.Sleeping && !c.CPU0.Parked {
-				c.stepCore(c.CPU0)
-			}
-			if !c.CPU1.Sleeping && !c.CPU1.Parked {
-				c.stepCore(c.CPU1)
+			if c.Halted {
+				// ContinueAfterHalt: peripherals run, halted cores do not.
+				if !c.CPU0.Sleeping && !c.CPU0.Parked && !c.CPU0.Halted {
+					c.stepCore(c.CPU0)
+				}
+				if !c.CPU1.Sleeping && !c.CPU1.Parked && !c.CPU1.Halted {
+					c.stepCore(c.CPU1)
+				}
+			} else {
+				if !c.CPU0.Sleeping && !c.CPU0.Parked {
+					c.stepCore(c.CPU0)
+				}
+				if !c.CPU1.Sleeping && !c.CPU1.Parked {
+					c.stepCore(c.CPU1)
+				}
 			}
 		}
 	} else {

@@ -476,6 +476,27 @@ func TestWatchdogScratchSurvivesReset(t *testing.T) {
 	}
 }
 
+// TestHaltedCoreIsNotStepped: ContinueAfterHalt keeps the peripherals running,
+// but the halted core must not re-enter the debugger/MPU/profile path.
+func TestHaltedCoreIsNotStepped(t *testing.T) {
+	c := New()
+	c.ContinueAfterHalt = true
+	c.CPU0.Sleeping = true
+	c.CPU1.Halted = true
+	c.Halted = true // Step derives this after the core halts
+	c.CPU1.R[15] = sramCode
+	c.Debug = NewDebugger()
+	c.Debug.AddBreakpoint(sramCode)
+
+	c.Step()
+	if c.Debug.Stopped {
+		t.Fatal("halted core hit a breakpoint through Step")
+	}
+	if c.Cycles != 1 {
+		t.Fatalf("Cycles = %d, want 1", c.Cycles)
+	}
+}
+
 // TestPLLLockRequiresPower pins the PLL model: LOCK is a status bit gated by
 // PWR.PD/VCOPD, not a function of the CS configuration fields. Reading a
 // configured CS with PD still asserted must not report a lock, or bring-up
