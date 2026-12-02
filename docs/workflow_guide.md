@@ -239,10 +239,11 @@ Open these tabs in order:
 4. **LCD** — the framebuffer. A blank panel with a live console is usually
    CS/DC/RST or rotation, not a broken driver.
 5. **Wi-Fi** — link, DHCP lease, DNS answers and live NAT flows.
-6. **Bus** — I2C/SPI transactions and the live state of presets and plugins.
-7. **Logic** and **Scope** — arm a trigger and capture a UART frame or an I2C
+6. **Bus** — I2C/SPI transactions and the live state of presets and bridges.
+7. **Plugins** — scripted Lua/WASM device logs.
+8. **Logic** and **Scope** — arm a trigger and capture a UART frame or an I2C
    transaction.
-8. **Debug**, **Profile**, **Trace** — when you need to stop, count or watch.
+9. **Debug**, **Profile**, **Trace** — when you need to stop, count or watch.
 
 Useful UI flags:
 

@@ -3,9 +3,9 @@
 `rp2350sim` runs unmodified `tinygo build -target=pico2` and stock Pico SDK C
 firmware, including RTOS kernels such as **Zephyr**: a Cortex-M33 interpreter,
 the RP2350 chip peripherals, and models for the boards and external chips
-(ST7789 LCD, W5500/W6300/CH9120 Ethernet, WS2812B, virtual Wi-Fi). A Shirei
-desktop UI adds board selection, live GPIO, a scope, a logic analyzer,
-built-in bus presets, Bus Pirate terminals and live reload.
+(ST7789 LCD, CYW43439 Wi-Fi/BLE, W5500/W6300/CH9120 Ethernet, WS2812B). A
+Shirei desktop UI adds board selection, live GPIO, a scope, a logic analyzer,
+built-in bus presets, scripted plugins, Bus Pirate terminals and live reload.
 
 ![Board picker](images/picker.png)
 
@@ -21,9 +21,9 @@ The desktop UI also runs in the browser as a
 - **RTOS support**: preemptive SVC/PendSV/SysTick exceptions, nested IRQs,
   per-core NVIC/SCB, banked MSP/PSP and lazy/eager floating-point frames.
   Zephyr 4.5 is validated on `rpi_pico2/rp2350a/m33` (hello world,
-  synchronization, philosophers, blinky, kernel context, scheduler API and FPU
-  sharing); the C `rtosctx` fixture covers context switching and critical
-  sections. See the [Zephyr guide](zephyr.md).
+  synchronization, philosophers, blinky, watchdog, mbox, kernel context,
+  scheduler API and FPU sharing); the C `rtosctx` fixture covers context
+  switching and critical sections. See the [Zephyr guide](zephyr.md).
 - **Interactive board controls**: buttons, switches, rotary encoders, ADC pots
   and BOOTSEL declared in `boards.yaml` and scriptable with `--input`.
 - **Debug variables**: every application global and local is shown in a
@@ -68,7 +68,7 @@ The desktop UI also runs in the browser as a
 | [ci.md](ci.md) | running firmware in CI, injecting input, asserting output and signals, capturing artifacts |
 | [tinygo.md](tinygo.md) | installing, building with TinyGo, drop-in Taskfile/Makefile targets, dev loop |
 | [c.md](c.md) | C firmware with the Pico SDK: build, examples, console, current gaps |
-| [ble.md](ble.md) | virtual CYW43 BLE controller: stock Pico W BTstack firmware, GATT peer, pcapng capture |
+| [ble.md](ble.md) | virtual CYW43 BLE controller: stock Pico W BTstack firmware, GATT peer, pcapng capture (see [ble-shim.md](ble-shim.md) for the symbol-hook design) |
 | [zephyr.md](zephyr.md) | Zephyr: SDK install, `rpi_pico2/rp2350a/m33` builds, validated samples and tests |
 | [release.md](release.md) | release archives, GoReleaser, supported platforms |
 
@@ -111,18 +111,21 @@ See [ci.md](ci.md) for the full recipe.
 ## Supported targets at a glance
 
 - **Raspberry Pi Pico 2** (RP2350A) and **RP2350B** (QFN-80, 48 GPIOs), TinyGo
-  and **Pico SDK C**: GPIO, UART, SPI, I2C, PWM, ADC, PIO, USB CDC (TinyGo and
-  TinyUSB), USB-MIDI, audio capture, DMA, timers, multicore, OTP, TRNG/SHA-256,
-  the always-on timer, HSTX/DVI output, a GDB server and optional QSPI PSRAM on
-  QMI CS1. Raw flash images may use the emulator's A/B partition table.
-  See [c.md](c.md) for the C path and its current limits.
+  and **Pico SDK C**: GPIO, UART, SPI, I2C, PWM, ADC, PIO, USB device (CDC for
+  TinyGo and TinyUSB, USB-MIDI, USB HID), audio capture, DMA, timers,
+  multicore, OTP, TRNG/SHA-256, the always-on timer, HSTX/DVI output, a GDB
+  server and optional QSPI PSRAM on QMI CS1. Raw flash images (`-flash`) may
+  use the emulator's `PT25` A/B partition table. See [c.md](c.md) for the C
+  path and its current limits.
 - **RTOS kernels**: Zephyr 4.5 (`rpi_pico2/rp2350a/m33`) and FreeRTOS-style
-  preemptive kernels with SVC/PendSV/SysTick, per-core NVIC and floating-point
-  context switching. See the [Zephyr guide](zephyr.md).
-- **Pico 2 W**: the on-board CYW43439 gSPI radio, firmware download, WLC
-  control, join/events and the DHCP/DNS/NTP/NAT data path are emulated
-  (`-cyw43439`, board `pico2w-cyw`). The legacy `pico2w` board keeps the
-  virtual Wi-Fi netdev; Bluetooth is on the separate `-ble` controller. See
+  preemptive kernels with SVC/PendSV/SysTick, per-core NVIC, MPU enforcement
+  and floating-point context switching. See the [Zephyr guide](zephyr.md).
+- **Pico 2 W & RP2350B-Plus-W**: the on-board CYW43439 gSPI radio, firmware
+  download, WLC control, join/events, virtual AP (DHCP, DNS, NTP, ARP), gVisor
+  NAT data path and shared-bus BLE HCI are emulated (`-cyw43439`, boards
+  `pico2w-cyw`, `plusw`, `pico2w-lcd`). The legacy `pico2w` board keeps the
+  CH9120 virtual Wi-Fi netdev; stock Pico SDK BTstack firmware uses the
+  separate `-ble` symbol-hook controller (`pico2-w-ble`). See
   [boards.md](boards.md).
 - **Pico 2 + PSRAM**: optional 1–16 MiB QSPI device on QMI CS1, with a
   configurable access latency; see [boards.md](boards.md#psram).
@@ -131,8 +134,9 @@ See [ci.md](ci.md) for the full recipe.
   battery ADC and microSD.
 - **Waveshare RP2350-POE-ETH**: W6300 Ethernet on SPI0.
 - **Waveshare RP2350-ETH** (non-PoE): CH9120 UART-to-Ethernet on UART1.
-- Breadboard variants: W5500 on SPI0, ST7789, WS2812B, UART over TCP and
-  remote I2C/SPI devices over Bus Pirate tokens.
+- Breadboard and lab variants: W5500 on SPI0, ST7789, WS2812B, UART over TCP,
+  Bus Pirate I2C/SPI targets, 10 built-in bus presets (`pico2-devicelab`),
+  scripted Lua/WASM devices, and timed sensors (1-Wire, DHT, HC-SR04, GPS, CAN).
 
 ## UI highlights
 
@@ -148,12 +152,14 @@ browser; see the [browser build](wasm.md).
 
 - The CPU is Cortex-M33 (`thumbv8m.main`); stock TinyGo firmware is the
   contract, and stock Pico SDK C images boot through the same vector table. The
-  RP2350 bootrom itself is skipped; a synthetic table answers the SDK's
-  `rom_func_lookup` calls.
-- Time is virtual (150 MHz cycles); the emulator runs faster than real time,
-  so `-seconds` is virtual time and `-wall-timeout` is real time.
+  full RP2350 mask bootrom is not executed; a synthetic table answers the
+  SDK's `rom_func_lookup` calls.
+- Time is virtual (150 MHz cycles); the emulator paces live UI runs to 1× real
+  time (or runs flat out with `--turbo` and in headless mode), so `-seconds` is
+  virtual time and `-wall-timeout` is real time.
 - The headless runner is the automation surface; the UI is a separate module.
-- ELF debug information drives the Debug tab and symbol breakpoints; UF2/raw
-  images fall back to address breakpoints.
+- ELF debug information drives the Debug tab, Profile symbolization and symbol
+  breakpoints; UF2/raw images fall back to address breakpoints and 256-byte PC
+  buckets.
 - The documents here are the user guide; implementation contracts live with
   the code.

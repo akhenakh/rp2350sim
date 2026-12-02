@@ -81,7 +81,8 @@ has no tab.
 | `battery` | Sensors | resistor-divider battery ADC |
 | `sd` | Sensors | microSD over SPI |
 | `ethernet` | Ethernet | W5500, W6300 or CH9120 |
-| `wifi` | Wi-Fi | virtual serial netdev |
+| `wifi` | Wi-Fi | CYW43439 gSPI radio (Wi-Fi + BLE) or CH9120 virtual serial netdev |
+| `ble` | BLE | virtual CYW43 BLE controller (symbol hooks for BTstack) |
 | `ws2812` | LEDs | WS2812B pin decoder |
 | `audio` | Audio | I2S, PDM or PWM input |
 | `midi` | MIDI | USB or UART MIDI |
@@ -89,16 +90,20 @@ has no tab.
 | `serial` | Console | UART TCP bridge |
 | `i2c_tcp` / `spi_tcp` | Bus | Bus Pirate token bridge |
 | `i2c_presets` / `spi_presets` | Bus | built-in device models |
-| `i2c_plugins` / `spi_plugins` | Bus | Lua or WASM device files |
-| `serial_plugins` | Console | Lua or WASM UART device files |
-| `onewire` | Board | Timed 1-Wire devices (DS18B20) |
-| `dht` | Board | Timed DHT11/DHT22 sensors |
-| `ultrasonic` | Board | Timed HC-SR04 sensors |
-| `gps` | Board / Console | NMEA 0183 source on a UART |
-| `can` | Board / Console | MCP2515 CAN controller and peer |
+| `i2c_plugins` / `spi_plugins` | Plugins | Lua or WASM device files |
+| `serial_plugins` | Plugins + UART | Lua or WASM UART device files |
+| `onewire` | Bus (Device logs) | Timed 1-Wire devices (DS18B20) |
+| `dht` | Bus (Device logs) | Timed DHT11/DHT22 sensors |
+| `ultrasonic` | Bus (Device logs) | Timed HC-SR04 sensors |
+| `gps` | GPS | NMEA 0183 source on a UART |
+| `can` | CAN | MCP2515 CAN controller and peer |
 | `otp` | OTP | pre-burnt fuses and optional persistence |
 
-The Board, Scope, Logic, OTP, Debug, Profile and Console tabs always exist.
+The **Board**, **Scope**, **Logic**, **OTP**, **Debug**, **Profile**, **Trace**,
+**Bus** and **Console** tabs always exist. **HID** appears once the firmware
+enumerates a HID interface, **UART** appears when a UART plugin, logic-analyzer
+UART, or UART traffic is active, and **BOOTSEL** appears when BOOTSEL is held
+or no firmware is loaded.
 
 ## `lcd`
 
@@ -249,14 +254,14 @@ use the same controller.
 
 ## `wifi`
 
-The CYW43439 gSPI radio (`kind: cyw43439`) or the CH9120 UART netdev
-(`kind: ch9120`, default). The CYW43439 is modelled at its host pins, so the stock
-`soypat/cyw43439` driver runs; the CH9120 uses the host-backed serial protocol
-and gives TinyGo `net` socket offload.
+The CH9120 UART netdev (`kind: ch9120`, default when omitted) or the on-board
+CYW43439 gSPI radio (`kind: cyw43439`). The CYW43439 is modelled at its host
+pins, so the stock `soypat/cyw43439` driver runs; the CH9120 uses the
+host-backed serial protocol and gives TinyGo `net` socket offload.
 
 | field | type | default | meaning |
 |---|---|---|---|
-| `kind` | string | `ch9120` | `cyw43439` or `ch9120` |
+| `kind` | string | `ch9120` | `ch9120` or `cyw43439` |
 | `reg_on` | GPIO | required for cyw43439 | CYW43439 `WL_REG_ON` |
 | `data` | GPIO | required for cyw43439 | CYW43439 `WL_D` |
 | `cs` | GPIO | required for cyw43439 | CYW43439 `WL_CS` |
@@ -311,8 +316,11 @@ wifi:
 
 ## `ble`
 
-Attaches the virtual CYW43 BLE controller. The firmware must be an ELF with a
-symbol table; the emulator binds the CYW43 HCI symbols by name.
+Attaches the virtual CYW43 BLE controller (symbol-hook transport for Pico SDK
+BTstack ELFs). The firmware must be an ELF with a symbol table; the emulator
+binds the CYW43 HCI symbols by name. Cannot be combined with
+`wifi: {kind: cyw43439}`, which already includes its own shared-bus BLE
+controller.
 
 | field | type | default | meaning |
 |---|---|---|---|
@@ -387,7 +395,7 @@ QSPI PSRAM on QMI chip select 1.
 | field | type | default | meaning |
 |---|---|---|---|
 | `size_mb` | 1, 2, 4, 8, 16 | required | device size |
-| `cs` | GPIO | required | QMI chip select |
+| `cs` | GPIO (0–47) | required | QMI chip select |
 | `latency` | int | `0` | extra cycles charged per access |
 
 ```yaml
@@ -540,16 +548,16 @@ Built-in presets:
 
 | name | kind | addresses | state shown in the Bus tab |
 |---|---|---|---|
-| `bme280` | I2C | `0x76`, `0x77` | calibration sample |
-| `mpu6050` | I2C | `0x68`, `0x69` | WHO_AM_I and axes |
-| `ssd1306` | I2C | `0x3c`, `0x3d` | GDDRAM |
-| `at24cx` | I2C | `0x50`–`0x57` | hex around the pointer, write cycle |
-| `mcp23017` | I2C | `0x20`–`0x27` | port inputs/outputs, INTF, input toggles |
-| `pca9685` | I2C | `0x40`–`0x4f` | frequency, 16 pulse widths |
-| `sht4x` | I2C | `0x44`, `0x45` | temperature, humidity, measurement window |
-| `ds3231` | I2C | `0x68` | time, flags, SQW, alarm count |
-| `w25q16` | SPI | any CS | JEDEC ID |
-| `mcp3008` | SPI | any CS | channel voltages and counts |
+| `bme280` | I2C | `0x76`, `0x77` | — |
+| `mpu6050` | I2C | `0x68`, `0x69` | — |
+| `ssd1306` | I2C | `0x3c`, `0x3d` | — |
+| `at24cx` | I2C | `0x50`–`0x57` | size, pointer, writes, hex around pointer |
+| `mcp23017` | I2C | `0x20`–`0x27` | port inputs/outputs/dir, INTF, IOCON, IRQs, input toggles |
+| `pca9685` | I2C | `0x40`–`0x4f` | frequency, prescale, sleep/awake, 16 pulse widths |
+| `sht4x` | I2C | `0x44`, `0x45` | temperature, humidity, measurements, heater/window |
+| `ds3231` | I2C | `0x68` | UTC time, control/status, SQW/INT, alarm count |
+| `w25q16` | SPI | any CS | — |
+| `mcp3008` | SPI | any CS | VREF, sample count, 8 channel voltages and counts |
 
 `at24cx` accepts `file` to persist the array across runs; `wr_ms` selects the
 write-cycle time (the default 2 ms matches the TinyGo driver's wait, the
@@ -753,12 +761,16 @@ or when any of these conflicts exist:
 - **SPI** bus must be 0 or 1. Two devices may share a bus only with different
   chip selects; one GPIO cannot be a chip select on both controllers.
 - **I2C** must be a 7-bit address (0x08–0x77) and unique per bus across touch,
-  IMU, TCP bridges and presets. The bus must be 0 or 1.
-- **UART** must be 0 or 1. The CH9120 and virtual Wi-Fi claim their UART.
+  IMU, TCP bridges, presets and plugins. The bus must be 0 or 1.
+- **UART** must be 0 or 1. CH9120, virtual Wi-Fi, GPS and `serial_plugins` each
+  claim their UART exclusively.
+- **Wi-Fi and BLE**: a board cannot declare both `wifi: {kind: cyw43439}` and
+  `ble:` (the CYW43439 gSPI device already models shared-bus BLE).
 - **Touch geometry** must match the LCD's native geometry after rotation.
 - **Audio** pins must be distinct and must not be another device pin; `bits`
   is 1–32, `rate` and `decimation` are positive (defaults 48000 and 64).
-- **PSRAM** `size_mb` must be 1, 2, 4, 8 or 16; `latency` cannot be negative.
+- **PSRAM** `size_mb` must be 1, 2, 4, 8 or 16; `cs` must be `0..47`;
+  `latency` cannot be negative.
 - **Scope** pins must be unique and inside the package; at most 16.
 - **Inputs** need unique ids and non-conflicting pins. ADC pins are the
   loader's 26–29 range. There is at most one `bootsel`; the id is reserved when

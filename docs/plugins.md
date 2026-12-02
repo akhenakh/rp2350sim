@@ -24,7 +24,7 @@ I2C0, the Lua W25Q16 on SPI CS GP17 and the compiled WASM flash on CS GP21:
 ```sh
 task ui:plugins
 # or
-rp2350sim-ui --board pico2-plugins --tab bus build/presets.elf
+rp2350sim-ui --board pico2-plugins --tab plugins build/presets.elf
 # browser demo, with the firmware and plugins served by URL
 task wasm:plugins
 ```
@@ -261,26 +261,22 @@ subset provided by the host bridge.
 
 ## Limits and sandbox
 
-Desktop plugin calls have a per-call deadline and a memory cap; a script that
-loops forever is stopped, marked failed and reported in the Plugins tab. The
-browser's native WebAssembly engine cannot preempt a synchronous call, so the
-same budget is not available there. Lua exposes only the base, table, string,
-math, utf8 and coroutine libraries; `os`, `io` and `debug` are absent, and
-`dofile`/`loadfile` are removed. `clock()` and `time()` follow virtual time.
-UART `pins` on a board restrict `gpio_read`/`gpio_write`; the CLI plugin form
-leaves GPIO unrestricted for command-line experiments.
-
-## Limits
-
-- Plugins are trusted local files. Desktop calls have a deadline and a memory
-  cap, but they still run in the emulator's process and are not a security
-  boundary; the browser cannot preempt a synchronous call. Lua libraries are
-  restricted and WASM has no filesystem or network imports.
+- Plugins are trusted local files. Desktop calls have a per-call deadline and a
+  memory cap; a script that loops forever is stopped, marked failed and
+  reported in the Plugins tab. They still run in the emulator's process and are
+  not a security boundary. The browser's native WebAssembly engine cannot
+  preempt a synchronous call, so the same budget is not available there.
+- Lua exposes only the base, table, string, math, utf8 and coroutine libraries;
+  `os`, `io` and `debug` are absent, and `dofile`/`loadfile` are removed.
+  `clock()` and `time()` follow virtual time. WASM has no filesystem or network
+  imports.
+- UART `pins` on a board restrict `gpio_read`/`gpio_write`; the CLI plugin form
+  leaves GPIO unrestricted for command-line experiments.
 - Desktop and headless runs use wazero's compiler; the browser uses the native
   WebAssembly engine with JavaScript/Go host imports. A browser still pays the
   JS/Go boundary on each callback, so use compiled WASM for hot SPI paths.
-- Plan on a reset to re-create plugin state; plugins are attached when the
-  chip is built. Board YAML changes require a reload.
+- Plan on a reset to re-create plugin state; plugins are attached when the chip
+  is built. Board YAML changes require a reload.
 - The ABI is versioned (`plugin_abi_version` = 1). An unsupported version or
   missing export is a load error, not a silent default.
 - The browser path needs native WebAssembly exception handling for the Lua

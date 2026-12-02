@@ -36,15 +36,17 @@ in [peripherals.md](peripherals.md#bus-pirate-i2c-and-spi-targets) and
 Common devices are also built in and need no script at all:
 
 ```sh
-rp2350sim -fw build/blinky.elf -seconds 2 \
+rp2350sim -fw build/presets.elf -seconds 2 \
   -i2c-preset 0:bme280@0x76 -i2c-preset 0:ssd1306@0x3c \
-  -spi-preset 0:w25q16@17
+  -i2c-preset 0:mpu6050@0x68 -spi-preset 0:w25q16@17
 ```
 
-`bme280`, `ssd1306` and `mpu6050` are I2C targets; `w25q16` is a 2 MiB SPI NOR
-flash. `-list-presets` prints the registry. The same models are selectable in
-`boards.yaml` with `i2c_presets`/`spi_presets`, for example the
-`pico2-presets` board. `firmware/presets` probes all four (`task run:presets`).
+Built-in I2C presets include `bme280`, `ssd1306`, `mpu6050`, `at24cx`,
+`mcp23017`, `pca9685`, `sht4x` and `ds3231`; SPI presets include `w25q16` and
+`mcp3008`. `-list-presets` prints the full registry. The same models are
+selectable in `boards.yaml` with `i2c_presets`/`spi_presets`, for example the
+`pico2-presets` and `pico2-devicelab` boards (`task run:presets`,
+`task run:devicelab`).
 
 For a scripted or headless session, `--bus-connect` attaches the terminal to
 every listener and `--bus-answer kind=TOKENS` queues the device responses:

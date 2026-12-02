@@ -13,16 +13,17 @@ commands and UI steps; the register-level wiring lives in
 | Peripheral | Headless runner | UI board key / tab | Reference firmware |
 |---|---|---|---|
 | GPIO, PWM, ADC | `-trace-pins`, `-logic-pins` | Board, Scope | `blinky`, `pico-examples` |
-| UART0/1 | console, `-serial-tcp`, `-logic-uart` | `serial`, Console, Logic | `uart`, `serialbridge` |
+| Board controls (inputs) | `inputs` in `-boards` YAML | `inputs`, Board | `firmware/c/inputs` |
+| UART0/1 | console, `-serial-tcp`, `-logic-uart` | `serial`, Console, Logic, UART | `uart`, `serialbridge` |
 | SPI0/1 | `-logic-spi` | Logic | `protocols` |
 | I2C0/1 | `-i2c-tcp`, `-i2c-preset`, `-logic-i2c` | `i2c_tcp` / `i2c_presets`, Bus, Logic | `busmaster`, `presets` |
 | PIO | `-logic-pins`, `-continue-after-halt` | Logic, Scope | `piotest`, `ws2812` |
 | USB CDC (TinyGo, TinyUSB) | `-input`, `-stdin`, `-expect` | Console | `echo`, `firmware/c/usbhello` |
 | USB-MIDI / UART MIDI | `-usb-midi`, `-midi-uart`, `-midi-udp` | `midi`, MIDI | `midi` |
-| USB HID (keyboard/mouse/gamepad) | `-usb-hid`, `-hid-out` | `hid` | `hid`, `hidgamepad` |
+| USB HID (keyboard/mouse/gamepad) | `-usb-hid`, `-hid-out` | `hid` (auto-appears) | `hid`, `hidgamepad` |
 | Audio (I2S/PDM/PWM) | `-audio-*`, `-audio-out` | `audio`, Audio | `audio` |
 | HSTX / DVI | `-dvi-png` | `hstx`, DVI | pico-examples DVI |
-| RP2350B QFN-80 | `-rp2350b` | `package: qfn80` | `pico-examples` |
+| RP2350B QFN-80 | `-rp2350b` | `package: qfn80` | `pico-examples`, `plusw` |
 | TRNG / SHA-256 | no user flag | no tab | pico-examples `rand`, `sha256` |
 | POWMAN AON timer | no user flag | no tab | `firmware/c/aontimer` |
 | GDB remote | `-gdb ADDR` | Debug, toolbar GDB | any ELF |
@@ -35,29 +36,32 @@ commands and UI steps; the register-level wiring lives in
 | W5500 Ethernet | `-eth` | `ethernet: w5500`, Ethernet | `w5500` |
 | W6300 Ethernet | `-w6300` | `ethernet: w6300`, Ethernet | `w6300` |
 | CH9120 Ethernet | `-ch9120` | `ethernet: ch9120`, Ethernet | `ch9120` |
-| Virtual Wi-Fi | `-ch9120` or `-cyw43439` | `wifi`, Wi-Fi | `wifi`, `pico2wnet` |
+| CYW43439 Wi-Fi + BLE | `-cyw43439` | `wifi: {kind: cyw43439}`, Wi-Fi | `pico2w`, `pico2wnet`, `pico2wble`, `plusw`, `wificlock` |
+| Virtual Wi-Fi (legacy CH9120) | `-ch9120` transport | `wifi`, Wi-Fi | `wifi` |
+| BLE (BTstack symbol hooks) | `-ble` | `ble`, BLE | `firmware/c/ble` |
 | WS2812B strip | `-ws2812 GPIO` | `ws2812`, LEDs | `ws2812` |
 | QSPI PSRAM | `-psram 8 -psram-latency 6` | `psram`, Board status | `firmware/c/psram` |
 | OTP fuses | `-otp`, `-otp-dump` | OTP | `firmware/c/otp` |
 | Flash / OTA, A/B slots | `-flash`, `-flash-out` | `--flash`, Board banner | `firmware/c/ota` |
 | Logic analyzer | `-logic-*` | Logic | `protocols` |
-| Oscilloscope | power trace + `pincheck` | Scope | `pico2-analog` |
+| Oscilloscope | pin trace + `pincheck` | Scope | `pico2-analog` |
 | Bus Pirate target | `-i2c-tcp`, `-spi-tcp` | `i2c_tcp` / `spi_tcp`, Bus | `busmaster`, `busdevice` |
 | Built-in bus presets | `-i2c-preset`, `-spi-preset`, `-list-presets` | `i2c_presets` / `spi_presets`, Bus | `presets` |
 | Scripted I2C/SPI/UART devices | `-i2c-plugin`, `-spi-plugin`, `-uart-plugin` | `i2c_plugins` / `spi_plugins` / `serial_plugins`, Plugins and UART | `plugins/examples` |
-| 1-Wire DS18B20 | `-onewire PIN[:C]` | `onewire`, Board | `onewire` |
-| DHT11/DHT22 | `-dht PIN[:KIND[:HUM[:TEMP]]]` | `dht`, Board | `dht` |
-| HC-SR04 ultrasonic | `-ultrasonic TRIG:ECHO[:CM]` | `ultrasonic`, Board | `ultrasonic` |
-| GPS / NMEA 0183 | `-gps UART[:LAT:LON]` | `gps`, Board and Console | `gps` |
-| CAN 2.0B / MCP2515 | `-can CS[:INT[:PEER_ID]]` | `can`, Board and Console | `can` |
-| ITM / DWT trace | `-itm` | Trace / CLI trace | `firmware/c/itmdemo` |
-| Sensor lab dashboard | all of the above | LCD, Scope, GPS, CAN, Trace | `lab` |
+| 1-Wire DS18B20 | `-onewire PIN[:C]` | `onewire`, Bus (Device logs) | `onewire` |
+| DHT11/DHT22 | `-dht PIN[:KIND[:HUM[:TEMP]]]` | `dht`, Bus (Device logs) | `dht` |
+| HC-SR04 ultrasonic | `-ultrasonic TRIG:ECHO[:CM]` | `ultrasonic`, Bus (Device logs) | `ultrasonic` |
+| GPS / NMEA 0183 | `-gps UART[:LAT:LON]` | `gps`, GPS | `gps` |
+| CAN 2.0B / MCP2515 | `-can CS[:INT[:PEER_ID]]` | `can`, CAN | `can` |
+| ITM / DWT trace | `-itm` | Trace | `firmware/c/itmdemo`, `itm` |
+| Sensor lab dashboard | all of the above | LCD, Scope, Bus, GPS, CAN, Trace | `lab` |
 
 Build the demo firmware once with:
 
 ```sh
 task firmware:blinky firmware:lcd firmware:touchlcd firmware:piotest \
   firmware:ws2812 firmware:w5500 firmware:w6300 firmware:ch9120 firmware:wifi \
+  firmware:pico2w firmware:pico2wnet firmware:pico2wble firmware:wificlock \
   firmware:protocols firmware:serialbridge firmware:busmaster firmware:busdevice \
   firmware:presets firmware:cores firmware:assigncore firmware:sdcard \
   firmware:audio firmware:midi
@@ -77,11 +81,13 @@ pincheck -pin 25 -freq 2 -min-edges 4 blink.txt
 PWM is a GPIO with a hardware duty cycle: `task run:blinky` checks the LED,
 and the pinned pico-examples PWM test uses the same `pincheck` mechanism for
 frequency and duty cycle. ADC inputs are GP26–GP29 on RP2350A and GP40–GP47 on
-RP2350B, with temperature on channel 4 or 8 respectively. On the Touch-LCD-2 the
-battery divider is on GP28/ADC2.
+RP2350B, with the on-die temperature sensor on channel 4 or 8 respectively.
+Conversions are paced (96 ADC clocks scaled by `DIV`) with an 8-entry FIFO,
+`START_ONCE`/`START_MANY`, round-robin `AINSEL`, `DREQ_ADC` (48) and IRQ 35.
+On the Touch-LCD-2 the battery divider is on GP28/ADC2.
 
 **UI.** The **Board** tab shows the live GPIO view (function, direction,
-level) as uniform fixed-width Cards. The **Scope** pin picker offers every GPIO
+level) as uniform fixed-width cards. The **Scope** pin picker offers every GPIO
 (GP0–GP47; RP2350A packages bond GP0–29), uses width-aware rows so all pins fit
 inside the window, and supports 1 MHz sampling with up to eight channels. The
 `pico2-analog` board drives a 1 kHz sine on GP26 so the scope and the ADC have
@@ -91,7 +97,7 @@ The **Board** tab can also host virtual controls declared in `boards.yaml`:
 pushbuttons, slide switches, rotary encoders, ADC pots/sliders and BOOTSEL.
 `task ui:inputs` opens the `pico2-inputs` demo; see [ui.md](ui.md#board-inputs).
 
-Reference boards: `pico2`, `pico2-analog`, `pico2-inputs`. Tasks:
+Reference boards: `pico2`, `pico2-analog`, `pico2-adc`, `pico2-inputs`. Tasks:
 `task run:blinky`, `task ui:scope`, `task ui:inputs`.
 
 ## UART
@@ -118,8 +124,9 @@ for request/response framing; see [device plugins](plugins.md).
 
 **UI.** Add a `serial` entry to a board and connect with `nc`; the assigned
 address is listed in the **Console** tab and stays stable across firmware
-resets. The **Logic** tab decodes UART frames with the board's
-`logic.uart` pins. Reference board: `pico2-serial`; task: `task ui:serial`.
+resets. The **Logic** tab decodes UART frames with the board's `logic.uart`
+pins, and the **UART** tab logs raw TX/RX byte streams. Reference board:
+`pico2-serial`; task: `task ui:serial`.
 
 ## SPI and I2C buses
 
@@ -142,10 +149,10 @@ the [Bus Pirate bridges](#bus-pirate-i2c-and-spi-targets), or attach a Lua/WASM
 
 **UI.** The **Logic** tab synthesises waveforms from the controller models
 (no pin-rate sampling needed) and falls back to pin decoding for PIO or
-bit-banged traffic. The **Bus** tab is the device side of the bridge. Devices
-may share an I2C bus when their addresses differ, and an SPI bus when their
-chip selects differ; a duplicate address or `bus`/`cs` pair is rejected when
-the board loads.
+bit-banged traffic. The **Bus** tab shows board devices, device logs,
+built-in presets and Bus Pirate terminals. Devices may share an I2C bus when
+their addresses differ, and an SPI bus when their chip selects differ; a
+duplicate address or `bus`/`cs` pair is rejected when the board loads.
 
 Reference boards: `pico2-analog`, `pico2-bus`. Task: `task ui:logic`.
 
@@ -212,8 +219,8 @@ panel coordinates.
 
 ![LCD tab on the RP2350-GEEK board](images/lcd.png)
 
-Reference boards: `geek`, `pico2-lcd`, `touch-lcd2`. Tasks: `task lcd`,
-`task ui:lcd`, `task ui:touchlcd`.
+Reference boards: `geek`, `pico2-lcd`, `touch-lcd2`, `pico2w-lcd`. Tasks:
+`task lcd`, `task ui:lcd`, `task ui:touchlcd`.
 
 ## Touch, IMU and battery
 
@@ -326,24 +333,34 @@ socket with the reachable host address, and a live device log.
 Reference boards: `pico2-w5500`, `poe-eth`, `rp2350-eth`. Tasks:
 `task run:w5500`, `task run:w6300`, `task run:ch9120`.
 
-## Virtual Wi-Fi (Pico 2 W)
+## Pico 2 W: CYW43439 Wi-Fi, BLE and legacy virtual Wi-Fi
 
-`pico2w-cyw` attaches the on-board CYW43439 over gSPI: the stock
-`soypat/cyw43439` driver downloads firmware and runs WLC ioctls against the
-model, and DHCP/DNS/TCP go through the gVisor NAT. The legacy `pico2w` board
-keeps the CH9120 UART netdev (`drivers/ch9120.NetDevice` plus
-`netdev.UseNetdev`). `pico2-w-ble` adds the virtual CYW43 BLE controller on
-the HCI symbol hooks; see [ble.md](ble.md).
+There are three radio paths depending on the driver your firmware uses:
 
-**Headless.** `firmware/wifi` uses the CH9120 transport:
+1. **CYW43439 gSPI (`-cyw43439`, boards `pico2w-cyw`, `plusw`,
+   `pico2w-lcd`).** The stock `soypat/cyw43439` driver downloads firmware and
+   runs WLC ioctls against the model; join/events, the virtual AP (DHCP, DNS,
+   NTP, ARP) and the gVisor NAT data path run on top. `firmware/pico2wnet`
+   validates DHCP, DNS and TCP.
+2. **Virtual BLE symbol hooks (`-ble`, board `pico2-w-ble`).** Runs stock Pico
+   SDK BTstack BLE firmware against the virtual controller and its scripted
+   Environmental Sensing peer. The C SDK's PIO/DMA gSPI Wi-Fi transport is not
+   modelled. See [ble.md](ble.md).
+3. **Legacy virtual Wi-Fi netdev (`-ch9120`, board `pico2w`).** Attaches a
+   host-backed serial netdev over CH9120 for TinyGo `netdev.UseNetdev` demos
+   (`firmware/wifi`):
 
-```sh
-build/ethhost &
-rp2350sim -fw build/wifi.elf -seconds 3 -ch9120
-```
+   ```sh
+   build/ethhost &
+   rp2350sim -fw build/wifi.elf -seconds 3 -ch9120
+   ```
 
-**UI.** `pico2w-cyw` and `pico2w` show the socket state under **Wi-Fi**; the
-firmware prints `wifi echo: hello wifi`.
+**Headless.** `task run:pico2wnet` and `task run:pico2wble` exercise the
+CYW43439 Wi-Fi and BLE shared-bus paths.
+
+**UI.** `pico2w-cyw` and `pico2w` show the socket state under **Wi-Fi**;
+`pico2-w-ble` shows the controller under **BLE**. The CH9120 firmware prints
+`wifi echo: hello wifi`.
 
 ![Wi-Fi tab](images/wifi.png)
 
@@ -651,7 +668,10 @@ and `tools/pincheck` for frequency/duty measurements.
 The UI **Scope** has up to eight channels, each with its own colour, 1 MHz
 sampling and a ~16 ms window. Any GPIO 0–47 can be added (RP2350A packages
 only bond 0–29). The legend shows the latest voltage and live
-frequency/duty/period readouts via the same edge measurement as `pincheck`.
+frequency/duty/period readouts via the same edge measurement as `pincheck`. A
+per-channel **10–90** toggle reports the 10–90% rise and 90–10% fall times from
+the analog samples, or `rise/fall n/a` when an edge is too fast to contain both
+thresholds.
 **Trigger** supports Off/Rise/Fall/High/Low on a chosen GPIO; the trigger pin
 is added to the channels if it is not already selected. A match freezes the
 window with a quarter of post-trigger data and marks the trigger instant.

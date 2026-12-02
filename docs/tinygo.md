@@ -41,9 +41,12 @@ A `.uf2` straight from a release also works:
 rp2350sim -fw firmware.uf2 -seconds 3
 ```
 
-Pico 2 W firmware is built with the same `pico2` target in this emulator; the
-board's virtual Wi-Fi is provided by the emulator, not by TinyGo's radio
-support. See [boards.md](boards.md).
+Pico 2 W firmware uses TinyGo's stock `pico2` target. The emulator, not
+TinyGo's radio support, provides the network stack: `pico2w` keeps the CH9120
+netdev, `pico2wnet` runs the stock `soypat/cyw43439` driver against the CYW43439
+gSPI model (`-cyw43439`), and `pico2wble` uses its Bluetooth shared-memory ring.
+For the RP2350B-Plus-W pins (`plusw`) build with `-target=pico-plus2`. See
+[boards.md](boards.md) and [ble.md](ble.md).
 
 ## Drop-in Taskfile
 
@@ -107,7 +110,8 @@ rp2350sim -fw build/firmware.elf -seconds 5 -trace-pins 25
 ```
 
 The desktop UI has **Open…** and **Load** buttons; pick the freshly built ELF
-after each rebuild. See [ui.md](ui.md).
+after each rebuild, or pass `--watch` to reload it automatically when the file
+changes. See [ui.md](ui.md).
 
 ## Headless UI snapshots
 

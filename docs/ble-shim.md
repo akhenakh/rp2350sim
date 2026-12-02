@@ -1,16 +1,17 @@
-# BLE controller shim — design spike (M0)
+# BLE controller shim — architecture and symbol-hook notes
 
-Status: **M1–M3 implemented, plus the M5 HCI log and BLE tab.** The virtual
-controller, CYW43 symbol binding, temperature peer, CLI flow, pcapng capture
-and `pico2-w-ble` UI board are in place. The Wi-Fi side has a real gSPI model
-(`internal/devices/cyw43439`, see [boards.md](boards.md)), and its Bluetooth
-shared-memory ring now carries HCI for the TinyGo `soypat/cyw43439` driver
-(`firmware/pico2wble`). The stock Pico SDK BTstack firmware still uses these
-symbol hooks because its own PIO/DMA gSPI driver is not modelled. M4
-(pairing/bonding/multiple connections) and M6's RF/PHY realism remain open.
+Status: **implemented.** The virtual controller (`internal/devices/ble`), CYW43
+symbol binding, scripted GATT temperature peer, CLI flags, pcapng capture and
+`pico2-w-ble` UI board are in place. On the gSPI side,
+`internal/devices/cyw43439` models the radio at its pins (see
+[boards.md](boards.md)) and its Bluetooth shared-memory ring carries HCI for
+the TinyGo `soypat/cyw43439` driver (`firmware/pico2wble`). The stock Pico SDK
+BTstack firmware still uses the symbol hooks documented here because the C
+SDK's own PIO/DMA gSPI driver is not modelled. Multi-connection SM/bonding and
+RF/PHY timing remain out of scope.
 
-This page records the seam, the exact symbols to bind and the HCI subset the
-controller implements.
+This page records the symbol-hook seam, the exact symbols bound, and the HCI
+subset the controller implements.
 
 ## Scope
 
@@ -21,23 +22,20 @@ boundary: advertising, scanning, initiating, connection events and supervision.
 | Layer | Owner |
 |---|---|
 | App, GATT/ATT, SM, L2CAP | firmware (stock btstack) |
-| HCI transport | firmware, plus the emulator's bus hooks |
-| Link layer | `internal/devices/ble` (new) |
+| HCI transport | firmware, plus the emulator's bus hooks (or gSPI shared ring for TinyGo) |
+| Link layer | `internal/devices/ble` |
 | PHY, 2.4 GHz timing, whitening, CRC, hopping | not modelled |
 
-**Non-goals for v1:** BR/EDR Classic, mesh, LE Audio/isochronous, 2M/Coded PHY
-timing, Wi-Fi coexistence and RF capture. `pico2_w` still has no radio; the
-existing virtual Wi-Fi is a CH9120 UART netdev, not a CYW43439.
+**Non-goals:** BR/EDR Classic, mesh, LE Audio/isochronous, 2M/Coded PHY timing,
+Wi-Fi coexistence, pairing/bonding, and RF capture.
 
 ## Seam decision
 
-**Use symbol hooks at the CYW43 low-level bus boundary (option A), not at the
-`cyw43_bluetooth_hci_*` wrappers.** A paravirtual MMIO transport (option B)
-stays as the wasm/CI fallback. The Wi-Fi side has a real gSPI model
-(`internal/devices/cyw43439`), and BLE is now carried over its shared-memory
-ring for the TinyGo `soypat/cyw43439` driver. The symbol hooks remain for the
-stock Pico SDK BTstack firmware because the C SDK's PIO/DMA gSPI driver is not
-modelled.
+**Use symbol hooks at the CYW43 low-level bus boundary, not at the
+`cyw43_bluetooth_hci_*` wrappers.** For TinyGo (`soypat/cyw43439`), Bluetooth
+HCI shares the real gSPI backplane rings (`internal/devices/cyw43439/bt.go`).
+The symbol hooks remain for the stock Pico SDK BTstack firmware because the C
+SDK's PIO/DMA gSPI driver is not modelled.
 
 The stock Pico W example calls `cyw43_arch_init()` before `btstack_main()`.
 That path is:
@@ -71,7 +69,8 @@ stock driver uses.
 
 Verified against pico-sdk 2.3.1 (`/usr/share/pico-sdk`) and its bundled
 btstack 1.6.2. All of these are non-static, cross-translation-unit symbols, so
-they survive `-O2` but not LTO.
+they survive `-O2` but not LTO. `cyw43_gpio_set` is optional; the rest are
+required.
 
 | Symbol | Signature | Emulator behaviour |
 |---|---|---|
@@ -83,7 +82,7 @@ they survive `-O2` but not LTO.
 | `cyw43_btbus_read` | `int(uint8_t *, uint32_t, uint32_t *)` | fill header + HCI event, set `*size` |
 | `cyw43_ll_bt_has_work` | `bool(cyw43_ll_t *)` | true when an HCI event is queued |
 | `cyw43_ll_has_work` | `bool(cyw43_ll_t *)` | false; no Wi-Fi backplane traffic |
-| `cyw43_gpio_set` | `int(cyw43_t *, int, bool)` | record the LED, no bus access |
+| `cyw43_gpio_set` | `int(cyw43_t *, int, bool)` | return 0 (no-op) |
 
 Sources:
 
@@ -106,131 +105,71 @@ read:  buf[3] HCI packet type, buf[4..] HCI event; *size includes 4
 
 ## Symbol-hook binding
 
-The existing `romStub`/`addHook` machinery only dispatches synthetic bootrom
-addresses (`internal/rp2350/bootrom.go`), so it is not reused directly. A new,
-small hook registry in `internal/rp2350` is enough:
+`Chip.InstallSymbolHook` in `internal/rp2350/symbolhook.go` registers handlers
+by entry address. `Chip.stepCore` checks `c.symbolHooks` before fetching,
+calls the handler with the CPU at the function entry, and returns to
+`LR &^ 1`. Handlers read arguments from `R0`–`R3`, write `R0`, and leave
+`R4`–`R11` untouched.
 
-```go
-// InstallSymbolHook traps the function entry at addr. fn reads arguments from
-// R0-R3 and returns with R0 set; the caller's LR is restored as the PC.
-func (c *Chip) InstallSymbolHook(addr uint32, fn func(*m33.CPU)) bool
-```
-
-`Chip.stepCore` already checks the bootrom before fetching. Add the symbol
-check next to it, before the instruction fetch, and call the handler with the
-CPU at the function entry. The handler sets `R0` and `PC = LR &^ 1`; it must
-not touch `R4-R11`. All hookable functions here take at most three register
-arguments, so no stack-argument handling is needed.
-
-Binding happens after the image is loaded, where both front ends already have
-`*debug.Info`:
-
-```go
-for _, name := range []string{
-    "cyw43_ll_bus_init", "cyw43_ll_bus_sleep", "cyw43_btbus_init",
-    "cyw43_btbus_write", "cyw43_btbus_read", "cyw43_ll_bt_has_work",
-    "cyw43_ll_has_work", "cyw43_gpio_set",
-} {
-    addr, ok := info.Resolve(name)
-    if !ok {
-        return fmt.Errorf("ble: %s missing from the ELF (LTO or a different SDK?)", name)
-    }
-    chip.InstallSymbolHook(addr, hooks[name])
-}
-```
-
-Missing symbols must fail loudly. A silent fallback would either hang in the
-real driver or advertise a controller that never responds. Version-gate the
-binding on the SDK/btstack pair and log the resolved addresses.
+`ble.BindCYW43` (`internal/devices/ble/cyw43.go`) resolves every symbol from
+`*debug.Info` after the ELF is loaded and fails loudly if any required symbol
+is missing (for example due to LTO or a stripped image), preventing a hang in
+the real bus path.
 
 ## Event delivery
 
 `cyw43_poll_func` runs from the HOST_WAKE falling-edge IRQ and calls
 `cyw43_bluetooth_hci_process` only when `cyw43_ll_bt_has_work` is true. The BLE
-model therefore drives the board's HOST_WAKE pin low when an HCI event is
-queued, then releases it; the firmware's existing GPIO IRQ does the rest. No
-firmware polling timer and no per-cycle hook are needed.
+model drives the board's HOST_WAKE pin low while an HCI event is queued and
+releases it once the queue drains; the firmware's existing GPIO IRQ does the
+rest without a polling timer or per-cycle hook.
 
 `cyw43_ll_has_work` is forced false so the same poll cannot enter the Wi-Fi
 backplane path. `cyw43_ll_bt_has_work` is answered from the event queue.
 
-BLE timers (advertising interval, connection interval, supervision timeout)
-use `chip.AddDeadline`, never `AddPeriodicHook` for edge events. The controller
-deadline is the earliest of those events; an idle fast-forward can therefore
-land exactly on it.
+BLE timers (scan interval, connection complete, update, remote features,
+disconnect, GATT notifications) use `chip.AddDeadline`, so an idle fast-forward
+lands directly on the next scheduled event.
 
-## HCI subset for the first controller
+## Implemented HCI subset
 
-M1 implements pure-Go codecs and table-driven tests first. The boot sequence
-below is derived from btstack 1.6.2 `src/hci.c` (the `HCI_STATE_INITIALIZING`
-path); M2 captures the exact sequence from a real ELF and records it here.
-
-| Command | Opcode | First reply |
+| Command | Opcode | Reply |
 |---|---|---|
 | HCI Reset | `0x0C03` | Command Complete, status 0 |
-| Read Local Version Information | `0x1001` | HCI version, CYW43-style manufacturer |
+| Read Local Version Information | `0x1001` | HCI 4.2, Broadcom (`0x000F`) |
 | Read Local Supported Commands | `0x1002` | 64-byte bitmap |
-| Read Buffer Size | `0x1005` | ACL/SCO packet lengths |
-| Read BD_ADDR | `0x1009` | board address |
-| LE Read Buffer Size | `0x2002` | LE ACL length/count |
-| LE Read Local Supported Features | `0x2003` | LE feature bitmap |
-| LE Set Event Mask | `0x2001` | status 0 |
+| Read Local Supported Features | `0x1003` | 8-byte LMP page 0 |
+| Read Buffer Size | `0x1005` | ACL 251 B × 3 |
+| Read BD_ADDR | `0x1009` | board host address |
 | Set Event Mask | `0x0C01` | status 0 |
+| Host Buffer Size | `0x0C33` | status 0 |
+| Set Controller To Host Flow | `0x0C52` | status 0 |
 | Write LE Host Supported | `0x0C6D` | status 0 |
-| vendor Set BD_ADDR | `0xFC06` | status 0 |
+| LE Set Event Mask | `0x2001` | status 0 |
+| LE Read Buffer Size | `0x2002` | LE ACL 251 B × 3 |
+| LE Read Local Supported Features | `0x2003` | 8-byte LE feature bitmap |
+| LE Set Random Address | `0x2005` | status 0 |
+| LE Set Advertising Parameters | `0x2006` | status 0 |
+| LE Set Advertising Data | `0x2008` | status 0 |
+| LE Set Advertising Enable | `0x200A` | status 0 |
+| LE Set Scan Parameters | `0x200B` | status 0 |
+| LE Set Scan Enable | `0x200C` | status 0 + periodic Advertising Reports |
+| LE Create Connection | `0x200D` | Command Status + LE Connection Complete |
+| LE Read White List Size | `0x200F` | 16 |
+| LE Connection Update | `0x2013` | Command Status + LE Connection Update Complete |
+| LE Read Remote Features | `0x2016` | Command Status + LE Read Remote Features Complete |
+| Disconnect | `0x0406` | Command Status + Disconnection Complete |
+| Vendor Set BD_ADDR | `0xFC06` | status 0 |
 
-Feature-gated commands (LE Read Buffer Size v2, LE Read Maximum Data Length,
-LE Read White List Size, LE Set Host Feature and the extended advertising
-commands) must be answered according to the advertised feature bitmap. A
-command the controller does not implement must return a Command Status error
-with the opcode in the diagnostic, never a fabricated Command Complete.
+Unsupported opcodes return `Command Complete` with `statusUnknownCommand`
+(`0x01`) rather than silently succeeding.
 
-GAP flow for M3: `LE Set Advertising Parameters` (`0x2006`), `LE Set
-Advertising Data` (`0x2008`), `LE Set Advertising Enable` (`0x200A`), and on
-the peer side `LE Set Scan Parameters` (`0x200B`), `LE Set Scan Enable`
-(`0x200C`), `LE Create Connection` (`0x200D`), `LE Connection Update`
-(`0x2013`) and `Disconnect` (`0x0406`).
+## Notes on implementation constraints
 
-## Prerequisites checked
-
-- **TRNG:** implemented (`internal/rp2350/trng.go`), but the controller seeds
-  its own deterministic PRNG from the board seed. Never use the global
-  `math/rand`.
-- **SHA-256:** implemented (`internal/rp2350/trng.go`); btstack's software
-  AES/ECDH is the normal path, so no crypto accelerator is required.
-- **Deadline scheduler:** `Chip.AddDeadline` exists and is the right primitive.
-- **Pins:** the CYW43 pins are board wiring, not chip registers. Register
-  WL_REG_ON, WL_CS, WL_CLK, WL_DATA and WL_HOST_WAKE through the UI
-  `addDevicePin` path (and the CLI board flags) so LCD/Ethernet/BLE collisions
-  fail at board load.
-- **Wi-Fi naming:** `WifiDevice` in `cmd/simui/boards.go` is a CH9120 UART
-  netdev with `e.ethKind = "wifi"`. Rename it (`UARTNetdevDevice`,
-  `uart-netdev`) before adding BLE so `pico2_w` can carry both without
-  misreporting either.
-
-## Milestones
-
-| Step | Deliverable | Exit criterion |
-|---|---|---|
-| M0 | this document | hook table and seam agreed |
-| M1 | `internal/devices/ble` codec + controller skeleton | table-driven boot tests |
-| M2 | symbol-hook binding, btbus transport | unmodified Pico W btstack ELF reaches `HCI_STATE_WORKING`; captured command/event log |
-| M3 | local medium + heart-rate peer | scan, connect, MTU, discover, notify; `-expect` passes |
-| M4 | multiple connections, SM, bonding | btstack security/battery examples pass |
-| M5 | BLE tab + HCI log | decoded ATT tree, cycle-stamped events |
-| M6 | two-chip CI scenario | bit-identical run, JUnit output |
-
-M0 cannot honestly produce a boot-HCI log without M2's binding. The table
-above is source-derived; M2 replaces it with the captured sequence.
-
-## Risks
-
-- **LTO or a different SDK inlines the symbols.** Detect at bind time and fail
-  with the missing symbol names; fall back to the paravirtual MMIO transport.
-- **`cyw43_arch_init` grows a bus access.** The hook set skips the known paths;
-  any new one must fail loudly, not hang.
-- **The controller silently accepts an unknown HCI command.** Return an error
-  status and log the opcode.
-- **Scope creep into gSPI.** The Wi-Fi gSPI model is separate; BLE over that
-  transport is deferred. The bthci UART path (`cyw43_bthci_uart.c`) is a
-  different transport and is not used by the Pico W.
+- **Deterministic PRNG:** `internal/devices/ble` seeds a private `rand.Rand`
+  from `-ble-seed` / `ble.seed` (never global `math/rand`).
+- **Pin and board conflicts:** `pico2-w-ble` keeps `wifi` absent because the
+  board validator rejects declaring both `wifi: {kind: cyw43439}` and `ble:`
+  together (the CYW43439 gSPI device already carries its own shared-bus BLE
+  controller).
+- **LTO / stripped ELFs:** Symbol-hook mode requires an unstripped ELF.

@@ -3,9 +3,9 @@
 `rp2350sim-ui` is a Shirei desktop application that wraps the same emulator as
 the headless runner. It starts with a board picker, attaches that board's
 devices, and exposes the live machine through tabs: GPIO, LCD, DVI, sensors,
-Ethernet, LEDs, sensors, scope, logic analyzer, GPS, CAN, audio, MIDI, HID,
-OTP, built-in bus presets, Bus Pirate terminals, the debugger, the ITM trace
-and the firmware console. Live reload
+Ethernet, LEDs, scope, logic analyzer, GPS, CAN, audio, MIDI, HID, BLE, OTP,
+built-in bus presets, Bus Pirate terminals, the debugger, the ITM trace, the
+profile and the firmware console. Live reload
 (`--watch`) restarts the machine when the firmware file changes on disk.
 
 The UI is a separate Go module (`cmd/simui/`) so GUI dependencies never enter
@@ -42,7 +42,7 @@ Startup flags:
 | `--input ID=VALUE` | set a board input before the first frame (`on`/`off`, volts, `+N`/`-N`); repeatable |
 | `--list-boards` | print board IDs, names and badges, then exit |
 | `--version` | print the version and exit |
-| `--tab NAME` | initial tab: `board`, `lcd`, `dvi`, `eth`/`wifi`, `ws`, `sensors`, `scope`, `logic`, `gps`, `can`, `audio`, `midi`, `otp`, `bus`, `plugins`, `uart`, `debug`, `trace`, `console` |
+| `--tab NAME` | initial tab: `board`, `lcd`, `dvi`, `eth`/`wifi`, `ws`, `sensors`, `scope`, `logic`, `gps`, `can`, `audio`, `midi`, `hid`, `ble`, `otp`, `bus`, `plugins`, `uart`, `debug`, `profile`, `trace`, `bootsel`, `console` |
 | `--otp PATH` | seed OTP rows from a JSON file, overriding the board's `otp.file` |
 | `--width`, `--height` | window size in points |
 | `--run SECONDS` | advance virtual time at startup; a live window keeps running, `--png` snapshots stay frozen |
@@ -63,6 +63,8 @@ Startup flags:
 | `--debug-tab TAB` | debug inspector tab at startup: `registers`, `memory`, `variables` |
 | `--bus-connect` | connect the Bus tab terminal to every bridge listener automatically |
 | `--bus-answer KIND=TOKENS` | queue Bus Pirate responses for `i2c` or `spi`; repeatable |
+| `--profile` | start the Profile tab and collect samples + coverage |
+| `--measure` | show 10–90% rise/fall for scope channels |
 | `--watch` | reload and reset when the firmware (or `--flash` image) changes on disk |
 
 For headless use, `--run` executes synchronously before the frame is rendered
@@ -188,7 +190,7 @@ boards:
   - id: geek
     name: Waveshare RP2350-GEEK
     lcd: { spi: 1, cs: 9, dc: 8, rst: 12, width: 240, height: 135,
-           backlight: 25 }
+           rotation: 90, backlight: 25 }
     sd: { spi: 0, cs: 23, dir: sdcards/geek }
 
   - id: pico2-analog
@@ -255,11 +257,12 @@ inputs:
 
 `active_low: false` inverts a button, switch or encoder line. Every board gets a
 BOOTSEL control automatically (an explicit `bootsel` entry changes its label);
-the board diagram's BOOTSEL button is always clickable too. It pulls the QSPI
-chip select low; firmware
-can read it through `SIO_GPIO_HI_IN` bit 27 (QSPI_CSN), as the TinyUSB BSP and
-the bootrom do. The synthetic bootrom does not enter USB mass-storage boot mode,
-so a held BOOTSEL is visible to firmware but does not start picoboot.
+the board diagram's BOOTSEL button is always clickable too. The Inputs control
+latches, so it stays held through a Reset; the board-diagram button is
+momentary. BOOTSEL pulls the QSPI chip select low; firmware can read it through
+`SIO_GPIO_HI_IN` bit 27 (QSPI_CSN), as the TinyUSB BSP and the bootrom do. The
+synthetic bootrom does not enter USB mass-storage boot mode, so a held BOOTSEL
+is visible to firmware but does not start picoboot.
 
 `--input ID=VALUE` sets controls before the first frame (repeatable), for
 screenshots and scripted demos: `on`/`off` for buttons, switches and BOOTSEL, a
@@ -362,7 +365,10 @@ Up to eight channels, each with its own colour, 0–3.3 V, 1 MHz sampling and a
 so all 48 remain inside the window on narrow layouts. The legend shows the latest
 voltage and a live measurement per channel: frequency, duty cycle and period,
 using the same first-to-last-rising-edge method as `tools/pincheck` (with
-"static high/low" when there are no edges).
+"static high/low" when there are no edges). A per-channel **10–90** toggle also
+reports the 10–90% rise and 90–10% fall times from the analog samples, or
+`rise/fall n/a` when an edge is too fast to contain both thresholds; `--measure`
+turns it on at startup.
 
 The **Trigger** row selects Off/Rise/Fall/High/Low on a GPIO and **Rearm**
 watches for the next event. The trigger GPIO is added to the scope channels if
@@ -374,7 +380,9 @@ orange dashed line; measurements then reflect the frozen window.
 **Time Zoom −/+** changes the window from 1× to 64×; **Range −/+** selects 0.5,
 1, 1.65, 2, 3.3 or 5 V full scale; **Reset** restores 1×/3.3 V. `analog:` board
 entries generate waveforms (the `pico2-analog` board puts a 1 kHz sine on GP26,
-which the ADC also reads).
+which the ADC also reads). When the board declares signals, a **Signals** panel
+toggles each source and cycles its wave between sine, square, triangle, ramp and
+noise.
 
 **Show FFT** splits the tab into the time trace and a live spectrum (the button
 becomes **Hide FFT**). It uses a Hann window and a one-sided real FFT of the
@@ -502,8 +510,8 @@ survive Reset, Load and `--watch`; switching boards starts fresh. With
 The debugger view: Run/Pause/Step, cycle stepping, breakpoints by address or
 symbol, write watchpoints, source/line and a lower inspector with
 **Registers / Memory / Variables** tabs. The inspector is one third of the
-window height. See [debug.md](debug.md) for the variable limitations and the
-fixture tests.
+window height; **Copy** puts the active view on the clipboard as plain text.
+See [debug.md](debug.md) for the variable limitations and the fixture tests.
 
 ![Debug tab](images/debug.png)
 
@@ -594,12 +602,16 @@ outside the I2C/SPI target registry. It lists the board's built-in presets
 attached directly to the emulated controller, so firmware sees a real BME280,
 SSD1306, MPU6050 or W25Q16 without an external script.
 
+### Plugins
+
 The **Plugins** tab lists every scripted device model (`i2c_plugins`,
 `spi_plugins`, `serial_plugins`) with its language (Lua or WASM), slot and
 load state. Select one to open its own scrollable `print`/`host_log` console,
 with **Clear** and **Copy** buttons. See [device plugins](plugins.md).
 
 ![Scripted plugins](images/plugins.png)
+
+### UART
 
 The **UART** tab is the raw hardware UART byte log, separate from the firmware
 console. It shows both directions (`TX` firmware→device, `RX` device→firmware)

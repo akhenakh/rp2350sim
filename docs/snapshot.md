@@ -16,7 +16,7 @@ err := chip.LoadSnapshot("state.gob")
 ```
 
 Both methods are on `*rp2350.Chip` and use Go's `gob` encoding, so the
-file is portable across runs on the same architecture.
+file is portable across runs of the same emulator build.
 
 ## Example
 
@@ -88,7 +88,8 @@ restores one at startup and needs no firmware image. The desktop UI has a
 
 - Virtual time (`Cycles`), flash, SRAM, PSRAM and their configuration.
 - Both cores: registers, APSR, IPSR, PRIMASK/FAULTMASK/BASEPRI, MSP/PSP,
-  CONTROL, FPCCR/FPCAR, VFP and DCP state, sleep/park/halt state, ITSTATE.
+  MSPLIM/PSPLIM, CONTROL, FPCCR/FPCAR, VFP and DCP state, the exclusive
+  monitor, sleep/park/halt state, ITSTATE.
 - Both cores' System Control Space: interrupt enables, pending and active
   state, priorities, SysTick, MPU/SAU configuration and fault registers.
 - All peripheral register blocks (by base address).

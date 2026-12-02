@@ -1,9 +1,10 @@
 # Bluetooth LE
 
 `rp2350sim` can run stock **Pico W BTstack firmware** against a virtual BLE
-controller. The host stack is real: btstack's GAP, GATT, ATT, SM and L2CAP code
-runs unmodified on the emulated Cortex-M33. The emulator answers below the
-CYW43 HCI transport, so there is no 2.4 GHz PHY.
+controller, and **TinyGo `soypat/cyw43439`** BLE firmware over the emulated
+gSPI shared-memory rings. The host stack is real: GAP, GATT, ATT, SM and
+L2CAP run unmodified on the emulated Cortex-M33. The emulator answers below
+the HCI transport, so there is no 2.4 GHz PHY.
 
 This is a logical controller, not a packet-level radio: advertising, scanning,
 connections and the scripted GATT peer are deterministic and driven by virtual
@@ -11,16 +12,16 @@ time.
 
 ## Transports
 
-- **Symbol hooks (`-ble`)**: the stock Pico SDK BTstack firmware keeps its own
-  `cyw43_btbus` driver; the emulator replaces `cyw43_ll_bus_init`,
-  `cyw43_btbus_read/write` and the has-work checks. This is the path the
-  `pico2-w-ble` board and `-ble` use.
-- **gSPI shared bus (`-cyw43439`)**: the TinyGo `soypat/cyw43439` driver
-  performs the real BT firmware download and HCI exchange through the chip's
-  shared-memory rings. `firmware/pico2wble` validates an HCI Reset and
-  `Read BD_ADDR` over that transport. The C SDK's own PIO/DMA gSPI driver is
-  not modelled, so the stock BTstack fixture still uses the symbol hooks.
-
+- **Symbol hooks (`-ble` / `pico2-w-ble`)**: the stock Pico SDK BTstack
+  firmware keeps its own `cyw43_btbus` driver; the emulator replaces
+  `cyw43_ll_bus_init`, `cyw43_btbus_read/write` and the has-work checks. This
+  is the path the `pico2-w-ble` board and `-ble` use.
+- **gSPI shared bus (`-cyw43439` / `pico2w-cyw`, `plusw`)**: the TinyGo
+  `soypat/cyw43439` driver performs the real BT firmware download and HCI
+  exchange through the chip's shared-memory rings (`host2bt` / `bt2host`).
+  `firmware/pico2wble` validates an HCI Reset and `Read BD_ADDR` over that
+  transport (`task run:pico2wble`). The C SDK's own PIO/DMA gSPI driver is not
+  modelled, so the stock BTstack fixture still uses the symbol hooks.
 
 ## What works
 
@@ -37,8 +38,7 @@ time.
 
 Not modelled: Classic/BR-EDR, pairing and bonding, LESC, 2M/Coded PHY,
 extended advertising, multiple simultaneous connections, mesh, LE Audio and
-Wi-Fi coexistence. The Pico 2 W's Wi-Fi side is the CYW43439 gSPI model
-(`-cyw43439`); the legacy virtual Wi-Fi board remains a CH9120 UART netdev.
+Wi-Fi coexistence.
 
 ## Run the stock Pico W example
 
@@ -49,6 +49,14 @@ submodule):
 ```sh
 task firmware:ble
 ./build/rp2350sim -fw build/ble-c/ble_temp_reader.elf -ble -seconds 3
+```
+
+Or open it in the desktop UI's **BLE** tab:
+
+```sh
+task ui:ble
+# or render a headless snapshot
+task ui:ble:png
 ```
 
 Expected output:
@@ -71,6 +79,9 @@ The firmware is an unmodified Pico SDK/BTstack build; no source shim is needed.
 | `-ble-host-wake GPIO` | CYW43 HOST_WAKE pin (default 24, Pico W wiring) |
 | `-ble-seed N` | controller PRNG seed for deterministic runs |
 | `-ble-hci-log PATH` | write HCI commands, events and ACL data as pcapng |
+
+For the gSPI shared-bus path (`-cyw43439`), use `-cyw43439-ble-addr`,
+`-cyw43439-ble-seed`, `-cyw43439-ble-log` and `-cyw43439-no-ble` instead.
 
 `-ble` requires an ELF with a symbol table: the implementation binds
 `cyw43_ll_bus_init`, `cyw43_ll_bus_sleep`, `cyw43_ll_wifi_get_mac`,

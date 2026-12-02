@@ -30,9 +30,23 @@ task c:usbecho    # TinyUSB CDC input echo
 task c:aontimer   # POWMAN AON timer alarm
 task c:blinky     # build and trace GP25
 task c:float      # single-precision FPU demo
+task c:dcp        # double-precision DCP demo (arithmetic and sqrt)
 task c:multicore  # core 1 launch through the SIO FIFO
+task c:otp        # OTP programming and ECC demo
 task c:psram      # QSPI PSRAM size and pattern check
+task c:ota        # single-slot flash OTA self-update
+task c:rtosctx    # preemptive context switch (SVC, SysTick, PendSV, BASEPRI)
+task c:inputs     # board controls (button, switch, encoder, ADC, BOOTSEL)
+task c:itm        # ITM stimulus output
+task c:hang       # deliberate PLL poll loop for the hang detector
 task c:debug      # stop at debug_marker with known variables
+```
+
+For Bluetooth LE (`firmware/c/ble`, built with `-DPICO_BOARD=pico2_w`):
+
+```sh
+task firmware:ble # build the Pico W BTstack BLE client fixture
+task run:ble      # run it against the virtual BLE controller
 ```
 
 The same by hand:
@@ -65,15 +79,16 @@ USB CDC stdio (`pico_enable_stdio_usb`) works with stock TinyUSB: the emulated
 host reads the configuration descriptor to find the CDC interfaces and
 endpoints, follows the DPRAM buffer addresses the stack programs in
 `EP_CONTROL`, and implements the control status stage plus DATA0/DATA1
-toggling on host OUT packets (IN packet PIDs are not validated). `task c:usbhello` asserts the output and `task c:usbecho` feeds
-console input back through the CDC OUT endpoint.
+toggling on host OUT packets (IN packet PIDs are not validated). `task c:usbhello`
+asserts the output and `task c:usbecho` feeds console input back through the
+CDC OUT endpoint.
 
 `pico_time` works: `sleep_ms`/`sleep_us`, `time_us_32/64`, alarms and the
 default alarm pool are driven by the emulated 1 MHz timer. `pico_aon_timer`
 uses the emulated POWMAN millisecond counter (`task c:aontimer`).
 
 The hardware crypto blocks are functional: the stock `sha/sha256` example
-passes its vector and 1 MB NIST tests with and without DMA, and `system/rand`
+passes its vector and 1 MB NIST test with and without DMA, and `system/rand`
 passes its distribution checks through the TRNG. The `hstx/dvi_out_hstx_encoder`
 example renders a 640x480 frame (`-dvi-png`, or the UI DVI tab). `pico_multicore`
 works: `multicore_launch_core1` uses the same SIO FIFO handshake as TinyGo.
@@ -83,11 +98,11 @@ works: `multicore_launch_core1` uses the same SIO FIFO handshake as TinyGo.
 - Boot: the SDK flash image layout (`.vectors` first, bootrom skipped) boots
   through the reset handler and `runtime_init`.
 - Bootrom services: `rom_func_lookup`/`rom_table_lookup`, bootrom state reset,
-  boot stack, boot random, memory helpers, flash range erase/program, and
-  explicit "unsupported" replies for partition/secure services. See
+  boot stack, boot random, memory helpers, flash range erase/program, OTP access,
+  and explicit "unsupported" replies for partition/secure services. See
   `internal/rp2350/bootrom.go` for the synthetic table.
-- Clocks/resets/timer/GPIO coprocessor/SIO/NVIC: enough for the SDK runtime,
-  `printf`, GPIO and multicore.
+- Clocks/resets/timer/GPIO coprocessor/SIO/NVIC/MPU: enough for the SDK
+  runtime, `printf`, GPIO, MPU protection and multicore.
 - Single-precision floating point (VFPv5-SP): arithmetic, comparisons,
   conversions, loads/stores and callee-saved `d8`-`d15` push/pop. The
   `floatdemo` example asserts exact IEEE bit patterns. `itmdemo` writes a
@@ -119,11 +134,16 @@ coprocessor operation with its operands and result.
 - Bootrom coverage is a functional subset. `rom_reboot` (including the
   FLASH_UPDATE partition preference), flash erase/program, OTP access and the
   random-number service are modelled; `reset_usb_boot` logs a warning and
-  resets. Partition and secure-boot services halt with a clear "unsupported
-  service" message rather than executing ROM zeros.
+  halts the core. Partition and secure-boot services log a warning and return an
+  invalid-state error rather than executing ROM zeros.
 - USB device stdio is validated end to end for TinyUSB (`hello_world/usb`,
   `firmware/c/usbhello`, `firmware/c/usbecho`) and TinyGo (`firmware/echo`).
-  The host supports the CDC data/notification endpoints and USB-MIDI; other
-  USB classes and isochronous endpoints are not modelled.
-- The RP2350 bootrom is not emulated; the image is entered at its vector table.
-  `PICO_NO_FLASH` / `PICO_COPY_TO_RAM` images are out of scope.
+  The host supports CDC data/notification endpoints, USB-MIDI and USB HID
+  (`dev_hid_composite`); other USB classes and isochronous endpoints are not
+  modelled.
+- The Pico SDK CYW43 PIO/DMA gSPI Wi-Fi transport is not modelled; Pico W
+  BTstack BLE firmware is supported through the `-ble` symbol-hook controller
+  (see [ble.md](ble.md)).
+- The RP2350 bootrom is not emulated as executable ROM; `-fw` enters the image
+  at its vector table. `PICO_NO_FLASH` / `PICO_COPY_TO_RAM` images are out of
+  scope.

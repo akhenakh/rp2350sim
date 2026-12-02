@@ -78,12 +78,17 @@ block forever. Build directories are kept between runs; set
 
 ## Limits
 
-- MPU regions are now enforced: `CONFIG_USERSPACE` isolation and MPU stack
-  guards work for supervisor and user threads. SAU/TrustZone partitioning is
-  still stored but not enforced.
-- Usage/bus/mem fault escalation is not generated; tests that deliberately
-  fault (for example `tests/arch/arm/arm_interrupt`'s ESF test) halt instead.
-- MSPLIM/PSPLIM are enforced on SP writes and exception entry; a violation raises a UsageFault with UFSR.STKOF.
+- MPU regions are enforced (AP/XN/`PRIVDEFENA`, PPB and vector-fetch bypass)
+  and the MPU stack guards used by supervisor threads are modelled.
+  SAU/TrustZone partitioning is still stored but not enforced. The smoke set is
+  supervisor-only; `tests/kernel/mem_protect/userspace` does not build in this
+  Zephyr tree, so `CONFIG_USERSPACE` isolation is not part of the validated
+  set.
+- MemManage escalates to HardFault; Usage/Bus fault escalation beyond that is
+  not generated, and tests that deliberately fault (for example
+  `tests/arch/arm/arm_interrupt`'s ESF test) halt instead.
+- MSPLIM/PSPLIM are enforced on SP writes and exception entry; a violation
+  raises a UsageFault with `UFSR.STKOF`.
 - The watchdog counts at a fixed 1 µs tick. Zephyr's RP2350 path programs the
   TICKS watchdog generator to 1 MHz, which matches, but a different TICKS rate
   would not change the emulated period. Any watchdog event is a full chip

@@ -8,16 +8,18 @@ rp2350sim -fw IMAGE [flags]
 validated and picotool's RP2350-E10 ignore block is skipped. The flash model
 is 16 MiB.
 
-The machine boots from the vector table at `0x10000000`; no RP2350 bootrom is
-needed. The image must contain that vector table, with SP inside SRAM and the
-reset vector in flash or SRAM. SRAM-resident and partition-table layouts are
-rejected with a load error instead of being executed.
+The full RP2350 mask bootrom is skipped; a synthetic table answers
+`rom_func_lookup` calls. With `-fw`, the machine boots from a flat vector table
+at `0x10000000` (with SP inside SRAM and the reset vector in flash or SRAM;
+SRAM-resident and partition-table layouts are rejected by `-fw`). When booting
+directly from `-flash PATH` without `-fw`, the emulator also recognises its
+`PT25` A/B partition table at the base of flash.
 
 ## Output contract
 
 | stream | contents |
 |---|---|
-| **stdout** | only the firmware console (USB CDC, UART0/UART1) |
+| **stdout** | only the firmware console (USB CDC, UART0/UART1) and `-itm` output |
 | **stderr** | emulator diagnostics as `slog` records: header, traces, peripheral logs, summary, errors |
 
 So `rp2350sim -fw fw.elf -seconds 2 > firmware.log` produces a clean firmware
@@ -58,7 +60,7 @@ traces, PIO state-machine steps, USB enumeration and network socket activity.
 | code | meaning |
 |---|---|
 | `0` | the run completed (or `-stop-on-expect` matched) |
-| `1` | load/configuration error, unreadable `-input-file`, summary write failed |
+| `1` | load/config error, unreadable `-input-file`, summary write failed |
 | `2` | usage error (unknown flag, missing `-fw`, conflicting flags, malformed numeric/debug/logic input) |
 | `3` | a core halted or faulted (unimplemented instruction, UDF, unmapped MMIO, outside image) |
 | `4` | one or more `-expect` strings were not seen |
@@ -75,16 +77,15 @@ core).
 | `-seconds N` | virtual seconds to run (150 MHz clock); overrides `-steps` |
 | `-steps N` | cycle budget (default 50,000,000) |
 | `-core1` | start core 1 (default true; parked if false) |
-| `-bootsel` | hold the QSPI chip-select low through a reset (BOOTSEL button) |
-| `-usb-hid` | log decoded USB HID reports |
 | `-wall-timeout D` | fail with code 5 after this much real time (0 = unlimited) |
 | `-quiet` | suppress the informational header and final summary records |
 | `-allow-halt` | exit 0 even when a core halts |
 | `-summary-file PATH` | write a JSON run summary |
 
-The machine always starts at cycle 0; `-seconds` is **virtual** time, not wall
-time. The emulator usually runs faster than the emulated clock, so a 3 s run
-may take less than 3 s of wall time.
+The machine always starts at cycle 0 (or from the snapshot's saved cycle with
+`-snapshot-load`); `-seconds` is **virtual** time, not wall time. The emulator
+usually runs faster than the emulated clock, so a 3 s run may take less than
+3 s of wall time.
 
 ### Summary JSON
 
@@ -107,15 +108,19 @@ may take less than 3 s of wall time.
   "core1_launches": 0,
   "expectations_matched": false,
   "wall_timed_out": false,
+  "exit_code": 0,
+  "boots": 1,
+  "flash_writes": 0,
+  "reset_reason": "power-on",
+  "boot_entry": 268438744,
   "psram_bytes": 8388608,
-  "psram_latency_cycles": 6,
-  "exit_code": 0
+  "psram_latency_cycles": 6
 }
 ```
 
 `expectations_matched` is `true` only when at least one `-expect` was given and
-all of them matched. `missing_expectations` and `halt_reason` appear when
-relevant.
+all of them matched. `missing_expectations`, `halt_reason`, `network`,
+`flash_path` and `logic_trace` appear when relevant.
 
 ## Console input
 
@@ -195,15 +200,13 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-sd` | microSD on SPI0 (CS GP23), GEEK wiring |
 | `-sd-dir PATH` | back the card with a host directory (read/write files from the host) |
 | `-sd-image PATH` | raw FAT16 image for `-sd`/`-touch-lcd2` (default: built-in FAT16) |
+| `-bootsel` | hold BOOTSEL/QSPI CS low (visible in `SIO_GPIO_HI_IN`) |
 | `-eth` | W5500 on SPI0 (CS GP17) |
 | `-w6300` | W6300 on SPI0 (CS GP17) |
 | `-ch9120` | CH9120 on UART1 (GP20/21), CFG0 GP18, RST GP19, TCPCS GP17 |
 | `-cyw43439` | CYW43439 gSPI radio on GP23/24/25/29 (see [boards.md](boards.md)) |
+| `-cyw43439-reg-on`, `-cyw43439-data`, `-cyw43439-cs`, `-cyw43439-clk` | override CYW43439 `WL_REG_ON`, `WL_D`, `WL_CS` and `WL_CLK` GPIOs (default 23, 24, 25, 29) |
 | `-cyw43439-pins pico2w\|plusw` | pin preset replacing the four wiring flags |
-| `-cyw43439-reg-on GPIO` | CYW43439 `WL_REG_ON` (default 23) |
-| `-cyw43439-data GPIO` | CYW43439 `WL_D` (default 24) |
-| `-cyw43439-cs GPIO` | CYW43439 `WL_CS` (default 25) |
-| `-cyw43439-clk GPIO` | CYW43439 `WL_CLK` (default 29) |
 | `-cyw43439-ssid NAME` | virtual AP SSID; empty accepts any network |
 | `-cyw43439-password PASS` | virtual AP passphrase |
 | `-cyw43439-mac ADDR` | station MAC (default `02:11:22:33:44:55`) |
@@ -224,6 +227,8 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-ble-host-wake GPIO` | CYW43 HOST_WAKE pin (default 24) |
 | `-ble-seed N` | BLE controller PRNG seed (default 42) |
 | `-ble-hci-log PATH` | write HCI traffic to a pcapng file |
+| `-usb-hid` | log decoded USB HID reports (keyboard, mouse, gamepad) |
+| `-hid-out HEX` | send one host-to-device HID report after enumeration |
 | `-ws2812 GPIO` | decode a WS2812B strip driven on that pin |
 | `-otp PATH` | seed the OTP array from a JSON dump before boot |
 | `-otp-dump PATH` | write every programmed OTP row to a JSON file at exit |
@@ -239,7 +244,8 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-dvi-png PATH` | write the last HSTX/DVI frame to a PNG |
 
 `-sd-dir` and `-sd-image` are mutually exclusive. `-eth` and `-w6300` are
-mutually exclusive, as are `-lcd` and `-touch-lcd2`.
+mutually exclusive, `-ble` and `-cyw43439` are mutually exclusive, and `-lcd`
+and `-touch-lcd2` are mutually exclusive.
 
 ## Snapshots
 
@@ -398,8 +404,14 @@ Firmware reads and writes OTP through the bootrom `otp_access` service, as on
 hardware. Pico SDK `firmware/c/otp` exercises ECC, raw rows, fuse rules and
 page locking. The OTP tab in the UI shows the pages, locks and rows.
 
-A directory-backed card is packed into FAT16 at startup and written back after
-the firmware's writes settle; see [boards.md](boards.md).
+## LCD, Touch and microSD
+
+`-lcd` attaches the GEEK ST7789 panel and `-touch-lcd2` attaches the full
+RP2350-Touch-LCD-2 hardware (240×320 LCD, CST816D touch, QMI8658 IMU, battery
+ADC and microSD). `-sd` attaches the GEEK microSD card alone.
+
+A directory-backed card (`-sd-dir PATH`) is packed into FAT16 at startup and
+written back after the firmware's writes settle; see [boards.md](boards.md).
 The UI has more boards (see [ui.md](ui.md)); the runner flags cover the common
 bring-up cases.
 
@@ -591,7 +603,7 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-poke ADDR=VAL` | write memory after boot |
 | `-peek ADDR` | print a word at exit |
 | `-sample N` | print the PC in 10M-cycle chunks (obeys input, expectations and the wall timeout) |
-| `-continue-after-halt` | keep peripherals (PIO/PWM/DMA) running after a core halts |
+| `-continue-after-halt` | keep peripherals (PIO/PWM/DMA) running after a core halts (implies `-allow-halt`) |
 | `-hang-cycles N` | report a tight poll loop after N cycles (default 30M, 0 disables) |
 | `-profile` | collect PC samples and exact instruction coverage |
 | `-profile-interval N` | PC sampling period in cycles (default 4096) |
@@ -616,10 +628,10 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-i2c-tcp bus:addr[,addr][@listen|=connect]` | expose I2C targets over TCP (repeatable) |
 | `-spi-tcp bus:cs[@listen|=connect]` | expose an SPI device over TCP (repeatable) |
 | `-i2c-preset bus:name[@addr]` | attach a built-in I2C device (repeatable) |
+| `-spi-preset bus:name@cs` | attach a built-in SPI device (repeatable) |
 | `-i2c-plugin bus:addr=path` | attach a Lua/WASM I2C device (repeatable) |
 | `-spi-plugin bus:cs=path` | attach a Lua/WASM SPI device (repeatable) |
 | `-uart-plugin uart=path` | attach a Lua/WASM UART device (repeatable) |
-| `-spi-preset bus:name@cs` | attach a built-in SPI device (repeatable) |
 | `-onewire PIN[:TEMP]` | attach a DS18B20 on a GPIO (repeatable) |
 | `-dht PIN[:KIND[:HUM[:TEMP]]]` | attach a DHT11/22 (repeatable) |
 | `-ultrasonic TRIG:ECHO[:CM]` | attach an HC-SR04 (repeatable) |
@@ -726,7 +738,7 @@ the run ends. Exactly one source flag is required, plus `-audio-out`.
 
 ```sh
 rp2350sim -fw build/audio.elf -seconds 1 -audio-pwm 0 -audio-out tone.wav
-tools/wavcheck -rate 48000 -channels 1 -freq 440 -min-rms 0.1 tone.wav
+tools/wavcheck -rate 48000 -channels 1 -freq 440 -freq-tol 30 -min-rms 0.1 tone.wav
 ```
 
 The PWM/GPIO mode is the useful one for TinyGo programs without an audio
@@ -747,7 +759,7 @@ the host.
 
 | flag | meaning |
 |---|---|
-| `-usb-midi` | expose the USB-MIDI class on endpoint 3 (TinyGo `machine/usb/adc/midi`) |
+| `-usb-midi` | expose the USB-MIDI class endpoint (TinyGo `machine/usb/adc/midi`) |
 | `-midi-uart N` | tap UART `N` as 31250-baud MIDI |
 | `-midi-monitor` | log every parsed message |
 | `-midi-udp ADDR` | bidirectional UDP-MIDI endpoint; replies go to the last sender |
@@ -757,12 +769,12 @@ rp2350sim -fw build/midi.elf -usb-midi -midi-monitor -midi-udp 127.0.0.1:5004
 ```
 
 A datagram with raw MIDI bytes (running status included) is parsed and
-delivered to the firmware: over USB-MIDI as event packets on endpoint 3, or
-over the UART receive FIFO. Firmware messages are logged and sent back to the
-last UDP sender. The UART tap watches the firmware's TX line only; an echo
-firmware cannot loop back into itself. USB-MIDI requires a composite
-CDC+MIDI descriptor (`descriptor.CDCMIDI`); the emulated host enumerates it
-like the CDC-only descriptor.
+delivered to the firmware: over USB-MIDI, or over the UART receive FIFO.
+Firmware messages are logged and sent back to the last UDP sender. The UART tap
+watches the firmware's TX line only; an echo firmware cannot loop back into
+itself. USB-MIDI requires a composite CDC+MIDI descriptor
+(`descriptor.CDCMIDI`); the emulated host enumerates it like the CDC-only
+descriptor.
 
 ### Environment variables
 

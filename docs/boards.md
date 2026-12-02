@@ -10,6 +10,7 @@ and reference firmware. In short:
 | UI board | Headless flag |
 |---|---|
 | `pico2` | none |
+| `pico2-inputs` | none (CLI uses board controls via `-boards`/`-board`) |
 | `pico2-lcd` | `-lcd` |
 | `pico2-onewire` | `-onewire 6` |
 | `pico2-dht` | `-dht 6` |
@@ -32,14 +33,15 @@ and reference firmware. In short:
 | `rp2350-eth` | `-ch9120` |
 | `pico2w` | `-ch9120` (legacy virtual Wi-Fi transport) |
 | `pico2w-cyw` | `-cyw43439` (on-board CYW43439 gSPI radio) |
-| `plusw` | `-rp2350b -cyw43439-pins plusw` (Waveshare RP2350B-Plus-W) |
+| `plusw` | `-rp2350b -cyw43439 -cyw43439-pins plusw` (Waveshare RP2350B-Plus-W) |
 | `pico2w-lcd` | `-cyw43439` (Wi-Fi clock with a 320×240 ST7789) |
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` |
 | `pico2-devicelab` | `-i2c-preset`, `-spi-preset` with options (see [peripherals.md](peripherals.md)) |
+| `pico2-plugins` | `-i2c-plugin`, `-spi-plugin`, `-uart-plugin` |
 | `pico2-analog` | `-logic-*` (the generated waveform is UI-only) |
-| `pico2-psram` | `-psram 8` |
+| `pico2-psram` | `-psram 8 -psram-cs 8 -psram-latency 6` |
 
 ## Raspberry Pi Pico 2 (RP2350A)
 
@@ -47,10 +49,11 @@ No device flags are needed. The core brings up the RP2350 peripherals the
 TinyGo and Pico SDK runtimes use: GPIO/IO_BANK0/PADS, SIO (FIFOs, doorbells,
 spinlocks and both interpolators), NVIC/SCB, timers,
 clocks/PLL/XOSC, watchdog, UART0/1, SPI0/1, I2C0/1, PWM, ADC, DMA, USB device
-+ CDC console, and PIO0/1/2. TinyGo `-scheduler=cores` and Pico SDK
+(CDC, MIDI, HID), and PIO0/1/2. TinyGo `-scheduler=cores` and Pico SDK
 `multicore_launch_core1` both boot core 1. Sub-word peripheral register writes
-replicate across the 32-bit register as on silicon; SIO/SCS priority bytes and
-USB DPRAM/boot RAM keep their lane-oriented memory writes.
+replicate across the 32-bit register as on silicon (with `+0x4000` zero-fill
+qualifiers); SIO/SCS priority bytes and USB DPRAM/boot RAM keep their
+lane-oriented memory writes.
 
 ## Waveshare RP2350-GEEK
 
@@ -105,13 +108,15 @@ rp2350sim -fw firmware/c/build/psram.elf -seconds 2 \
 The RP2350A QMI CS1 pin must be GP0, GP8 or GP19 (the RP2350B adds GP47).
 `-psram` writes the `FLASH_DEVINFO` boot-RAM field the SDK reads, sets up the
 QMI window and answers the APS6404 JEDEC ID. Window 1 is read-only until
-firmware enables `XIP_CTRL.WRITABLE_M1`; the uncached mirrors
-(`0x15000000`, `0x1d000000`) alias the same bytes, while `0x19000000` is the
-cache-maintenance window (writes are operations, reads are not data). `latency` is
-the extra virtual time per access; raise it to model a slower part, or use 0
-for SRAM-like timing. The C example `firmware/c/psram` verifies the size and a
-1 MiB pattern.
+firmware enables `XIP_CTRL.WRITABLE_M1`; the cached (`0x11000000`) and uncached
+(`0x15000000`) views honour QMI `ATRANS4..7` pane translation, `0x1d000000`
+bypasses translation, and `0x19000000` is the cache-maintenance window (writes
+are operations, reads are not data). `latency` is the extra virtual time per
+access; raise it to model a slower part, or use 0 for SRAM-like timing. The C
+example `firmware/c/psram` verifies the size and a 1 MiB pattern.
 
+
+## microSD backing
 
 A card can be backed by a host directory (`sd.dir` in `boards.yaml`, or
 `-sd-dir PATH`). The directory is packed into a 16 MiB FAT16 image at startup
@@ -309,8 +314,8 @@ SHT4x NACKs reads while measuring and encodes both words with CRC-8.
   is the RP2350A QFN-60 with 30 GPIOs.
 - PIO's block-wide `GPIOBASE` register selects a 0-31 or 16-47 pin window, so
   programs that need GP32-47 use `pio_set_gpio_base(pio, 16)`. The UI boards
-  `pico2b` and the `-rp2350b` flag expose the extra pins in the scope and GPIO
-  table.
+  `pico2b` and `plusw` and the `-rp2350b` flag expose the extra pins in the
+  scope and GPIO table.
 
 ![RP2350B board with 48 GPIOs](images/rp2350b.png)
 
@@ -383,14 +388,12 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   bootrom is a synthetic service subset, not executable ROM code. PT25 is the
   emulator's custom A/B table format; signed picobin, secure boot and rollback
   are not implemented.
-- **CYW43439:** the gSPI host interface, firmware download, WLC control and
-  `WL_GPIO0` are emulated (`-cyw43439`, board `pico2w-cyw`). The Ethernet data
-  path (join, DHCP/DNS/NAT through gVisor) runs on `pico2wnet`; the legacy
-  `pico2w` board keeps the CH9120 netdev. A logical BLE controller is available
-  with `-ble`:
-  stock Pico W BTstack firmware runs against it through symbol hooks on the
-  CYW43 HCI transport, and `pico2-w-ble` exposes it in the UI. See
-  [ble.md](ble.md).
+- **CYW43439 & BLE:** `-cyw43439` / `pico2w-cyw` / `plusw` model the gSPI
+  radio, virtual AP (DHCP/DNS/NTP/ARP/NAT), and shared-bus BLE HCI for
+  TinyGo's `soypat/cyw43439` driver. The Pico SDK C driver's PIO/DMA gSPI
+  Wi-Fi transport is not supported; stock Pico W BTstack BLE firmware uses the
+  separate `-ble` symbol-hook controller (`pico2-w-ble`), and the legacy
+  `pico2w` board uses the CH9120 UART netdev. See [ble.md](ble.md).
 - **Core 1:** works with `-scheduler=cores` (SIO launch, WFE/SEV, tasks on both
   cores). The default TinyGo tasks scheduler is single-core. `machine.AssignCore`
   keeps a goroutine pinned to a core across sleeps and channel wakeups (see
@@ -403,13 +406,13 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 - **Exceptions and nesting:** preemptive priority nesting, 4 priority bits,
   tail-chaining, PendSV, SysTick (CPU clock and 1 MHz reference), SVC (with
   HardFault escalation when masked), NMI, PRIMASK/FAULTMASK/BASEPRI and the
-  MSPLIM/PSPLIM register model are supported. Software pends set through
+  enforced MSPLIM/PSPLIM stack limits are supported. Software pends set through
   NVIC_ISPR/STIR survive a peripheral line deassert and are cleared by ICPR or
   exception entry. A Zephyr/FreeRTOS-style
   supervisor kernel (PSP tasks, SVC first-task launch, PendSV switching) runs; see
   `firmware/c/rtosctx` and the [Zephyr guide](zephyr.md). Zephyr v4.5.0
-  `rpi_pico2/rp2350a/m33` builds boot, and the context, scheduler, threads and
-  FPU-sharing tests pass.
+  `rpi_pico2/rp2350a/m33` builds boot, and the context, scheduler, threads,
+  FPU-sharing, philosophers, watchdog and mbox tests pass.
 - **Floating point exceptions:** extended frames, eager and lazy (ASPEN/LSPEN,
   LSPACT) stacking are modelled, including handlers that save EXC_RETURN before
   their first FP instruction.
@@ -417,10 +420,11 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   accesses (AP/XN, `PRIVDEFENA`, `MMFAR`, MemManage with escalation to
   HardFault); DMA, host devices and the debugger bypass it, as they are not
   core accesses. See [mpu.md](mpu.md).
-- **Stack limits:** `MSPLIM`/`PSPLIM` are enforced on SP writes (including
-  `VPUSH`/`STMDB`/`STRD`/`LDMDB` writebacks) and exception entry; a violation
-  sets `UFSR.STKOF` and raises UsageFault (HardFault or lockup at priority < 0
-  unless `CCR.STKOFHFNMIGN` is set). `MSR` stack updates are exempt.
+- **Stack limits:** `MSPLIM`/`PSPLIM` are enforced on every SP write
+  (POP/STM/LDM, `VPUSH` and `STRD`/T4/`LDMDB` writebacks) and exception entry;
+  a violation sets `UFSR.STKOF` and raises UsageFault (HardFault or lockup at
+  priority < 0 unless `CCR.STKOFHFNMIGN` is set). `MSR` stack updates are
+  exempt.
 - **Not enforced:** CPACR gating and SAU/TrustZone partitioning (the SAU
   registers are stored but no isolation is applied).
   TrustZone/ACCESSCTRL/security isolation and the full interrupt matrix are
@@ -435,31 +439,35 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   Reset; the board diagram button is momentary. Firmware reads the line through
   `SIO_GPIO_HI_IN` bit 27 (QSPI_CSN), as the TinyUSB BSP does, and the reset
   sample is recorded (`Chip.BootselAtBoot`). The synthetic bootrom does not
-  enter USB mass-storage/picoboot boot mode, so no disk appears. On real
+  enter USB picoboot mode (though the UI offers a virtual **BOOTSEL** UF2
+  drive tab). On real
   hardware a held BOOTSEL also jams QSPI CS and breaks XIP execution; the
   emulator deliberately keeps flash readable so firmware that polls the pin
   still runs.
 - **PIO OUT:** an empty OSR is refilled from the TX FIFO even when autopull is
   disabled, because TinyGo's `SetX`/`SetY` rely on it. Treat this as more
   permissive than hardware when porting hand-written PIO.
-- **VFP/DSP:** VFMA/VFMS are separate multiply/add (up to 1 ulp from fused
-  hardware). `SEL` halts rather than selecting without GE tracking; SSAT/USAT,
-  QADD/QSUB and the parallel SADD/UADD16 family are implemented.
+- **VFP/DSP:** `VFMA`/`VFMS`/`VFNMA`/`VFNMS` compute intermediate products in
+  `float64` rather than single-precision hardware FMA rounding. The parallel
+  16-bit and 8-bit add/sub DSP instructions (`SADD`/`SSUB`/`QADD`/`QSUB`/
+  `SHADD`/`SHSUB`/`UADD`/`USUB`/`UQADD`/`UQSUB`, `SASX`/`SSAX`) and
+  `SSAT`/`USAT` are implemented; `SEL` halts because `APSR.GE` is not tracked.
 - **USB host:** the emulated host enumerates the device from its configuration
   descriptor, follows the DPRAM buffer addresses in `EP_CONTROL`, and pumps
-  CDC (TinyGo and TinyUSB) and USB-MIDI; arbitrary USB classes and isochronous
-  endpoints are not supported.
+  CDC (TinyGo and TinyUSB), USB-MIDI and USB HID (keyboard, mouse, media,
+  gamepad); arbitrary USB classes and isochronous endpoints are not supported.
 - **DMA:** round-robin one-transfer-per-cycle scheduling, live/reload counts,
   pause/abort, chaining, AL1/AL2/AL3 aliases, ring/reverse/BSWAP addressing and
   completion interrupts. DREQ pacing covers PIO TX/RX, SPI, UART, I2C, PWM
-  wrap, ADC, HSTX and SHA-256; the DMA pacing timers and the XIP/coresight
-  requests are not modelled.
+  wrap, ADC, HSTX and SHA-256; the DMA pacing timers, CRC sniffer and
+  XIP/coresight requests are not modelled.
 - **Timers:** the 64-bit read pair is latched and PAUSE/SOURCE/LOCKED/DBGPAUSE
   are honoured. TIMEHW/TIMELW writes set the counter (TIMELW is latched until
   TIMEHW is written).
-- **ADC:** conversions complete after the paced 96-clock conversion. The
-  sample FIFO, overrun/error flags, DREQ and the FIFO interrupt are modelled;
-  the temperature channel returns a fixed room-temperature value.
+- **ADC:** paced 96-ADC-clock conversions (300 cycles at `DIV=0`, scaled by
+  `DIV`), 8-entry FIFO, `START_ONCE`/`START_MANY`, round-robin `AINSEL`
+  (including the temperature channel), `FCS` overrun/underflow flags,
+  `DREQ_ADC` (48) and threshold IRQ 35.
 - **Package/pins:** SYSINFO reports the selected package: RP2350A QFN-60 by
   default, RP2350B QFN-80 with `-rp2350b` or `package: qfn80`. The GPIO model
   always covers 48 pins and the coprocessor can touch GP32-47; the board and
@@ -468,13 +476,13 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 - **High-speed peripheral buses:** UART/SPI/I2C traffic is tapped at the
   controller-model level for the logic analyzer; the emulated GPIO pins do not
   toggle at bus bit rates. PIO/bit-banged traffic is decoded from pins.
-- **PSRAM/QSPI:** the QMI CS1 PSRAM model covers memory-mapped data and the
-  SDK setup/ID path; it is not a cycle-accurate QSPI bus, and PSRAM is only
-  attached when a board or `-psram` asks for it.
+- **PSRAM/QSPI:** the QMI CS1 PSRAM model covers memory-mapped data,
+  `ATRANS4..7` and the SDK setup/ID path; it is not a cycle-accurate QSPI bus,
+  and PSRAM is only attached when a board or `-psram` asks for it.
 - **Network tests** depend on host servers and wall-clock timing; see
   [ci.md](ci.md).
 - **CAN FD and RMII/MII Ethernet** are not modelled. The MCP2515 model is
-  classic CAN 2.0B; the W5500/W6300/CH9120 SPI MACs cover Ethernet. A PIO RMII
+  classic CAN 2.0B; the W5500/W6300/CH9120 SPI/UART MACs cover Ethernet. A PIO RMII
   PHY needs a specific reference firmware and a 50 MHz pin model, so it stays a
   future spike until one is validated.
 - **SWO** is debugger-side ITM/DWT only; the physical SWO pin bitstream is not
@@ -505,10 +513,12 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/gps` | NMEA parser on UART1 |
 | `firmware/can` | MCP2515 classic CAN peer exchange |
 | `firmware/lab` | LCD sensor lab: 1-Wire, DHT, ultrasonic, GPS and CAN |
+| `firmware/itm` | TinyGo ITM stimulus writes |
 | `firmware/pluginlcd` | Lua I2C + WASM UART dashboard on Touch-LCD-2 |
 | `firmware/protocols` | UART/I2C/SPI traffic for the logic analyzer |
 | `firmware/serialbridge` | UART1 echoed over TCP |
 | `firmware/busmaster`, `firmware/busdevice` | I2C/SPI Bus Pirate bridges |
+| `firmware/presets` | built-in I2C/SPI presets and device-lab checks |
 | `firmware/debugvars` | DWARF locals and globals for the Debug tab |
 | `firmware/w5500` | W5500 TCP client/server and UDP (stock driver) |
 | `firmware/w6300` | W6300 TCP client/server and UDP |
@@ -517,4 +527,6 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/pico2w` | CYW43439 gSPI bring-up (`soypat/cyw43439`) |
 | `firmware/pico2wnet` | CYW43439 DHCP, DNS and TCP NAT (lneto stack) |
 | `firmware/pico2wble` | CYW43439 Bluetooth shared-bus HCI (soypat driver) |
+| `firmware/plusw` | Waveshare RP2350B-Plus-W CYW43439 with PIO GPIOBASE 16 |
+| `firmware/wificlock` | Wi-Fi DHCP + NTP clock on ST7789 |
 | `firmware/c/*` | Pico SDK C examples (see [c.md](c.md)) |
