@@ -186,6 +186,28 @@ else
 	ok "board mode rejects device flags"
 fi
 
+# --- Board checker and JSON schema ------------------------------------------
+out=$("$EMU" -check-boards "$board_yaml" 2>&1)
+if [ $? -eq 0 ] && grep -q "ok (1 boards)" <<<"$out"; then
+	ok "board file check"
+else
+	bad "board file check" "$out"
+fi
+bad_board="$BUILD/bad-board.yaml"
+printf 'boards:\n  - id: dup\n  - id: dup\n' >"$bad_board"
+if out=$("$EMU" -check-boards "$bad_board" 2>&1); then
+	bad "board check rejects duplicates" "$out"
+elif grep -q "duplicate id" <<<"$out" && grep -q "fix:" <<<"$out"; then
+	ok "board check rejects duplicates"
+else
+	bad "board check rejects duplicates" "$out"
+fi
+if "$EMU" -board-schema >/dev/null 2>&1; then
+	ok "board schema"
+else
+	bad "board schema"
+fi
+
 fi
 
 if in_group network; then

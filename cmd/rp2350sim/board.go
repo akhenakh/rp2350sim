@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -481,5 +482,45 @@ func boardPluginLoader(c *rp2350.Chip, log *slog.Logger) func(def board.PluginDe
 		})
 		log.Debug("plugin attached", slog.String("name", name), slog.String("slot", slot))
 		return p, nil
+	}
+}
+
+// checkBoardFile validates a boards.yaml file and exits with status 2 on the
+// first error. "-" checks the embedded list.
+func checkBoardFile(path string) {
+	var (
+		data    []byte
+		baseDir string
+		label   = path
+	)
+	if path == "-" {
+		data = board.EmbeddedYAML()
+		label = "embedded boards.yaml"
+	} else {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "boards: %v\n", err)
+			exit(2)
+		}
+		data = b
+		baseDir = filepath.Dir(path)
+	}
+	res := board.Check(data, baseDir)
+	if len(res.Issues) > 0 {
+		for _, issue := range res.Issues {
+			fmt.Fprintf(os.Stderr, "%s:%d:%d: %s\n", label, issue.Line, issue.Column, issue.Message)
+			if issue.Fix != "" {
+				fmt.Fprintf(os.Stderr, "  fix: %s\n", issue.Fix)
+			}
+		}
+		exit(2)
+	}
+	fmt.Printf("%s: ok (%d boards)\n", label, res.Boards)
+}
+
+func printBoardSchema() {
+	if _, err := os.Stdout.Write(board.Schema()); err != nil {
+		fmt.Fprintf(os.Stderr, "boards schema: %v\n", err)
+		exit(1)
 	}
 }

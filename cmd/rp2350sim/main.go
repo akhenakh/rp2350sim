@@ -215,6 +215,8 @@ func main() {
 		boardsPath   = flag.String("boards", "", "board YAML file for this run (default: embedded boards.yaml)")
 		boardName    = flag.String("board", "", "board id to attach from -boards or the embedded list")
 		listBoards   = flag.Bool("list-boards", false, "list boards and exit")
+		checkBoards  = flag.String("check-boards", "", "validate a boards.yaml file and exit (use - for the embedded list)")
+		boardSchema  = flag.Bool("board-schema", false, "print the boards.yaml JSON schema and exit")
 		steps        = flag.Uint64("steps", 50_000_000, "maximum cycles to execute")
 		secs         = flag.Float64("seconds", 0, "virtual seconds to run (overrides -steps)")
 		unhandled    = flag.Bool("unhandled", false, "report unmapped peripheral accesses at exit")
@@ -403,6 +405,14 @@ func main() {
 	flag.Parse()
 	if *listPresets {
 		printBusPresets()
+		return
+	}
+	if *boardSchema {
+		printBoardSchema()
+		return
+	}
+	if *checkBoards != "" {
+		checkBoardFile(*checkBoards)
 		return
 	}
 	if *listBoards {
