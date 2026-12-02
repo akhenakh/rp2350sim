@@ -30,6 +30,8 @@ var (
 	pinView = 0 // 0: all pins, 1: configured only
 	console = NewTextRing(256 * 1024)
 	seenPos int64
+	// snapshotSavePath is the toolbar Snapshot target (--snapshot-save).
+	snapshotSavePath = ""
 
 	boards             []BoardDef
 	selectedBoard      *BoardDef
@@ -1071,9 +1073,15 @@ func toolbar(snap MachineState) {
 		if Button(NoIcon, "Load") {
 			if !webReloadFirmware() {
 				if p := strings.TrimSpace(fwPath); p != "" {
-					_ = emu.Load(p)
-					flashMode = false
-					watchFile(p, "firmware")
+					if strings.HasSuffix(strings.ToLower(p), ".gob") {
+						if err := emu.LoadSnapshot(p); err != nil {
+							fmt.Fprintln(os.Stderr, "snapshot load:", err)
+						}
+					} else {
+						_ = emu.Load(p)
+						flashMode = false
+						watchFile(p, "firmware")
+					}
 				}
 			}
 		}
@@ -1086,6 +1094,17 @@ func toolbar(snap MachineState) {
 		}
 		if Button(NoIcon, "Reset") {
 			emu.Reset()
+		}
+		if webFileOutput() && Button(NoIcon, "Snapshot") {
+			path := snapshotSavePath
+			if path == "" {
+				path = "snapshot.gob"
+			}
+			if err := emu.SaveSnapshot(path); err != nil {
+				fmt.Fprintln(os.Stderr, "snapshot:", err)
+			} else {
+				fmt.Fprintf(os.Stderr, "snapshot saved to %s\n", path)
+			}
 		}
 		// GDB needs a listening socket; the browser has none.
 		if webHostTools() {
@@ -1109,6 +1128,8 @@ func toolbar(snap MachineState) {
 		name := "no firmware"
 		if snap.Firmware != "" {
 			name = filepath.Base(snap.Firmware)
+		} else if snap.Snapshot != "" {
+			name = filepath.Base(snap.Snapshot) + " (snapshot)"
 		}
 		if snap.FlashWrites > 0 && snap.FlashPath != "" {
 			name = filepath.Base(snap.FlashPath) + " (flash)"
@@ -3809,6 +3830,8 @@ func main() {
 	trigFlag := flag.String("logic-trigger", "", "arm a logic trigger: any, uart, i2c, spi")
 	trigPause := flag.Bool("logic-pause", false, "pause the machine when the logic trigger fires")
 	boardID := flag.String("board", "", "board id to select at startup (see --list-boards)")
+	snapshotLoad := flag.String("snapshot-load", "", "restore a machine snapshot after selecting --board")
+	snapshotSave := flag.String("snapshot-save", "", "path for the toolbar Snapshot button (default snapshot.gob)")
 	flag.Func("input", "set a board input at startup: ID=on|off|VOLTS|+N|-N (repeatable)", func(v string) error {
 		inputArgs = append(inputArgs, v)
 		return nil
@@ -3922,10 +3945,26 @@ func main() {
 		}
 		usedFlash = true
 	}
+	if *snapshotLoad != "" {
+		if *boardID == "" {
+			fmt.Fprintln(os.Stderr, "--snapshot-load needs --board")
+			os.Exit(2)
+		}
+		if err := emu.LoadSnapshot(*snapshotLoad); err != nil {
+			fmt.Fprintln(os.Stderr, "snapshot load:", err)
+			os.Exit(1)
+		}
+		fwPath = *snapshotLoad
+	}
+	snapshotSavePath = strings.TrimSpace(*snapshotSave)
 	flashMode = usedFlash
 	// Headless snapshots are one-shot: a watcher would make the frame depend
 	// on wall-clock state.
 	watchEnabled = *watchFlag && *png == ""
+	if watchEnabled && *snapshotLoad != "" {
+		fmt.Fprintln(os.Stderr, "--watch cannot watch a snapshot")
+		os.Exit(2)
+	}
 	if watchEnabled {
 		switch {
 		case fwPath != "" && usedFlash:

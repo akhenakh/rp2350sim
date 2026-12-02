@@ -51,6 +51,8 @@ Startup flags:
 | `--paused` | load the firmware but do not execute until Run |
 | `--png PATH` | render one settled frame and exit (headless) |
 | `--flash PATH` | raw flash backing image; loaded before firmware, and self-updates are written back here |
+| `--snapshot-load PATH` | restore a snapshot after selecting `--board` (starts paused unless Run) |
+| `--snapshot-save PATH` | target of the toolbar **Snapshot** button (default `snapshot.gob`) |
 | `--touch x,y` | inject a held touch at native panel coordinates |
 | `--touch-demo` | move a synthetic touch around the panel while the UI runs |
 | `--scope-zoom N`, `--scope-range V` | initial scope time zoom / full-scale volts |
@@ -71,8 +73,8 @@ so labels are present.
 
 The toolbar shows the CPU/board identity, the firmware path, **Open…** (an
 in-window file browser with path entry, breadcrumbs, sorting and filters for
-`.uf2`/`.elf`/`.bin`), **Load**, **Run**/**Pause**, **Reset**, **GDB**,
-**Board…** and the scope controls. The status
+`.uf2`/`.elf`/`.bin`), **Load**, **Run**/**Pause**, **Reset**, **Snapshot**,
+**GDB**, **Board…** and the scope controls. The status
 line under it reports the image name, virtual time, PC and SP, or `(flash)`
 after a self-update.
 
@@ -83,8 +85,14 @@ enough shows a ratio below 1× and the virtual time turns red. `--turbo` removes
 the pacing and runs as fast as the host allows (the ratio is still shown);
 `--png` snapshots always run synchronously and are unaffected.
 
-- **Load** restarts the selected image, useful after a rebuild.
+- **Load** restarts the selected image, useful after a rebuild. A `.gob` path
+  restores a snapshot instead.
 - **Reset** restarts the current image, preserving a self-updated flash.
+- **Snapshot** writes the full chip state to `--snapshot-save` (or
+  `snapshot.gob`) and the status line shows the restored snapshot name when a
+  `.gob` was loaded. Host device state (the LCD framebuffer, SD backing, network
+  sockets) is not part of the snapshot; the panel stays blank until the
+  firmware repaints it. See [snapshot.md](snapshot.md).
 - **GDB** starts or stops the GDB remote server on `--gdb ADDR` (default
   `127.0.0.1:3333`); the status line shows the listening address while it is
   active. Attach with `arm-none-eabi-gdb` and `target remote`; see

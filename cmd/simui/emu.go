@@ -54,6 +54,7 @@ type MachineState struct {
 	Pacing        bool
 	Slow          bool
 	Firmware      string
+	Snapshot      string
 	FlashPath     string
 	Boots         uint64
 	FlashWrites   uint64
@@ -208,7 +209,9 @@ type Emu struct {
 	debugger  *rp2350.Debugger
 	fwPath    string
 	flashPath string
-	lastBoots uint64
+	// snapshotPath names the restored snapshot, when the machine came from one.
+	snapshotPath string
+	lastBoots    uint64
 	// bootCount and flashWrites are cumulative across UI resets, which
 	// recreate the chip and therefore restart its own counters.
 	bootCount   uint64
@@ -474,6 +477,7 @@ func (e *Emu) SetBoard(b *BoardDef) {
 	e.pickerResume, e.pickerPaused, e.atPicker = false, false, false
 	e.board = b
 	e.errText = ""
+	e.snapshotPath = ""
 	// A board switch starts from a fresh fuse array and applies that board's
 	// seed. Reset/Load/reload keep the current rows instead.
 	e.otpFresh = true
@@ -1140,6 +1144,63 @@ func (e *Emu) SaveAudio(path string) error {
 		return fmt.Errorf("no audio source")
 	}
 	return e.audio.WriteWAV(path)
+}
+
+// SaveSnapshot writes the full chip state to path. It takes the emulator lock
+// so the machine is never serialized mid-instruction.
+func (e *Emu) SaveSnapshot(path string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return fmt.Errorf("no machine")
+	}
+	if err := e.chip.SaveSnapshot(path); err != nil {
+		e.errText = err.Error()
+		return err
+	}
+	e.errText = ""
+	return nil
+}
+
+// LoadSnapshot restores a snapshot into the current board's machine and leaves
+// it paused for the caller to start. Host-side traces are dropped because they
+// belong to the previous timeline.
+func (e *Emu) LoadSnapshot(path string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return fmt.Errorf("no machine")
+	}
+	if err := e.chip.LoadSnapshot(path); err != nil {
+		e.errText = err.Error()
+		return err
+	}
+	e.snapshotPath = path
+	e.errText = ""
+	e.hang = nil
+	e.hangText = ""
+	e.frozen = frozenLogic{}
+	e.frozenScope = frozenScope{}
+	e.traceEvents = e.traceEvents[:0]
+	e.usbEvents = e.usbEvents[:0]
+	e.uartEvents = e.uartEvents[:0]
+	e.spiEvents = e.spiEvents[:0]
+	e.i2cEvents = e.i2cEvents[:0]
+	e.hidEvents = e.hidEvents[:0]
+	e.hidQueue = e.hidQueue[:0]
+	e.console = e.console[:0]
+	e.consolePos = 0
+	e.lastBoots = e.chip.BootCount()
+	e.bootCount = e.lastBoots
+	e.lastChipFW = e.chip.FlashWrites()
+	e.running = false
+	e.slow = false
+	e.speed = 0
+	e.applyInputsLocked()
+	if e.debugger != nil {
+		e.debugger.Pause(0, e.chip.CPU0.R[15], e.chip.Cycles)
+	}
+	return nil
 }
 
 // USBEvents returns the recent CDC transfers.
@@ -2742,6 +2803,7 @@ func (e *Emu) loadFlash(path string, start, preservePause bool) error {
 	e.img = nil
 	e.debugInfo = nil
 	e.fwPath = path
+	e.snapshotPath = ""
 	e.errText = ""
 	e.resetChip()
 	e.chip.LoadFlashImage(data)
@@ -2826,6 +2888,7 @@ func (e *Emu) installImage(img *firmware.Image, name string, info *debug.Info, s
 	e.img = img
 	e.debugInfo = info
 	e.fwPath = name
+	e.snapshotPath = ""
 	e.errText = ""
 	if err := e.loadLocked(); err != nil {
 		e.errText = err.Error()
@@ -3220,6 +3283,7 @@ func (e *Emu) Snapshot() MachineState {
 		e.slow = false
 	}
 	s.Firmware = e.fwPath
+	s.Snapshot = e.snapshotPath
 	s.FlashPath = e.flashPath
 	e.syncFlashStatsLocked()
 	s.Boots = e.bootCount
