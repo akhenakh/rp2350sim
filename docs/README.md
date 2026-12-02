@@ -38,6 +38,11 @@ The desktop UI also runs in the browser as a
 - **Scripted device plugins**: a BME280, SPI flash, modem or companion radio
   can be shipped as a `.lua` or `.wasm` file and loaded from a board or the
   Plugins tab. See [device plugins](plugins.md).
+- **MPU enforcement**: Cortex-M33 MPU regions are checked on every fetch and
+  data access; violations raise MemManage faults, so Zephyr userspace and
+  FreeRTOS stack guards work. See [mpu.md](mpu.md).
+- **Save/restore snapshots**: the whole machine state serializes to a gob file
+  for regression tests and rewind debugging. See [snapshot.md](snapshot.md).
 - **Distribution**: Homebrew on macOS, AUR on Arch, and release archives with
   verifiable GitHub build provenance.
 
@@ -56,6 +61,8 @@ The desktop UI also runs in the browser as a
 | [ui.md](ui.md) | the desktop UI: board picker, `boards.yaml`, tabs, scope, logic analyzer, bus presets and live reload |
 | [wasm.md](wasm.md) | the same UI compiled to WebAssembly: live demo, build, URL parameters, stripped host devices and browser speed |
 | [debug.md](debug.md) | the Debug tab, symbols, breakpoints, watchpoints, memory and variables |
+| [mpu.md](mpu.md) | Memory Protection Unit: region enforcement, MemManage faults, limitations |
+| [snapshot.md](snapshot.md) | save and restore full machine snapshots for regression and rewind |
 | [boards-yaml.md](boards-yaml.md) | complete `boards.yaml` field reference, defaults, validation and examples |
 | [boards.md](boards.md) | supported boards, wiring, peripherals and current limitations |
 | [ci.md](ci.md) | running firmware in CI, injecting input, asserting output and signals, capturing artifacts |

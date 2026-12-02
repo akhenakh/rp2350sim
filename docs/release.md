@@ -133,6 +133,16 @@ Working notes for changes after v0.6 go here.
   improves from 11.45 to 12.70 Mcycles/s at 1 virtual second (~11%) and from
   12.82 to 13.86 Mcycles/s over 5 seconds (~8%) on a Ryzen 9 7900X; see
   `bench/README.md` in the repository.
+- Memory Protection Unit enforcement: the Cortex-M33 MPU regions configured
+  through `MPU_RBAR`/`MPU_RLAR` are checked on every instruction fetch and
+  data access. A violation raises a MemManage fault (exception 4) with
+  `MMFSR`/`MMFAR` populated and escalates to HardFault when it cannot be
+  taken, so Zephyr `CONFIG_USERSPACE` and FreeRTOS MPU stack guards now
+  isolate tasks. See [mpu.md](mpu.md).
+- Save/restore snapshots: `Chip.SaveSnapshot`/`LoadSnapshot` serialize the
+  full machine state (flash, SRAM, PSRAM, both cores, peripherals, pins,
+  virtual time) to a gob file for regression testing, rewind debugging and
+  CI golden tests. See [snapshot.md](snapshot.md).
 - Audit fixes: PIO side-set wins over overlapping OUT/SET/MOV and survives a
   restart or GPIOBASE move; the two-core-register VFP `VMOV` decodes odd
   single pairs and rejects D16-D31; clearing `SIE_CTRL.PULLUP_EN` detaches and

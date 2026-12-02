@@ -78,8 +78,9 @@ block forever. Build directories are kept between runs; set
 
 ## Limits
 
-- Supervisor configurations only: the MPU/SAU registers are stored but not
-  enforced, so `CONFIG_USERSPACE` isolation and MPU stack guards do not work.
+- MPU regions are now enforced: `CONFIG_USERSPACE` isolation and MPU stack
+  guards work for supervisor and user threads. SAU/TrustZone partitioning is
+  still stored but not enforced.
 - Usage/bus/mem fault escalation is not generated; tests that deliberately
   fault (for example `tests/arch/arm/arm_interrupt`'s ESF test) halt instead.
 - MSPLIM/PSPLIM are stored but violations are not checked.
