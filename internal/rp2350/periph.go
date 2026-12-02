@@ -18,12 +18,12 @@ type regBlock struct {
 	// consumes the access. Used by write-only registers whose byte order
 	// depends on the transfer size (SHA-256 WDATA).
 	writeSizeFn func(c *Chip, addr uint32, v uint32, size int) bool
-	// setFn, when set, handles a write through the +0x2000 SET alias. Status
-	// and write-one-to-clear bits must not be fed back from the read value.
-	setFn func(c *Chip, off uint32, v uint32)
-	// clearFn, when set, handles a write through the +0x3000 CLR alias. A
-	// W1C register needs the written mask rather than the resulting value, so
-	// such blocks bypass the default read-modify-write.
+	// xorFn, setFn and clearFn, when set, handle writes through the +0x1000,
+	// +0x2000 and +0x3000 atomic aliases. Status and write-one-to-clear bits
+	// must not be fed back from the read value, so such blocks bypass the
+	// default read-modify-write.
+	xorFn   func(c *Chip, off uint32, v uint32)
+	setFn   func(c *Chip, off uint32, v uint32)
 	clearFn func(c *Chip, off uint32, v uint32)
 	// resetFn, when set, restores any post-zero reset values and peripheral
 	// state after the register file has been cleared.

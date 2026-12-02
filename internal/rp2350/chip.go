@@ -2067,7 +2067,11 @@ func (c *Chip) writeMMIO(addr, v uint32) {
 	if off, b, ok := c.aliasTarget(addr); ok {
 		switch {
 		case addr >= b.base+0x1000 && addr < b.base+0x2000: // XOR
-			b.write(c, off, b.peek(off)^v)
+			if b.xorFn != nil {
+				b.xorFn(c, off, v)
+			} else {
+				b.write(c, off, b.peek(off)^v)
+			}
 		case addr >= b.base+0x2000 && addr < b.base+0x3000: // SET
 			if b.setFn != nil {
 				b.setFn(c, off, v)
@@ -2201,7 +2205,11 @@ func (c *Chip) writeMMIONarrow(addr uint32, v uint32, size int) {
 	if off, b, ok := c.aliasTarget(addr); ok {
 		switch {
 		case addr >= b.base+0x1000 && addr < b.base+0x2000: // XOR
-			b.write(c, off, b.peek(off)^word)
+			if b.xorFn != nil {
+				b.xorFn(c, off, word)
+			} else {
+				b.write(c, off, b.peek(off)^word)
+			}
 		case addr >= b.base+0x2000 && addr < b.base+0x3000: // SET
 			if b.setFn != nil {
 				b.setFn(c, off, word)

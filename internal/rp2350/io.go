@@ -326,7 +326,7 @@ func (p *PinState) setOutput(pin int, level bool) {
 	} else {
 		p.Out &^= bit
 	}
-	if p.rawLevel(pin) != before && (p.OnChange != nil || len(p.changeListeners) != 0) {
+	if p.rawLevel(pin) != before && (p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0) {
 		p.fireChange(pin, p.rawLevel(pin))
 	}
 }
@@ -339,7 +339,7 @@ func (p *PinState) setOE(pin int, oe bool) {
 	} else {
 		p.OE &^= bit
 	}
-	if p.rawLevel(pin) != before && (p.OnChange != nil || len(p.changeListeners) != 0) {
+	if p.rawLevel(pin) != before && (p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0) {
 		p.fireChange(pin, p.rawLevel(pin))
 	}
 }
@@ -422,6 +422,37 @@ func (io *ioBank) init(c *Chip) {
 			io.watch(c)
 		}
 		io.updateIRQ(c)
+	}
+	// Atomic aliases cannot be derived from a read-back for the synthesized
+	// INTR latch: the alias modifies the peripheral state in place, so CLR
+	// clears exactly the written bits instead of feeding the result through
+	// the W1C write path.
+	io.bank0.xorFn = func(c *Chip, off, v uint32) {
+		if off >= gpioIntr0 && off < gpioIntr0+gpioIRQWords*4 {
+			io.watch(c)
+			io.intr[(off-gpioIntr0)/4] ^= v
+			io.updateIRQ(c)
+			return
+		}
+		io.bank0.write(c, off, io.bank0.peek(off)^v)
+	}
+	io.bank0.setFn = func(c *Chip, off, v uint32) {
+		if off >= gpioIntr0 && off < gpioIntr0+gpioIRQWords*4 {
+			io.watch(c)
+			io.intr[(off-gpioIntr0)/4] |= v
+			io.updateIRQ(c)
+			return
+		}
+		io.bank0.write(c, off, io.bank0.peek(off)|v)
+	}
+	io.bank0.clearFn = func(c *Chip, off, v uint32) {
+		if off >= gpioIntr0 && off < gpioIntr0+gpioIRQWords*4 {
+			io.watch(c)
+			io.intr[(off-gpioIntr0)/4] &^= v
+			io.updateIRQ(c)
+			return
+		}
+		io.bank0.write(c, off, io.bank0.peek(off)&^v)
 	}
 	io.pads.writeFn = func(c *Chip, off, v uint32) {
 		if off >= 0x04 && off < 0x04+4*48 && (off-0x04)%4 == 0 {
@@ -881,7 +912,7 @@ func (p *PinState) levelWith(out, oe uint64, pin int) bool {
 // output latch or output enable changed. A pad whose isolation latch holds the
 // controls or whose output is disabled cannot change on the wire.
 func (c *Chip) pinsChanged(oldOut, oldOE uint64) {
-	if c.Pins.OnChange == nil && len(c.Pins.changeListeners) == 0 {
+	if c.Pins.OnChange == nil && c.Pins.irqChange == nil && len(c.Pins.changeListeners) == 0 {
 		return
 	}
 	changed := ((c.Pins.Out ^ oldOut) | (c.Pins.OE ^ oldOE)) &^ c.Pins.padISO &^ c.Pins.padOD

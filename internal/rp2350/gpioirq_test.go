@@ -100,3 +100,64 @@ func TestGPIOInterruptPerCoreAndInversion(t *testing.T) {
 		t.Fatalf("INTR0 = %#x, want inverted falling edge", got)
 	}
 }
+
+func TestGPIOInterruptSIOOutputEdge(t *testing.T) {
+	c := New()
+	const pin = 6
+	const ctrlBase = 0x40028000
+	const pads = 0x40038000
+	const proc0Inte = 0x40028248
+	const intr0 = 0x40028230
+	const sio = uint32(SIOBase)
+
+	c.Write32(pads+4+4*pin, 1<<6) // PADS: IE on
+	c.Write32(ctrlBase+uint32(pin)*8+4, 5)
+	base := uint32(pin%8) * 4
+	edgeHigh := uint32(1) << (base + 3)
+	c.Write32(proc0Inte, edgeHigh)
+
+	// No pin listener is attached; the SIO output change must still reach the
+	// IO_BANK0 edge detector.
+	c.Write32(sio+0x30, 1<<pin) // GPIO_OE
+	c.Write32(sio+0x18, 1<<pin) // GPIO_OUT_SET
+	if got := c.Read32(intr0); got&edgeHigh == 0 {
+		t.Fatalf("INTR0 = %#x, want SIO rising edge", got)
+	}
+}
+
+func TestGPIOInterruptIntrAliases(t *testing.T) {
+	c := New()
+	const pin = 7
+	const ctrlBase = 0x40028000
+	const pads = 0x40038000
+	const proc0Inte = 0x40028248
+	const intr0 = 0x40028230
+	const setAlias = 0x2000
+	const clrAlias = 0x3000
+	const xorAlias = 0x1000
+
+	c.Write32(pads+4+4*pin, 1<<6)
+	c.Write32(ctrlBase+uint32(pin)*8+4, 5)
+	edgeHigh := uint32(1) << (uint(pin%8)*4 + 3)
+	c.Write32(proc0Inte, edgeHigh)
+	c.Pins.SetExternal(pin, true)
+	if got := c.Read32(intr0); got&edgeHigh == 0 {
+		t.Fatalf("INTR0 = %#x, want edge", got)
+	}
+
+	// CLR removes exactly the written bit, not the complement of the live
+	// latch.
+	c.Write32(intr0+clrAlias, edgeHigh)
+	if got := c.Read32(intr0); got&edgeHigh != 0 {
+		t.Fatalf("INTR0 after CLR = %#x, want cleared", got)
+	}
+
+	c.Write32(intr0+setAlias, edgeHigh)
+	if got := c.Read32(intr0); got&edgeHigh == 0 {
+		t.Fatalf("INTR0 after SET = %#x, want set", got)
+	}
+	c.Write32(intr0+xorAlias, edgeHigh)
+	if got := c.Read32(intr0); got&edgeHigh != 0 {
+		t.Fatalf("INTR0 after XOR = %#x, want cleared", got)
+	}
+}
