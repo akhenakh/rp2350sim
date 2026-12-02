@@ -1,0 +1,1526 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/akhenakh/rp2350sim/boards.schema.json",
+  "title": "rp2350sim boards.yaml",
+  "description": "Board definitions for the RP2350 emulator CLI and desktop UI.",
+  "type": "object",
+  "required": [
+    "boards"
+  ],
+  "properties": {
+    "boards": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/board"
+      },
+      "description": "Board definitions",
+      "minItems": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "board": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique board id"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name; defaults to id"
+        },
+        "description": {
+          "type": "string",
+          "description": "One-line description shown in the picker"
+        },
+        "package": {
+          "type": "string",
+          "enum": [
+            "",
+            "qfn60",
+            "qfn80"
+          ],
+          "description": "RP2350A QFN-60 or RP2350B QFN-80"
+        },
+        "hstx": {
+          "type": "boolean",
+          "description": "Enable the DVI/HSTX tab"
+        },
+        "lcd": {
+          "$ref": "#/$defs/lcd"
+        },
+        "touch": {
+          "$ref": "#/$defs/touch"
+        },
+        "imu": {
+          "$ref": "#/$defs/imu"
+        },
+        "battery": {
+          "$ref": "#/$defs/battery"
+        },
+        "sd": {
+          "$ref": "#/$defs/sd"
+        },
+        "ethernet": {
+          "$ref": "#/$defs/ethernet"
+        },
+        "ws2812": {
+          "$ref": "#/$defs/ws2812"
+        },
+        "psram": {
+          "$ref": "#/$defs/psram"
+        },
+        "analog": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signal"
+          },
+          "description": "Generated analog waveforms"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/input"
+          },
+          "description": "Interactive board controls"
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "description": "GPIO number (0-47; package-dependent)",
+            "minimum": 0,
+            "maximum": 47
+          },
+          "description": "GPIOs preselected in the scope"
+        },
+        "logic": {
+          "$ref": "#/$defs/logic"
+        },
+        "serial": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/serial"
+          }
+        },
+        "i2c_tcp": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/i2c_tcp"
+          }
+        },
+        "spi_tcp": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spi_tcp"
+          }
+        },
+        "i2c_presets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/i2c_preset"
+          }
+        },
+        "spi_presets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spi_preset"
+          }
+        },
+        "onewire": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/onewire"
+          }
+        },
+        "dht": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dht"
+          }
+        },
+        "ultrasonic": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ultrasonic"
+          }
+        },
+        "gps": {
+          "$ref": "#/$defs/gps"
+        },
+        "can": {
+          "$ref": "#/$defs/can"
+        },
+        "i2c_plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/i2c_plugin"
+          }
+        },
+        "spi_plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/spi_plugin"
+          }
+        },
+        "serial_plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uart_plugin"
+          }
+        },
+        "wifi": {
+          "$ref": "#/$defs/wifi"
+        },
+        "ble": {
+          "$ref": "#/$defs/ble"
+        },
+        "audio": {
+          "$ref": "#/$defs/audio"
+        },
+        "midi": {
+          "$ref": "#/$defs/midi"
+        },
+        "otp": {
+          "$ref": "#/$defs/otp"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "description": "One selectable board definition"
+    },
+    "lcd": {
+      "type": "object",
+      "properties": {
+        "spi": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "dc": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "rst": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "width": {
+          "type": "integer",
+          "description": "Logical width",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "description": "Logical height",
+          "minimum": 1
+        },
+        "rotation": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Logical panel rotation"
+        },
+        "backlight": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spi",
+        "cs",
+        "dc",
+        "rst",
+        "width",
+        "height"
+      ],
+      "description": "ST7789-style SPI panel"
+    },
+    "touch": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "addr": {
+          "type": "integer",
+          "description": "7-bit I2C address",
+          "minimum": 8,
+          "maximum": 119
+        },
+        "int": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "rst": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "width": {
+          "type": "integer",
+          "description": "Touch width",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "description": "Touch height",
+          "minimum": 1
+        },
+        "rotation": {
+          "type": "integer",
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "description": "Logical panel rotation"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "addr",
+        "int",
+        "width",
+        "height"
+      ],
+      "description": "Capacitive touch controller"
+    },
+    "imu": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "addr": {
+          "type": "integer",
+          "description": "7-bit I2C address",
+          "minimum": 8,
+          "maximum": 119
+        },
+        "int": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "int2": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "addr",
+        "int"
+      ],
+      "description": "QMI8658 IMU"
+    },
+    "battery": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "divider": {
+          "type": "number",
+          "description": "Resistor divider ratio"
+        },
+        "volts": {
+          "type": "number",
+          "description": "Initial voltage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pin"
+      ],
+      "description": "Battery voltage monitor"
+    },
+    "sd": {
+      "type": "object",
+      "properties": {
+        "spi": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "image": {
+          "type": "string",
+          "description": "FAT16 image path"
+        },
+        "dir": {
+          "type": "string",
+          "description": "Host directory backing the card"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spi",
+        "cs"
+      ],
+      "description": "microSD card"
+    },
+    "ethernet": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "w5500",
+            "w6300",
+            "ch9120"
+          ],
+          "description": "Ethernet controller"
+        },
+        "spi": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cfg0": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "rst": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "tcpcs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "description": "SPI or UART Ethernet controller"
+    },
+    "ws2812": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pin"
+      ],
+      "description": "WS2812B strip on one GPIO"
+    },
+    "psram": {
+      "type": "object",
+      "properties": {
+        "size_mb": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            16
+          ]
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "latency": {
+          "type": "integer",
+          "description": "Extra cycles per access",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "size_mb",
+        "cs"
+      ],
+      "description": "QMI chip-select-1 PSRAM"
+    },
+    "signal": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "wave": {
+          "type": "string",
+          "enum": [
+            "sine",
+            "square",
+            "triangle",
+            "ramp",
+            "noise"
+          ]
+        },
+        "hz": {
+          "type": "number",
+          "description": "Frequency in Hz"
+        },
+        "amplitude": {
+          "type": "number",
+          "description": "Amplitude in volts"
+        },
+        "offset": {
+          "type": "number",
+          "description": "DC offset in volts"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pin",
+        "wave"
+      ],
+      "description": "Generated analog source"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "button",
+            "switch",
+            "encoder",
+            "adc",
+            "bootsel"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Input id used by --input"
+        },
+        "label": {
+          "type": "string",
+          "description": "Display label"
+        },
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "pin_a": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "pin_b": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "active_low": {
+          "type": "boolean",
+          "description": "Active-low level (default true)"
+        },
+        "initial": {
+          "type": "boolean",
+          "description": "Initial switch state"
+        },
+        "volts": {
+          "type": "number",
+          "description": "Initial ADC volts"
+        },
+        "min": {
+          "type": "number",
+          "description": "ADC slider minimum"
+        },
+        "max": {
+          "type": "number",
+          "description": "ADC slider maximum"
+        },
+        "step": {
+          "type": "number",
+          "description": "ADC slider step"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id"
+      ],
+      "description": "Interactive board control"
+    },
+    "logic": {
+      "type": "object",
+      "properties": {
+        "uart": {
+          "$ref": "#/$defs/logic_uart"
+        },
+        "i2c": {
+          "$ref": "#/$defs/logic_i2c"
+        },
+        "spi": {
+          "$ref": "#/$defs/logic_spi"
+        }
+      },
+      "additionalProperties": false,
+      "required": "Logic-analyzer decoders"
+    },
+    "logic_uart": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "tx": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "rx": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "baud": {
+          "type": "integer",
+          "description": "Baud rate",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "tx",
+        "rx"
+      ]
+    },
+    "logic_i2c": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sda": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "scl": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "sda",
+        "scl"
+      ]
+    },
+    "logic_spi": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sck": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "mosi": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "miso": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "sck",
+        "mosi"
+      ]
+    },
+    "serial": {
+      "type": "object",
+      "properties": {
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "listen": {
+          "type": "string",
+          "description": "Host:port to listen on"
+        }
+      },
+      "additionalProperties": false,
+      "description": "UART TCP bridge"
+    },
+    "i2c_tcp": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "addrs": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "description": "7-bit address",
+            "minimum": 8,
+            "maximum": 119
+          }
+        },
+        "listen": {
+          "type": "string"
+        },
+        "connect": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "I2C Bus Pirate bridge"
+    },
+    "spi_tcp": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "listen": {
+          "type": "string"
+        },
+        "connect": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "SPI Bus Pirate bridge"
+    },
+    "i2c_preset": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "preset": {
+          "type": "string",
+          "description": "Preset name"
+        },
+        "addr": {
+          "type": "integer",
+          "description": "7-bit address; 0 = model default",
+          "minimum": 0,
+          "maximum": 119
+        },
+        "int": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "int_a": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "int_b": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "sqw": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "file": {
+          "type": "string",
+          "description": "Persistence file"
+        },
+        "inputs": {
+          "type": "integer",
+          "description": "MCP23017 input mask",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "pullups": {
+          "type": "integer",
+          "description": "MCP23017 pull-up mask",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "toggle_ms": {
+          "type": "integer",
+          "description": "Input toggle period",
+          "minimum": 0
+        },
+        "wr_ms": {
+          "type": "integer",
+          "description": "AT24Cxx write-cycle time",
+          "minimum": 0
+        },
+        "temp": {
+          "type": "number",
+          "description": "SHT4x temperature"
+        },
+        "rh": {
+          "type": "number",
+          "description": "SHT4x relative humidity"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preset"
+      ],
+      "description": "Built-in I2C device preset"
+    },
+    "spi_preset": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "preset": {
+          "type": "string",
+          "description": "Preset name"
+        },
+        "volts": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "description": "Channel voltage"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "preset"
+      ],
+      "description": "Built-in SPI device preset"
+    },
+    "onewire": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "type": {
+          "type": "string",
+          "description": "Device type"
+        },
+        "temperature": {
+          "type": "number",
+          "description": "Temperature in C"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pin"
+      ],
+      "description": "1-Wire sensor"
+    },
+    "dht": {
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "dht11",
+            "dht22",
+            "DHT11",
+            "DHT22"
+          ]
+        },
+        "humidity": {
+          "type": "number",
+          "description": "Relative humidity %"
+        },
+        "temperature": {
+          "type": "number",
+          "description": "Temperature in C"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pin"
+      ],
+      "description": "DHT11/DHT22 sensor"
+    },
+    "ultrasonic": {
+      "type": "object",
+      "properties": {
+        "trig": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "echo": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "distance_cm": {
+          "type": "number",
+          "description": "Measured distance in cm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "trig",
+        "echo"
+      ],
+      "description": "HC-SR04 sensor"
+    },
+    "gps": {
+      "type": "object",
+      "properties": {
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lon": {
+          "type": "number"
+        },
+        "altitude": {
+          "type": "number"
+        },
+        "speed_mps": {
+          "type": "number"
+        },
+        "course": {
+          "type": "number"
+        },
+        "satellites": {
+          "type": "integer",
+          "description": "Satellite count",
+          "minimum": 0
+        },
+        "fix": {
+          "type": "boolean",
+          "description": "Emit a fix"
+        },
+        "rate_ms": {
+          "type": "integer",
+          "description": "Sentence period in ms",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "NMEA GPS source"
+    },
+    "can": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "int": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "peer_id": {
+          "type": "integer",
+          "description": "CAN peer id"
+        },
+        "reply_id": {
+          "type": "integer",
+          "description": "CAN reply id"
+        }
+      },
+      "additionalProperties": false,
+      "description": "MCP2515 CAN controller"
+    },
+    "plugin": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name"
+        },
+        "file": {
+          "type": "string",
+          "description": "Desktop Lua/WASM path"
+        },
+        "url": {
+          "type": "string",
+          "description": "Browser Lua/WASM URL"
+        },
+        "config": {
+          "type": "object",
+          "description": "Opaque Lua table / JSON object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false,
+      "description": "Scripted device model"
+    },
+    "i2c_plugin": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "bus": {
+          "type": "integer",
+          "description": "I2C controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "addr": {
+          "type": "integer",
+          "description": "7-bit address",
+          "minimum": 8,
+          "maximum": 119
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "addr"
+      ],
+      "description": "Scripted I2C device"
+    },
+    "spi_plugin": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "cs"
+      ],
+      "description": "Scripted SPI device"
+    },
+    "uart_plugin": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "description": "GPIO number (0-47; package-dependent)",
+            "minimum": 0,
+            "maximum": 47
+          },
+          "description": "Named GPIO restrictions"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uart"
+      ],
+      "description": "Scripted UART device"
+    },
+    "wifi": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "ch9120",
+            "cyw43439"
+          ],
+          "description": "Transport; empty means ch9120"
+        },
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cfg0": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "rst": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "tcpcs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "reg_on": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "data": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "clk": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "mac": {
+          "type": "string",
+          "description": "Station MAC"
+        },
+        "ssid": {
+          "type": "string",
+          "description": "Virtual AP SSID"
+        },
+        "password": {
+          "type": "string",
+          "description": "Virtual AP passphrase"
+        },
+        "hosts": {
+          "type": "object",
+          "description": "DNS name -> address or list of addresses",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "dns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "DHCP option 6 server"
+          }
+        },
+        "dns_faults": {
+          "type": "object",
+          "description": "Per-server DNS fault injection",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/dns_fault"
+              }
+            ]
+          }
+        },
+        "dns_rotate": {
+          "type": "boolean"
+        },
+        "no_net": {
+          "type": "boolean"
+        },
+        "no_hairpin": {
+          "type": "boolean"
+        },
+        "ntp_passthrough": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "description": "CH9120 or CYW43439 Wi-Fi transport"
+    },
+    "dns_fault": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "drop",
+            "servfail",
+            "nxdomain",
+            "delay"
+          ]
+        },
+        "delay": {
+          "type": "string",
+          "description": "Go duration, e.g. 200ms"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "description": "DNS fault"
+    },
+    "ble": {
+      "type": "object",
+      "properties": {
+        "addr": {
+          "type": "string",
+          "description": "Peer address"
+        },
+        "host_wake": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "seed": {
+          "type": "integer",
+          "description": "PRNG seed"
+        }
+      },
+      "additionalProperties": false,
+      "description": "CYW43 BLE symbol-hook controller"
+    },
+    "audio": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "i2s",
+            "pdm",
+            "pwm"
+          ]
+        },
+        "bclk": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "lrclk": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "data": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "clock": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "pin": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "bits": {
+          "type": "integer",
+          "description": "Sample bits",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "rate": {
+          "type": "integer",
+          "description": "Sample rate",
+          "minimum": 1
+        },
+        "decimation": {
+          "type": "integer",
+          "description": "PDM decimation",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "description": "Audio decoder"
+    },
+    "midi": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "usb",
+            "uart"
+          ]
+        },
+        "uart": {
+          "type": "integer",
+          "description": "UART controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "description": "MIDI source"
+    },
+    "otp": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "OTP JSON seed"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/otp_row"
+          }
+        },
+        "persist": {
+          "type": "string",
+          "description": "Persistence file"
+        }
+      },
+      "additionalProperties": false,
+      "description": "OTP fuse seed"
+    },
+    "otp_row": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": "integer",
+          "description": "OTP row",
+          "minimum": 0
+        },
+        "data": {
+          "type": "integer",
+          "description": "16-bit data (ECC generated)",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "raw": {
+          "type": "integer",
+          "description": "24-bit raw fuse value",
+          "minimum": 0,
+          "maximum": 16777215
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "row"
+      ],
+      "description": "Inline OTP row"
+    }
+  }
+}
