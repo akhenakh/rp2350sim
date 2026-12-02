@@ -15,7 +15,8 @@ against the configured regions; a violation raises a **MemManage fault**
 - `AP[2:1]`: 00 = RW privileged, 01 = RW any, 10 = RO privileged, 11 = RO any.
 - `XN` (execute-never).
 - Privileged default memory map when `PRIVDEFENA` is set.
-- Unprivileged accesses to uncovered addresses fault.
+- Unprivileged accesses to uncovered addresses fault; privileged accesses
+  fault too unless `PRIVDEFENA` provides the background map.
 - Escalation to HardFault when the MemManage cannot be taken (FAULTMASK or
   already in HardFault).
 
