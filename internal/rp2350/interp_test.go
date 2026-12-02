@@ -85,8 +85,11 @@ func TestInterpClamp(t *testing.T) {
 	c := New()
 	c.core = 0
 	base := interpSIO + interp1Base
-	ctrl := uint32(2) | uint32(29)<<10 | uint32(1)<<15 | uint32(1)<<21
+	ctrl := uint32(2) | uint32(29)<<10 | uint32(1)<<15 | uint32(1)<<22
 	c.Write32(base+interpCtrl0, ctrl)
+	if got := c.Read32(base + interpCtrl0); got&(1<<22) == 0 {
+		t.Fatalf("CTRL_LANE0 lost CLAMP: %#x", got)
+	}
 	c.Write32(base+interpBase0, 0)
 	c.Write32(base+interpBase1, 255)
 	want := []uint32{0, 0, 0, 0, 0, 64, 128, 192, 255}
@@ -95,5 +98,53 @@ func TestInterpClamp(t *testing.T) {
 		if got := c.Read32(base + interpPeek0); got != want[i] {
 			t.Fatalf("clamp %d = %d, want %d", in, got, want[i])
 		}
+	}
+}
+
+func TestInterpClampFullKeepsBothLanes(t *testing.T) {
+	c := New()
+	c.core = 0
+	base := interpSIO + interp1Base
+	c.Write32(base+interpCtrl0, interpDefaultCtrl|1<<22)
+	c.Write32(base+interpCtrl1, interpDefaultCtrl)
+	c.Write32(base+interpAccum0, 1000)
+	c.Write32(base+interpAccum1, 7)
+	c.Write32(base+interpBase2, 0x1000)
+	// Clamp only redefines PEEK0/POP0; FULL still adds both lane values.
+	if got := c.Read32(base + interpPeekFull); got != 0x1000+1000+7 {
+		t.Fatalf("clamp FULL = %#x, want %#x", got, 0x1000+1000+7)
+	}
+}
+
+func TestInterpForceMSBIsBusOnly(t *testing.T) {
+	c := New()
+	c.core = 0
+	base := interpSIO + interp0Base
+	c.Write32(base+interpCtrl0, interpDefaultCtrl|3<<19)
+	c.Write32(base+interpAccum0, 0)
+	c.Write32(base+interpBase0, 1)
+	for i := range uint32(3) {
+		if got := c.Read32(base + interpPeek0); got != 0x30000000|(1+i) {
+			t.Fatalf("peek0 #%d = %#x, want %#x", i, got, 0x30000000|(1+i))
+		}
+		c.Read32(base + interpPop0)
+	}
+	// POP wrote the unforced lane result back into ACCUM0.
+	if got := c.Read32(base + interpAccum0); got != 3 {
+		t.Fatalf("accum0 = %d, want 3", got)
+	}
+}
+
+func TestInterpCtrlReservedBits(t *testing.T) {
+	c := New()
+	c.core = 0
+	base := interpSIO + interp1Base
+	c.Write32(base+interpCtrl0, ^uint32(0))
+	if got := c.Read32(base + interpCtrl0); got != 0x5FFFFF {
+		t.Fatalf("INTERP1 CTRL_LANE0 = %#x, want 0x5fffff", got)
+	}
+	c.Write32(base+interpCtrl1, ^uint32(0))
+	if got := c.Read32(base + interpCtrl1); got != 0x1FFFFF {
+		t.Fatalf("INTERP1 CTRL_LANE1 = %#x, want 0x1fffff", got)
 	}
 }

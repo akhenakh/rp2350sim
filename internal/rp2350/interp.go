@@ -118,6 +118,8 @@ func (s *sioBlock) interpRead(c *Chip, off uint32, pop bool) uint32 {
 	}
 	lane0, lane1, full := in.evaluate(idx)
 	if pop {
+		// FORCE_MSB only affects the value presented on the bus; the lane
+		// results fed back into the accumulators stay unforced.
 		next0, next1 := lane0, lane1
 		if in.ctrl[0]&(1<<17) != 0 { // CROSS_RESULT lane 0
 			next0 = lane1
@@ -129,9 +131,9 @@ func (s *sioBlock) interpRead(c *Chip, off uint32, pop bool) uint32 {
 	}
 	switch reg {
 	case interpPop0, interpPeek0:
-		return lane0
+		return interpForce(lane0, in.ctrl[0])
 	case interpPop1, interpPeek1:
-		return lane1
+		return interpForce(lane1, in.ctrl[1])
 	case interpPopFull, interpPeekFull:
 		return full
 	}
@@ -155,9 +157,15 @@ func (s *sioBlock) writeInterp(c *Chip, off, v uint32) {
 	case interpBase2:
 		in.base[2] = v
 	case interpCtrl0:
-		in.ctrl[0] = v & 0x3FFFFF
+		// INTERP1 uses bit 22 for CLAMP; INTERP0 reserves it and uses
+		// bit 21 for BLEND.
+		mask := uint32(0x3FFFFF)
+		if idx == 1 {
+			mask = 0x5FFFFF
+		}
+		in.ctrl[0] = v & mask
 	case interpCtrl1:
-		in.ctrl[1] = v & 0x3FFFFF
+		in.ctrl[1] = v & 0x1FFFFF
 	case interpAccum0Add:
 		in.accum[0] += v & 0xFFFFFF
 	case interpAccum1Add:
@@ -267,12 +275,9 @@ func (in *interpState) evaluate(idx int) (uint32, uint32, uint32) {
 		lane1 = interpBlend(in.base[0], in.base[1], alpha, in.ctrl[1]&(1<<15) != 0)
 		full = in.base[2] + raw0
 	}
-	if idx == 1 && in.ctrl[0]&(1<<21) != 0 { // clamp
+	if idx == 1 && in.ctrl[0]&(1<<22) != 0 { // clamp
 		lane0 = interpClamp(raw0, in.base[0], in.base[1], in.ctrl[0]&(1<<15) != 0)
-		full = in.base[2] + lane0 + raw1
 	}
-	lane0 = interpForce(lane0, in.ctrl[0])
-	lane1 = interpForce(lane1, in.ctrl[1])
 	return lane0, lane1, full
 }
 
