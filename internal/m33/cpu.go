@@ -121,6 +121,10 @@ type CPU struct {
 	Interrupts Interrupts
 	// execCheck is the bus's full-instruction execute check, when it has one.
 	execCheck ExecChecker
+	// LastIT is the ITSTATE before the most recently started instruction. A
+	// deferred bus fault restores it so the stacked xPSR describes the
+	// faulting instruction, not the next one in the IT block.
+	LastIT uint8
 	// CodeFetch, when set, observes an instruction address on a predecode
 	// miss. The chip uses it to remember PSRAM pages that hold code so a data
 	// store does not invalidate the whole predecode cache.
@@ -447,6 +451,12 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 	hw1 = c.Bus.Read16(pc)
 	wide = hw1 >= 0xE800
 	if wide {
+		// Validate the whole fetch before reading the second halfword: an
+		// instruction-fetch fault must report IACCVIOL, not the DACCVIOL a
+		// data read of pc+2 would record.
+		if c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+			return hw1, 0, true
+		}
 		if c.CodeFetch != nil {
 			c.CodeFetch(pc + 2)
 		}
@@ -481,6 +491,7 @@ func (c *CPU) Step() int {
 	}
 
 	c.exceptionBack = false
+	c.LastIT = c.itstate
 	pc := c.R[15]
 	c.curPC = pc
 	hw1, hw2, wide := c.fetch(pc)
@@ -721,6 +732,10 @@ func (c *CPU) Exception(n uint32) {
 	// PC is loaded from the validated vector table, with the Thumb bit stripped.
 	c.R[15] = vector &^ 1
 }
+
+// SetITState restores a saved ITSTATE, used when a deferred fault re-enters
+// the faulting instruction.
+func (c *CPU) SetITState(v uint8) { c.itstate = v }
 
 // readVector fetches an exception vector through the default memory map when
 // the bus supports it.

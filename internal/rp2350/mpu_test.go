@@ -304,3 +304,72 @@ func TestMPUVectorFetchBypassesMPU(t *testing.T) {
 		t.Fatalf("PC = %#x, want 0x20000100", c.CPU0.R[15])
 	}
 }
+
+func TestMPU32BitFetchAcrossUnreadableRegion(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	n := c.ppb[0]
+	// Region 0: 0x20000000-0x2000001F, RW any, executable.
+	n.write(0xD98, 0)
+	n.write(0xD9C, 0x20000000|(1<<1))
+	n.write(0xDA0, (0x2000001F&^0x1F)|1)
+	// Region 1: 0x20000020-0x2000003F, read-only privileged, executable but
+	// unreadable from unprivileged Thread mode.
+	n.write(0xD98, 1)
+	n.write(0xD9C, 0x20000020|(2<<1))
+	n.write(0xDA0, (0x2000003F&^0x1F)|1)
+	n.write(0xD94, 1) // ENABLE, no PRIVDEFENA
+
+	binary.LittleEndian.PutUint32(c.SRAM[0x00:], 0x20001000)
+	binary.LittleEndian.PutUint32(c.SRAM[0x10:], 0x20000009) // MemManage
+	binary.LittleEndian.PutUint16(c.SRAM[0x08:], 0xE7FE)     // handler: b .
+	c.CPU0.VTOR = 0x20000000
+	c.CPU0.MSP = 0x20001000
+	c.CPU0.R[13] = 0x20001000
+	c.CPU0.IPSR = 0
+	c.CPU0.CONTROL = 1 // unprivileged thread
+	c.CPU0.R[15] = 0x2000001E
+	// mov.w r0, r0 spans 0x1E-0x21: first half unprivileged-readable, second
+	// half unreadable.
+	binary.LittleEndian.PutUint16(c.SRAM[0x1E:], 0xEA4F)
+	binary.LittleEndian.PutUint16(c.SRAM[0x20:], 0x0000)
+
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	if c.ppb[0].cfsr&1 == 0 {
+		t.Fatalf("CFSR = %#x, want IACCVIOL", c.ppb[0].cfsr)
+	}
+	if c.ppb[0].cfsr&2 != 0 || c.ppb[0].cfsr&0x80 != 0 {
+		t.Fatalf("CFSR = %#x, want no DACCVIOL/MMARVALID", c.ppb[0].cfsr)
+	}
+	if pc := stackPC(c); pc != 0x2000001E {
+		t.Fatalf("stacked PC = %#x, want 0x2000001E", pc)
+	}
+}
+
+func TestMPUDeferredFaultKeepsITState(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)                     // region 0 covers code and vectors
+	binary.LittleEndian.PutUint16(c.SRAM[0x00:], 0xBF08) // it eq
+	binary.LittleEndian.PutUint16(c.SRAM[0x02:], 0x6808) // ldreq r0, [r1]
+	binary.LittleEndian.PutUint16(c.SRAM[0x04:], 0xE7FE) // b .
+	c.CPU0.APSR = 0x40000000                             // Z=1: take the IT
+	c.CPU0.R[15] = 0x20000000
+	c.CPU0.R[1] = 0x20040000 // uncovered: deferred MemManage fault
+
+	c.Step() // it eq
+	c.Step() // ldreq: fault raised after the instruction retires
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	sp := c.CPU0.MSP
+	xpsr := binary.LittleEndian.Uint32(c.SRAM[sp+28-0x20000000:])
+	itstate := ((xpsr>>10)&0x3F)<<2 | (xpsr>>25)&3
+	if itstate == 0 {
+		t.Fatalf("stacked xPSR %#x lost the IT state", xpsr)
+	}
+	if pc := stackPC(c); pc != 0x20000002 {
+		t.Fatalf("stacked PC = %#x, want 0x20000002", pc)
+	}
+}
