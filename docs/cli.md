@@ -171,6 +171,8 @@ for one-off tests.
 | `-boards PATH` | board YAML file (default: the embedded list) |
 | `-board ID` | board to select (optional when the file has one board) |
 | `-list-boards` | print the board ids and exit |
+| `-check-boards PATH` | validate a board file and exit; `-` checks the embedded list |
+| `-board-schema` | print the `boards.yaml` JSON Schema and exit |
 
 ```sh
 rp2350sim -boards my-board.yaml -board my-node -fw build/app.elf -seconds 5 \
@@ -184,7 +186,9 @@ descriptions would be ambiguous. Run, assert and output flags still apply
 (`-seconds`, `-expect`, `-lcd-png`, `-sensors`, `-trace-pins`, `-logic-*`,
 `-cyw43439-pcap`, …), and `-sd-dir`, `-sd-image` and `-otp` may override the
 board's fixture for one run. See the [boards.yaml reference](boards-yaml.md)
-and the [workflow guide](workflow_guide.md).
+and the [workflow guide](workflow_guide.md). `-check-boards` reports the failing
+line and a suggested fix, and exits 2 on error; the same checks power the UI
+board editor. `-board-schema` prints the JSON Schema for editor completion.
 
 [peripherals.md](peripherals.md) gives one end-to-end recipe per device and maps
 every UI board to its flags and demo firmware. These flags are for flag mode:

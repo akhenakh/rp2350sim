@@ -28,6 +28,13 @@ The picker is a scrollable list loaded from the embedded
 badges. Selecting one attaches its devices to the emulated chip and builds the
 matching tabs; boards without a device do not get that tab.
 
+The first card, **Create a new board**, opens a YAML editor with syntax
+highlighting and a linter. Boards loaded from a writable file also get an
+**Edit** button; the embedded list is read-only. Save prompts for a path
+(prefilled with the current file, or `boards.yaml`), re-validates the whole
+file and writes it atomically. A new board saved to a new file starts from the
+built-in list, so no boards disappear from the picker.
+
 Override the list without rebuilding:
 
 ```sh
@@ -41,6 +48,8 @@ Startup flags:
 | `--board ID` | skip the picker and select a board (see `--list-boards`) |
 | `--input ID=VALUE` | set a board input before the first frame (`on`/`off`, volts, `+N`/`-N`); repeatable |
 | `--list-boards` | print board IDs, names and badges, then exit |
+| `--new-board` | open the board editor with a new template at startup |
+| `--edit-board ID` | open the board editor for an existing writable board |
 | `--version` | print the version and exit |
 | `--tab NAME` | initial tab: `board`, `lcd`, `dvi`, `eth`/`wifi`, `ws`, `sensors`, `scope`, `logic`, `gps`, `can`, `audio`, `midi`, `hid`, `ble`, `otp`, `bus`, `plugins`, `uart`, `debug`, `profile`, `trace`, `bootsel`, `console` |
 | `--otp PATH` | seed OTP rows from a JSON file, overriding the board's `otp.file` |

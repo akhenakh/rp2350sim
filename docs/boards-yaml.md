@@ -22,6 +22,45 @@ wiring, see [boards.md](boards.md); for the guided workflow, see
 The rule exists so one run never mixes two descriptions of the same pin, chip
 select or I2C address.
 
+## Validating and editing
+
+The CLI validates a file without booting firmware and reports the failing line
+and a suggested fix:
+
+```sh
+rp2350sim -check-boards ./my-boards.yaml
+rp2350sim -check-boards -                 # the embedded list
+# my-boards.yaml:12:1: boards: bad: wifi kind "nope" ...
+#   fix: use kind "ch9120" or "cyw43439"
+```
+
+It exits 2 on any error. The check combines the JSON Schema's structural pass
+(unknown fields and wrong object/list shapes) with the loader's semantic rules
+(pins, buses, addresses, transports), and reports the source line. The same
+checks run from the desktop UI's board editor.
+
+The JSON Schema for this file lives at `internal/board/boards.schema.json` and
+is printed by `rp2350sim -board-schema`. Add it to an editor for completion and
+inline diagnostics:
+
+```sh
+rp2350sim -board-schema > boards.schema.json
+# VS Code / yaml-language-server:
+# yaml-language-server: $schema=./boards.schema.json
+```
+
+## Editing in the UI
+
+The board picker starts with **Create a new board**, which opens a YAML editor
+with syntax highlighting and a linter. Every board loaded from a writable file
+also gets an **Edit** button; the embedded list stays read-only. **Save** asks
+for a path (prefilled with the current file, or `boards.yaml`) and writes the
+board atomically after re-validating the whole file. Saving a new board to a
+new file seeds it with the built-in list, so the picker keeps every board.
+
+For scripted screenshots, `rp2350sim-ui --new-board --png picker.png` opens the
+template and `--edit-board ID` opens an existing board.
+
 ## Loading and overriding
 
 ```text

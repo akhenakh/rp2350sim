@@ -34,7 +34,9 @@ The desktop UI also runs in the browser as a
 - **USB HID**: descriptor-driven keyboard, mouse, media and gamepad reports in
   the HID tab, with host-to-device output reports. See [USB HID](hid.md).
 - **Board configuration**: every `boards.yaml` device, input, bridge and
-  validation rule is documented in the [reference](boards-yaml.md).
+  validation rule is documented in the [reference](boards-yaml.md). The UI can
+  create and edit boards in a YAML linter, and `-check-boards` validates a file
+  from CI; `-board-schema` prints the JSON Schema.
 - **Scripted device plugins**: a BME280, SPI flash, modem or companion radio
   can be shipped as a `.lua` or `.wasm` file and loaded from a board or the
   Plugins tab. See [device plugins](plugins.md).
