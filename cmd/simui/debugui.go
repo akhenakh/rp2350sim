@@ -120,6 +120,8 @@ func debugRegistersText(s DebugSnapshot) string {
 	fmt.Fprintf(&b, "PC %08x  SP %08x\n", s.PC, s.SP)
 	fmt.Fprintf(&b, "APSR %08x  IPSR %d\n", s.APSR, s.IPSR)
 	fmt.Fprintf(&b, "CONTROL %x  MSP %08x  PSP %08x\n", s.CONTROL, s.MSP, s.PSP)
+	fmt.Fprintf(&b, "CFSR %08x  HFSR %08x\n", s.CFSR, s.HFSR)
+	fmt.Fprintf(&b, "MMFAR %08x  BFAR %08x\n", s.MMFAR, s.BFAR)
 	return b.String()
 }
 
@@ -379,6 +381,8 @@ func debugRegisters(s DebugSnapshot) {
 		Label(fmt.Sprintf("APSR %08x  IPSR %d", s.APSR, s.IPSR), Fonts(Monospace...), FontSize(10))
 		Label(fmt.Sprintf("CONTROL %x  MSP %08x  PSP %08x", s.CONTROL, s.MSP, s.PSP),
 			Fonts(Monospace...), FontSize(10))
+		Label(fmt.Sprintf("CFSR %08x  HFSR %08x", s.CFSR, s.HFSR), Fonts(Monospace...), FontSize(10))
+		Label(fmt.Sprintf("MMFAR %08x  BFAR %08x", s.MMFAR, s.BFAR), Fonts(Monospace...), FontSize(10))
 	})
 }
 

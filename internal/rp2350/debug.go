@@ -232,6 +232,18 @@ func (c *Chip) PokeFlash(addr uint32, v byte) bool {
 	return true
 }
 
+// FaultStatus returns a core's fault status and address registers.
+func (c *Chip) FaultStatus(core int) (cfsr, hfsr, mmfar, bfar uint32) {
+	if core < 0 || core > 1 {
+		core = 0
+	}
+	n := c.ppb[core]
+	if n == nil {
+		return 0, 0, 0, 0
+	}
+	return n.cfsr, n.hfsr, n.mmfar, n.bfar
+}
+
 // PeekRegister returns a modeled peripheral register's raw word without running
 // its read hook, so diagnostics can inspect power/reset fields without clearing
 // status bits.

@@ -32,6 +32,10 @@ type DebugSnapshot struct {
 	MSP, PSP    uint32
 	FPSCR       uint32
 	FPUActive   bool
+	CFSR        uint32
+	HFSR        uint32
+	MMFAR       uint32
+	BFAR        uint32
 	Cycles      uint64
 	Stopped     bool
 	StopReason  string
@@ -179,9 +183,12 @@ func (e *Emu) DebugSnapshot() DebugSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cpu := e.chip.CPU0
+	core := 0
 	if e.debugger.Stopped && e.debugger.StopCore == 1 {
 		cpu = e.chip.CPU1
+		core = 1
 	}
+	cfsr, hfsr, mmfar, bfar := e.chip.FaultStatus(core)
 	s := DebugSnapshot{
 		PC:         cpu.R[15],
 		SP:         cpu.R[13],
@@ -193,6 +200,10 @@ func (e *Emu) DebugSnapshot() DebugSnapshot {
 		PSP:        cpu.PSP,
 		FPSCR:      cpu.FPSCR,
 		FPUActive:  cpu.FPUActive,
+		CFSR:       cfsr,
+		HFSR:       hfsr,
+		MMFAR:      mmfar,
+		BFAR:       bfar,
 		Cycles:     e.chip.Cycles,
 		Stopped:    e.debugger.Stopped,
 		StopReason: e.debugger.StopReason,

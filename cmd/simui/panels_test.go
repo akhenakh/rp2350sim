@@ -71,6 +71,7 @@ func TestDebugRegistersText(t *testing.T) {
 		PC: 0x10000123, SP: 0x20001000,
 		APSR: 0xF0000000, IPSR: 11,
 		CONTROL: 2, MSP: 0x20001000, PSP: 0x20002000,
+		CFSR: 0x82, HFSR: 0x40000000, MMFAR: 0x20040000, BFAR: 0x10000000,
 	}
 	s.Registers[0] = 0xdeadbeef
 	s.Registers[15] = s.PC
@@ -82,6 +83,8 @@ func TestDebugRegistersText(t *testing.T) {
 		"PC 10000123  SP 20001000",
 		"APSR f0000000  IPSR 11",
 		"CONTROL 2  MSP 20001000  PSP 20002000",
+		"CFSR 00000082  HFSR 40000000",
+		"MMFAR 20040000  BFAR 10000000",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("register text missing %q:\n%s", want, got)
