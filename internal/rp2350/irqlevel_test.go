@@ -68,4 +68,45 @@ func TestLevelIRQRependsOnReturn(t *testing.T) {
 			t.Fatal("drained RX line stayed pending")
 		}
 	})
+
+	t.Run("spi", func(t *testing.T) {
+		const base = 0x40080000
+		c := New()
+		c.Write32(base+0x14, 1<<2) // SSPIMSC: RXIM
+		s := c.spi[0]
+		s.rx = []uint32{1, 2, 3, 4} // RX FIFO at half depth
+		s.syncIRQ(c)
+		if c.ppb[0].pending[0]&(1<<31) == 0 {
+			t.Fatal("SPI IRQ did not pend")
+		}
+		c.NVIC.ReturnException(16 + 31)
+		if c.ppb[0].pending[0]&(1<<31) == 0 {
+			t.Fatal("non-empty SPI RX line was not re-pended")
+		}
+		for range 4 {
+			c.Read32(base + 0x08) // drain below the half-full level
+		}
+		c.NVIC.ReturnException(16 + 31)
+		if c.ppb[0].pending[0]&(1<<31) != 0 {
+			t.Fatal("drained SPI RX line stayed pending")
+		}
+	})
+
+	t.Run("i2c", func(t *testing.T) {
+		const base = 0x40090000
+		c := New()
+		c.Write32(base+0x6C, 1) // IC_ENABLE: TX_EMPTY asserts
+		if c.ppb[1].pending[1]&(1<<(36-32)) == 0 {
+			t.Fatal("I2C IRQ did not pend")
+		}
+		c.NVIC.ReturnException(16 + 36)
+		if c.ppb[1].pending[1]&(1<<(36-32)) == 0 {
+			t.Fatal("active I2C line was not re-pended")
+		}
+		c.Write32(base+0x30, 0) // IC_INTR_MASK: clear the source
+		c.NVIC.ReturnException(16 + 36)
+		if c.ppb[1].pending[1]&(1<<(36-32)) != 0 {
+			t.Fatal("masked I2C line stayed pending")
+		}
+	})
 }

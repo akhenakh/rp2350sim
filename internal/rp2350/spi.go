@@ -66,6 +66,7 @@ func newSPI(c *Chip, base uint32, id int) *spiBlock {
 			}
 			v := s.rx[0]
 			s.rx = s.rx[1:]
+			s.syncIRQ(c)
 			return v, true
 		case 0x18: // SSPRIS
 			return s.rawInterruptStatus(), true

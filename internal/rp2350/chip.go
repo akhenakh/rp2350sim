@@ -1209,9 +1209,17 @@ func (c *Chip) rependIRQ(irq int) {
 		}
 	case irq == sioIRQFIFO || irq == sioIRQBell:
 		c.sio.repend(c)
+	case irq == 31 || irq == 32:
+		if s := c.spi[irq-31]; s != nil {
+			s.syncIRQ(c)
+		}
 	case irq == uartRXIRQ || irq == uartRXIRQ+1:
 		if u := c.uart[irq-uartRXIRQ]; u != nil {
 			u.repend(c)
+		}
+	case irq == 36 || irq == 37:
+		if i := c.i2c[irq-36]; i != nil {
+			i.syncIRQ(c)
 		}
 	case irq == adcIRQ:
 		if c.adc != nil {
