@@ -994,8 +994,11 @@ func (u *usbBlock) finishStep() {
 		// descriptor request to it so composite devices are not truncated at 255 B.
 		if req.request == 6 && req.value == 0x0200 && req.length == 9 && len(u.collected) >= 4 {
 			total := uint16(u.collected[2]) | uint16(u.collected[3])<<8
-			if total > 9 && u.step+1 < len(u.requests) && u.requests[u.step+1].value == 0x0200 {
-				u.requests[u.step+1].length = total
+			if total > 9 && u.step+1 < len(u.requests) {
+				next := &u.requests[u.step+1]
+				if next.request == 6 && next.value == 0x0200 && next.index == req.index {
+					next.length = total
+				}
 			}
 		}
 		if req.request == 6 && req.value == 0x0200 && req.length > 9 {
