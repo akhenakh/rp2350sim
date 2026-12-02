@@ -515,6 +515,15 @@ func (c *CPU) vfpLoadStore(hw1, hw2 uint16) {
 	if !u {
 		addr -= bytes
 	}
+	if w && rn == 13 && c.stackLimitSet {
+		newSP := addr
+		if u {
+			newSP = addr + bytes
+		}
+		if !c.stackOK(newSP) {
+			return
+		}
+	}
 	if load {
 		for i := range count {
 			if double {

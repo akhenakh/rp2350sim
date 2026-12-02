@@ -125,6 +125,17 @@ type CPU struct {
 	// deferred bus fault restores it so the stacked xPSR describes the
 	// faulting instruction, not the next one in the IT block.
 	LastIT uint8
+	// StackCheckExempt suppresses the post-instruction stack-limit check for
+	// the MSR forms that are architecturally exempt. The platform clears it
+	// after each instruction.
+	StackCheckExempt bool
+	// entryStackFault tracks nested exception entry attempts while a stack
+	// limit violation is already being processed.
+	entryStackFault int
+	// forceMSP makes the next exception entry stack on MSP even when the
+	// return context uses PSP, so a stack-limit UsageFault does not recurse
+	// onto the overflowing process stack.
+	forceMSP bool
 	// CodeFetch, when set, observes an instruction address on a predecode
 	// miss. The chip uses it to remember PSRAM pages that hold code so a data
 	// store does not invalidate the whole predecode cache.
@@ -561,6 +572,14 @@ func (c *CPU) syncSP() {
 	}
 }
 
+// SPBank reports which bank R13 mirrors: 0 for MSP, 1 for PSP.
+func (c *CPU) SPBank() int {
+	if c.IPSR == 0 && c.CONTROL&2 != 0 {
+		return 1
+	}
+	return 0
+}
+
 // stackOK checks an SP update against the active stack limit. A limit of zero
 // disables the check (the architectural reset value and the emulator default).
 func (c *CPU) stackOK(newSP uint32) bool {
@@ -634,8 +653,9 @@ func (c *CPU) Exception(n uint32) {
 	}
 	fromThread := c.IPSR == 0
 	usePSP := fromThread && c.CONTROL&2 != 0
+	onMSP := !usePSP || c.forceMSP
 	sp := c.MSP
-	if usePSP {
+	if !onMSP {
 		sp = c.PSP
 	}
 	// A nested exception forces a pending lazy frame to complete: the live FP
@@ -662,6 +682,51 @@ func (c *CPU) Exception(n uint32) {
 	if fp {
 		frameSP = top - 104 // basic frame (32) + FP area (72)
 	}
+	limit := c.MSPLIM
+	if !onMSP {
+		limit = c.PSPLIM
+	}
+	if limit != 0 && frameSP < limit {
+		// Exception entry checks the whole frame. On a violation the active
+		// SP becomes the limit, no push below it is performed, and a
+		// synchronous STKOF UsageFault is raised. The fault entry stacks on
+		// MSP so it cannot recurse onto the overflowing process stack.
+		if onMSP {
+			c.MSP = limit
+		} else {
+			c.PSP = limit
+		}
+		if c.entryStackFault > 0 {
+			// The UsageFault entry itself overflowed: escalate once, then
+			// treat a repeated failure as lockup.
+			c.entryStackFault = 2
+			if n != 3 {
+				c.Exception(3)
+			} else {
+				c.Halt("stack limit violation during exception entry")
+			}
+			c.entryStackFault = 0
+			return
+		}
+		ignored := true
+		if c.StackFault != nil {
+			c.forceMSP = true
+			c.entryStackFault = 1
+			ignored = !c.StackFault(c)
+			c.entryStackFault = 0
+			c.forceMSP = false
+		}
+		if !ignored {
+			return
+		}
+		// The violation is ignored (STKOFHFNMIGN at negative priority):
+		// restore the bank and stack the original frame below the limit.
+		if onMSP {
+			c.MSP = sp
+		} else {
+			c.PSP = sp
+		}
+	}
 	basic := frameSP
 	fpBase := basic + 32
 	c.Bus.Write32(basic+0, c.R[0])
@@ -680,10 +745,10 @@ func (c *CPU) Exception(n uint32) {
 		xpsr |= 1 << 9
 	}
 	c.Bus.Write32(basic+28, xpsr)
-	if usePSP {
-		c.PSP = frameSP
-	} else {
+	if onMSP {
 		c.MSP = frameSP
+	} else {
+		c.PSP = frameSP
 	}
 	if fp && !lazy {
 		for i := range 16 {

@@ -178,6 +178,9 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		}
 		n := popcount(list)
 		base := c.R[rn] - uint32(n)*4
+		if rn == 13 && wback && list&(1<<rn) == 0 && c.stackLimitSet && !c.stackOK(base) {
+			return
+		}
 		addr := base
 		var pcVal uint32
 		havePC := false
@@ -297,6 +300,11 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		addr := base
 		if p {
 			addr = uint32(int32(base) + imm)
+		}
+		if rn == 13 && (w || !p) && c.stackLimitSet {
+			if newSP := uint32(int32(base) + imm); !c.stackOK(newSP) {
+				return
+			}
 		}
 		if load {
 			c.R[rt] = c.Bus.Read32(addr)
@@ -767,6 +775,15 @@ func (c *CPU) exec32LoadStore(hw1, hw2 uint16) {
 			addr := base
 			if p {
 				addr = uint32(int32(base) + offset)
+			}
+			if rn == 13 && w && c.stackLimitSet {
+				newSP := addr
+				if !p {
+					newSP = uint32(int32(base) + offset)
+				}
+				if !c.stackOK(newSP) {
+					return
+				}
 			}
 			writeback := func() {
 				if !w {

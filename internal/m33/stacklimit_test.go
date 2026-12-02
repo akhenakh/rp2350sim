@@ -54,3 +54,45 @@ func TestStackLimitSetReg(t *testing.T) {
 		t.Fatalf("setReg below limit: calls=%d SP=%#x", calls, c.R[13])
 	}
 }
+
+func runStackWrite(t *testing.T, hw1, hw2 uint16, sp, limit uint32) {
+	t.Helper()
+	b := newTestBusAt(0x20000000, 1<<16)
+	c := New(b)
+	c.IPSR = 0
+	c.CONTROL = 0
+	c.SetStackLimits(limit, 0) // MSPLIM
+	c.R[13] = sp
+	c.MSP = sp
+	c.R[15] = 0x20000000
+	b.Write16(0x20000000, hw1)
+	b.Write16(0x20000002, hw2)
+
+	calls := 0
+	c.StackFault = func(*CPU) bool { calls++; return true }
+	c.Step()
+
+	if calls != 1 {
+		t.Fatalf("StackFault calls = %d, want 1", calls)
+	}
+	if c.R[13] != sp {
+		t.Fatalf("SP = %#x, want %#x", c.R[13], sp)
+	}
+	for a := limit - 16; a < limit; a += 4 {
+		if got := b.Read32(a); got != 0 {
+			t.Fatalf("memory below the limit at %#x = %#x", a, got)
+		}
+	}
+}
+
+func TestStackLimitPrechecksDescendingWrites(t *testing.T) {
+	const limit = 0x20008000
+	// strd r0, r1, [sp, #-8]!
+	runStackWrite(t, 0xE96D, 0x0102, limit+4, limit)
+	// str.w r0, [sp, #-8]!
+	runStackWrite(t, 0xF84D, 0x0D08, limit+4, limit)
+	// ldmdb sp!, {r0, r1}
+	runStackWrite(t, 0xE93D, 0x0003, limit+4, limit)
+	// vpush {d0, d1} (16 bytes)
+	runStackWrite(t, 0xED2D, 0x0B04, limit+8, limit)
+}
