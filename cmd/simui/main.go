@@ -34,6 +34,7 @@ var (
 	snapshotSavePath = ""
 
 	boards             []BoardDef
+	boardsSource       string
 	selectedBoard      *BoardDef
 	pendingBoardPicker bool
 	inputArgs          []string
@@ -179,6 +180,7 @@ func RootView() {
 	Container(Attrs(Viewport, Background(220, 8, 12, 1), AmendTextStyle(lightText)), func() {
 		if selectedBoard == nil {
 			boardPicker()
+			boardEditorModal()
 			return
 		}
 		toolbar(snap)
@@ -192,6 +194,7 @@ func RootView() {
 		// the picker instead of the tabs for this frame.
 		if selectedBoard == nil {
 			boardPicker()
+			boardEditorModal()
 			return
 		}
 		tabsBar(snap)
@@ -270,23 +273,44 @@ func boardPicker() {
 				cardW = 1200
 			}
 			Container(Attrs(Gap(10), FixWidth(cardW)), func() {
+				ContainerWithKey("create-board", Attrs(Row, CrossMid, Expand, Gap(14), Pad(14), Corners(10),
+					Background(205, 18, 15, 1), BorderWidth(1), BorderColor(205, 22, 34, 1)), func() {
+					st := ProcessButtonEvents(false)
+					if st.Hovered {
+						ModAttrs(Background(205, 20, 20, 1), BorderColor(205, 28, 50, 1))
+					}
+					if st.Clicked {
+						openNewBoardEditor()
+					}
+					Container(Attrs(Grow(1), Gap(3)), func() {
+						Label("+  Create a new board", FontSize(17), FontWeight(700))
+						Label("Start from a YAML template and save it to a boards.yaml file.",
+							FontSize(12), TextColor(220, 6, 70, 1))
+					})
+					Label("→", FontSize(16))
+				})
 				for i := range boards {
 					b := &boards[i]
 					ContainerWithKey(b.ID, Attrs(Row, CrossMid, Expand, Gap(14), Pad(14), Corners(10),
 						Background(220, 12, 10, 1), BorderWidth(1), BorderColor(220, 8, 28, 1)), func() {
-						st := ProcessButtonEvents(false)
-						if st.Hovered {
-							ModAttrs(Background(220, 12, 15, 1), BorderColor(220, 20, 45, 1))
-						}
-						if st.Clicked {
-							selectBoard(b)
-						}
 						Container(Attrs(Grow(1), Gap(3)), func() {
+							st := ProcessButtonEvents(false)
+							if st.Hovered {
+								ModAttrs(Background(220, 12, 15, 1), BorderColor(220, 20, 45, 1))
+							}
+							if st.Clicked {
+								selectBoard(b)
+							}
 							Label(b.Name, FontSize(17), FontWeight(700))
 							Label(b.Description, FontSize(12), TextColor(220, 6, 70, 1))
 						})
 						for _, badge := range boardBadges(b) {
 							Label(badge, FontSize(11), TextColor(140, 30, 70, 1), FontWeight(600))
+						}
+						if boardsSource != "" {
+							if Button(NoIcon, "Edit") {
+								openBoardEditor(b)
+							}
 						}
 						Label("→", FontSize(16))
 					})
@@ -294,7 +318,11 @@ func boardPicker() {
 			})
 		})
 		Container(Attrs(CrossMid, Expand), func() {
-			Label("Board list: RP2350SIM_BOARDS=/path/to/boards.yaml", FontSize(11), TextColor(220, 5, 50, 1))
+			if boardPickerNote != "" {
+				Label(boardPickerNote, FontSize(11), TextColor(120, 40, 72, 1))
+			} else {
+				Label("Board list: RP2350SIM_BOARDS=/path/to/boards.yaml", FontSize(11), TextColor(220, 5, 50, 1))
+			}
 		})
 	})
 }
@@ -3849,6 +3877,8 @@ func main() {
 	touchAt := flag.String("touch", "", "inject a held touch at native panel coordinates: x,y")
 	touchDemoFlag := flag.Bool("touch-demo", false, "move a synthetic touch around the panel while the UI runs")
 	listBoards := flag.Bool("list-boards", false, "list board definitions and exit")
+	newBoard := flag.Bool("new-board", false, "open the board editor with a new template at startup")
+	editBoard := flag.String("edit-board", "", "open the board editor for this board id at startup")
 	showVer := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	busAutoConnect = *busConnect
@@ -3884,7 +3914,7 @@ func main() {
 	viewW, viewH = *winW, *winH
 
 	var err error
-	boards, err = LoadBoards()
+	boards, boardsSource, err = loadBoardsWithSource()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -3894,6 +3924,14 @@ func main() {
 			fmt.Printf("%-14s %-28s %s\n", b.ID, b.Name, strings.Join(boardBadges(&b), " · "))
 		}
 		return
+	}
+	if *newBoard {
+		openNewBoardEditor()
+	}
+	if *editBoard != "" {
+		if b := findBoard(*editBoard); b != nil {
+			openBoardEditor(b)
+		}
 	}
 	if *otpPath != "" {
 		rows, err := otpfile.Load(*otpPath)

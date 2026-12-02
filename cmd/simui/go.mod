@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/akhenakh/rp2350sim v0.0.0
+	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/go-fft/fft v0.49.0
 	go.hasen.dev/shirei v0.10.0
 )
@@ -13,6 +14,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cli/browser v1.3.0 // indirect
 	github.com/dboslee/lru v0.0.1 // indirect
+	github.com/dlclark/regexp2/v2 v2.2.1 // indirect
 	github.com/ebitengine/purego v0.11.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/go-simd/floats v0.40.0 // indirect
