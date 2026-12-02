@@ -41,7 +41,7 @@ The desktop UI also runs in the browser as a
 - **MPU enforcement**: Cortex-M33 MPU regions are checked on every fetch and
   data access; violations raise MemManage faults, so Zephyr userspace and
   FreeRTOS stack guards work. See [mpu.md](mpu.md).
-- **Save/restore snapshots**: the machine state serializes to a gob file for
+- **Save/restore snapshots**: the full chip state serializes to a gob file for
   regression tests and rewind debugging. See [snapshot.md](snapshot.md).
 - **Distribution**: Homebrew on macOS, AUR on Arch, and release archives with
   verifiable GitHub build provenance.

@@ -67,9 +67,9 @@ func reuse(path string) error {
 ```
 
 The save path needs the firmware and `Boot`; the restore path does not,
-because the snapshot already contains flash, SRAM, both cores and the
-peripheral registers. Do not call `Reset`, `Boot` or `LoadImage` *after*
-`LoadSnapshot`: they overwrite the restored state.
+because the snapshot already contains flash, SRAM, both cores, the interrupt
+controllers and the peripheral engine state. Do not call `Reset`, `Boot` or
+`LoadImage` *after* `LoadSnapshot`: they overwrite the restored state.
 
 The same pattern works in a test: build the machine, restore a snapshot kept in
 `testdata/`, run a fixed number of cycles and compare the observable result
@@ -80,21 +80,21 @@ The same pattern works in a test: build the machine, restore a snapshot kept in
 - Virtual time (`Cycles`), flash, SRAM, PSRAM and their configuration.
 - Both cores: registers, APSR, IPSR, PRIMASK/FAULTMASK/BASEPRI, MSP/PSP,
   CONTROL, FPCCR/FPCAR, VFP and DCP state, sleep/park/halt state, ITSTATE.
+- Both cores' System Control Space: interrupt enables, pending and active
+  state, priorities, SysTick, MPU/SAU configuration and fault registers.
 - All peripheral register blocks (by base address).
+- Peripheral engine state: DMA channels and credits, timer counts and alarms,
+  UART/SPI/I2C and ADC FIFOs, PWM counters, PIO memory and state machines,
+  USB endpoints and host enumeration, HSTX framebuffer assembly, OTP rows and
+  locks, SIO FIFOs and doorbells, TRNG/SHA, watchdog and POWMAN, QMI.
 - Pin state (levels, directions, pulls, analog).
-- Partition table selection, BOOTSEL, package, unhandled-access map.
+- Boot and reset bookkeeping: partition selection, BOOTSEL, package,
+  unhandled-access map, pending resets and reboot parameters.
 
 ## What is not captured
 
 - Host-side device state: network sockets (W5500/W6300/CH9120/CYW43439),
   SD directory backing, UART/SPI/I2C TCP bridges, GPS/CAN device state.
-- The per-core System Control Space (NVIC/SCB): interrupt enables, pending and
-  active state, priorities, SysTick, MPU configuration and fault status. A
-  restored machine has no interrupts configured, even if the snapshot was taken
-  while they were active.
-- Peripheral engine state that lives outside the register blocks: DMA channel
-  progress, PIO state machines, UART/SPI/I2C FIFO contents, timer alarms, ADC
-  FIFOs, USB controller endpoint state and OTP rows.
 - Scripted device plugins (Lua/WASM instances) are not serialized; they
   re-initialise on restore.
 - The instruction predecode cache is invalidated and rebuilt lazily, so the
@@ -103,8 +103,10 @@ The same pattern works in a test: build the machine, restore a snapshot kept in
 ## Notes
 
 - Restore applies to an already-constructed `*Chip` (peripherals and their
-  read/write hooks stay intact); only the register values and core state
-  change.
+  read/write hooks stay intact); the register values, core state and
+  peripheral engines are overwritten.
 - Because time is virtual, a restored snapshot resumes at exactly the
   cycle it was taken. Combine with `-seconds`/`-wall-timeout` for scripted
   capture points.
+- The gob layout is versioned and the fixed memory sizes are checked, so a
+  snapshot from an incompatible build is rejected instead of partially loaded.

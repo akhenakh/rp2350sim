@@ -148,9 +148,9 @@ the focus is correctness, determinism and developer tooling.
   taken, so Zephyr `CONFIG_USERSPACE` and FreeRTOS MPU stack guards now
   isolate tasks. See [mpu.md](mpu.md).
 - Save/restore snapshots: `Chip.SaveSnapshot`/`LoadSnapshot` serialize the
-  machine state (flash, SRAM, PSRAM, both cores, peripheral registers, pins,
-  virtual time) to a gob file for regression testing, rewind debugging and
-  CI golden tests. See [snapshot.md](snapshot.md).
+  full chip state (flash, SRAM, PSRAM, both cores, interrupt controllers,
+  peripherals, pins, virtual time) to a gob file for regression testing,
+  rewind debugging and CI golden tests. See [snapshot.md](snapshot.md).
 - Audit fixes: PIO side-set wins over overlapping OUT/SET/MOV and survives a
   restart or GPIOBASE move; the two-core-register VFP `VMOV` decodes odd
   single pairs and rejects D16-D31; clearing `SIE_CTRL.PULLUP_EN` detaches and

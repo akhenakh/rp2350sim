@@ -2,14 +2,21 @@ package rp2350
 
 import (
 	"encoding/gob"
+	"fmt"
 	"maps"
 	"os"
 
 	"github.com/akhenakh/rp2350sim/internal/m33"
 )
 
+// snapshotVersion is stored in the file so a binary refuses a layout it does
+// not understand instead of silently decoding partial state.
+const snapshotVersion = 1
+
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
+	Version uint32
+
 	Cycles        uint64
 	Flash         []byte
 	SRAM          []byte
@@ -20,9 +27,11 @@ type ChipSnapshot struct {
 	PsramCS       int
 	CPU0          m33.CPUState
 	CPU1          m33.CPUState
+	NVIC0         NVICState
+	NVIC1         NVICState
 	Pins          PinStateSnapshot
 	RegBlocks     map[uint32][]uint32
-	CyclesMicros  uint64
+
 	LastMicros    uint64
 	NextMicros    uint64
 	BootselHeld   bool
@@ -38,6 +47,34 @@ type ChipSnapshot struct {
 	BootType      uint8
 	BootEntry     uint32
 	BootSP        uint32
+	Booted        bool
+	Paused        bool
+	IRQCount      uint64
+
+	PendingReset       bool
+	PendingResetAt     uint64
+	PendingResetReason string
+	RebootParams       [2]uint32
+	PendingBootType    uint8
+	PendingReboot      [2]uint32
+
+	DMA      DMAState
+	Timers   [2]TimerState
+	UART     [2]UARTState
+	SPI      [2]SPIState
+	I2C      [2]I2CState
+	ADC      ADCState
+	PWM      PWMState
+	PIO      [3]PIOState
+	USB      USBState
+	HSTX     HSTXState
+	OTP      OTPState
+	SIO      SIOState
+	TRNG     TRNGState
+	SHA      SHAState
+	Watchdog WatchdogState
+	POWMAN   POWMANState
+	QMI      QMIState
 }
 
 // PinStateSnapshot serializes PinState.
@@ -65,6 +102,7 @@ type PinStateSnapshot struct {
 // Snapshot captures the current machine state.
 func (c *Chip) Snapshot() ChipSnapshot {
 	s := ChipSnapshot{
+		Version:       snapshotVersion,
 		Cycles:        c.Cycles,
 		Flash:         append([]byte(nil), c.Flash...),
 		SRAM:          append([]byte(nil), c.SRAM...),
@@ -75,6 +113,8 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		PsramCS:       c.psramCS,
 		CPU0:          c.CPU0.Snapshot(),
 		CPU1:          c.CPU1.Snapshot(),
+		NVIC0:         c.ppb[0].snapshot(),
+		NVIC1:         c.ppb[1].snapshot(),
 		Pins:          c.Pins.snapshot(),
 		RegBlocks:     map[uint32][]uint32{},
 		LastMicros:    c.lastMicros,
@@ -92,6 +132,38 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		BootType:      c.bootType,
 		BootEntry:     c.bootEntry,
 		BootSP:        c.bootSP,
+		Booted:        c.booted,
+		Paused:        c.Paused,
+		IRQCount:      c.IRQCount,
+
+		PendingReset:       c.pendingReset,
+		PendingResetAt:     c.pendingResetAt,
+		PendingResetReason: c.pendingResetReason,
+		RebootParams:       c.rebootParams,
+		PendingBootType:    c.pendingBootType,
+		PendingReboot:      c.pendingRebootParams,
+
+		DMA:      c.dma.snapshot(),
+		UART:     [2]UARTState{c.uart[0].snapshot(), c.uart[1].snapshot()},
+		SPI:      [2]SPIState{c.spi[0].snapshot(), c.spi[1].snapshot()},
+		I2C:      [2]I2CState{c.i2c[0].snapshot(), c.i2c[1].snapshot()},
+		ADC:      c.adc.snapshot(),
+		PWM:      c.pwm.snapshot(),
+		USB:      c.usb.snapshot(),
+		HSTX:     c.hstx.snapshot(),
+		OTP:      c.otp.snapshot(),
+		SIO:      c.sio.snapshot(),
+		TRNG:     c.trng.snapshot(),
+		SHA:      c.sha.snapshot(),
+		Watchdog: c.wd.snapshot(),
+		POWMAN:   c.powman.snapshot(),
+		QMI:      c.qmi.snapshot(),
+	}
+	for i := range c.tmr {
+		s.Timers[i] = c.tmr[i].snapshot()
+	}
+	for i := range c.pio {
+		s.PIO[i] = c.pio[i].snapshot()
 	}
 	maps.Copy(s.Unhandled, c.Unhandled)
 	for _, b := range c.regs {
@@ -100,15 +172,35 @@ func (c *Chip) Snapshot() ChipSnapshot {
 	return s
 }
 
-// Restore applies a snapshot to the chip.
+// Validate reports whether a snapshot matches this chip's fixed memory sizes
+// and was written by a compatible layout.
+func (c *Chip) Validate(s ChipSnapshot) error {
+	if s.Version != snapshotVersion {
+		return fmt.Errorf("snapshot version %d, want %d", s.Version, snapshotVersion)
+	}
+	if len(s.Flash) != len(c.Flash) {
+		return fmt.Errorf("snapshot flash is %d bytes, machine has %d", len(s.Flash), len(c.Flash))
+	}
+	if len(s.SRAM) != len(c.SRAM) {
+		return fmt.Errorf("snapshot SRAM is %d bytes, machine has %d", len(s.SRAM), len(c.SRAM))
+	}
+	return nil
+}
+
+// Restore applies a snapshot to the chip. Use LoadSnapshot (which validates
+// the layout) unless the snapshot came from Snapshot on a compatible machine.
 func (c *Chip) Restore(s ChipSnapshot) {
 	c.Cycles = s.Cycles
 	copy(c.Flash, s.Flash)
 	copy(c.SRAM, s.SRAM)
-	if c.PSRAM != nil && s.PSRAM != nil {
+	if len(c.PSRAM) != len(s.PSRAM) {
+		if s.PSRAM == nil {
+			c.PSRAM = nil
+		} else {
+			c.PSRAM = append([]byte(nil), s.PSRAM...)
+		}
+	} else {
 		copy(c.PSRAM, s.PSRAM)
-	} else if s.PSRAM != nil {
-		c.PSRAM = append([]byte(nil), s.PSRAM...)
 	}
 	c.psramSize = s.PsramSize
 	c.psramLatency = s.PsramLatency
@@ -116,6 +208,10 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.psramCS = s.PsramCS
 	c.CPU0.Restore(s.CPU0)
 	c.CPU1.Restore(s.CPU1)
+	c.ppb[0].restore(s.NVIC0)
+	c.ppb[1].restore(s.NVIC1)
+	c.NVIC = c.ppb[0]
+	c.updateMPUActive()
 	c.Pins.restore(s.Pins)
 	c.lastMicros = s.LastMicros
 	c.nextMicros = s.NextMicros
@@ -133,22 +229,74 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.bootType = s.BootType
 	c.bootEntry = s.BootEntry
 	c.bootSP = s.BootSP
+	c.booted = s.Booted
+	c.Paused = s.Paused
+	c.IRQCount = s.IRQCount
+	c.pendingReset = s.PendingReset
+	c.pendingResetAt = s.PendingResetAt
+	c.pendingResetReason = s.PendingResetReason
+	c.rebootParams = s.RebootParams
+	c.pendingBootType = s.PendingBootType
+	c.pendingRebootParams = s.PendingReboot
+
+	c.dma.restore(s.DMA)
+	for i := range c.tmr {
+		c.tmr[i].restore(s.Timers[i])
+	}
+	for i := range c.uart {
+		c.uart[i].restore(s.UART[i])
+	}
+	for i := range c.spi {
+		c.spi[i].restore(s.SPI[i])
+	}
+	for i := range c.i2c {
+		c.i2c[i].restore(s.I2C[i])
+	}
+	c.adc.restore(s.ADC)
+	c.pwm.restore(s.PWM)
+	for i := range c.pio {
+		c.pio[i].restore(s.PIO[i])
+	}
+	c.usb.restore(s.USB)
+	c.hstx.restore(s.HSTX)
+	c.otp.restore(s.OTP)
+	c.sio.restore(s.SIO)
+	c.trng.restore(s.TRNG)
+	c.sha.restore(s.SHA)
+	c.wd.restore(s.Watchdog)
+	c.powman.restore(s.POWMAN)
+	c.qmi.restore(s.QMI)
+
 	for _, b := range c.regs {
 		if regs, ok := s.RegBlocks[b.base]; ok {
 			copy(b.regs, regs)
 		}
 	}
+	c.partTable = ParsePartitionTable(c.Flash)
 	c.memGen++
 	if c.memGen == 0 {
 		c.memGen = 1
 	}
 	c.CPU0.InvalidatePredecodeAll(c.memGen)
 	c.CPU1.InvalidatePredecodeAll(c.memGen)
-	// reset code-page bitmaps
+	// reset code-page bitmaps and host-side caches
 	clear(c.psramCodePages[:])
 	c.psramCodeAny = false
 	clear(c.sramCodePages[:])
 	c.sramCodeAny = false
+	c.pioInputValid = false
+	c.lastPage = 0
+	c.lastBlock = nil
+	c.core = 0
+	c.writeCore = -1
+	c.inCPU = false
+	c.remoteBus = 0
+	c.inMPUFault = false
+	c.pendingMPU = false
+	c.execPC = 0
+	c.usbPoll = 0
+	c.pioLogN = 0
+	c.Halted = c.CPU0.Halted || c.CPU1.Halted
 }
 
 // SaveSnapshot writes a snapshot to a file.
@@ -173,6 +321,9 @@ func (c *Chip) LoadSnapshot(path string) error {
 	dec := gob.NewDecoder(f)
 	if err := dec.Decode(&s); err != nil {
 		return err
+	}
+	if err := c.Validate(s); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	c.Restore(s)
 	return nil
