@@ -22,6 +22,14 @@ type Bus interface {
 	Write32(addr uint32, v uint32)
 }
 
+// ExecChecker is implemented by buses that enforce execute permissions. The
+// core calls it for a full 32-bit instruction after the first halfword passed
+// the bus's own fetch check; false means the bus recorded a fault and the
+// instruction must not execute.
+type ExecChecker interface {
+	CheckExec(addr uint32, size int) bool
+}
+
 // Interrupts is implemented by the interrupt controller (NVIC) the CPU is
 // attached to. The controller owns the pending bits and the priority
 // arbitration; the CPU reports every entry and return so the controller can
@@ -103,6 +111,8 @@ type CPU struct {
 
 	Bus        Bus
 	Interrupts Interrupts
+	// execCheck is the bus's full-instruction execute check, when it has one.
+	execCheck ExecChecker
 	// CodeFetch, when set, observes an instruction address on a predecode
 	// miss. The chip uses it to remember PSRAM pages that hold code so a data
 	// store does not invalidate the whole predecode cache.
@@ -168,6 +178,7 @@ type CPU struct {
 // New returns a CPU with the reset vector taken from the bus.
 func New(bus Bus) *CPU {
 	c := &CPU{Bus: bus}
+	c.execCheck, _ = bus.(ExecChecker)
 	c.Reset()
 	return c
 }
@@ -457,6 +468,11 @@ func (c *CPU) Step() int {
 	hw1, hw2, wide := c.fetch(pc)
 	if c.TracePC != nil {
 		c.TracePC(c, pc, hw1)
+	}
+	// A 32-bit instruction can straddle a region boundary that its first
+	// halfword satisfies; let the bus validate the whole fetch.
+	if wide && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+		return 1
 	}
 
 	itBefore := c.itstate

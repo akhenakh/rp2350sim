@@ -145,6 +145,44 @@ func TestMPUDMABypassesMPU(t *testing.T) {
 	}
 }
 
+func TestMPU32BitFetchAcrossXNRegion(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	n := c.ppb[0]
+	// Region 0: 0x20000000-0x2000001F executable. Region 1: 0x20-0x3F XN.
+	n.write(0xD98, 0)
+	n.write(0xD9C, 0x20000000|(1<<1)|0)
+	n.write(0xDA0, (0x2000001F&^0x1F)|1)
+	n.write(0xD98, 1)
+	n.write(0xD9C, 0x20000020|(1<<1)|1)
+	n.write(0xDA0, (0x2000003F&^0x1F)|1)
+	n.write(0xD94, 1)
+
+	binary.LittleEndian.PutUint32(c.SRAM[0x00:], 0x20001000) // MSP
+	binary.LittleEndian.PutUint32(c.SRAM[0x10:], 0x20000009) // MemManage
+	binary.LittleEndian.PutUint16(c.SRAM[0x08:], 0xE7FE)     // handler: b .
+	c.CPU0.VTOR = 0x20000000
+	c.CPU0.MSP = 0x20001000
+	c.CPU0.R[13] = 0x20001000
+	c.CPU0.IPSR = 0
+	c.CPU0.CONTROL = 0
+	c.CPU0.R[15] = 0x2000001E
+	// mov.w r0, r0 spans 0x1E-0x21: first halfword executable, second XN.
+	binary.LittleEndian.PutUint16(c.SRAM[0x1E:], 0xEA4F)
+	binary.LittleEndian.PutUint16(c.SRAM[0x20:], 0x0000)
+
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	if c.ppb[0].cfsr&1 == 0 {
+		t.Fatalf("CFSR = %#x, want IACCVIOL", c.ppb[0].cfsr)
+	}
+	if pc := stackPC(c); pc != 0x2000001E {
+		t.Fatalf("stacked PC = %#x, want 0x2000001E", pc)
+	}
+}
+
 func TestMPUReadOnlyRegion(t *testing.T) {
 	c := mpuTestChip(t, 2, 0, false) // AP=10: RO privileged
 	c.CPU0.IPSR = 3                  // privileged handler mode

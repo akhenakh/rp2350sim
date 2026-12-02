@@ -117,6 +117,16 @@ func (c *Chip) mpuAllowed(addr uint32, size int, write, exec bool) bool {
 	return true
 }
 
+// CheckExec validates a full 32-bit instruction fetch, which may cross a
+// region boundary that the first halfword check did not cover.
+func (c *Chip) CheckExec(addr uint32, size int) bool {
+	if c.mpuAllowed(addr, size, false, true) {
+		return true
+	}
+	c.mpuFault(addr, false, true)
+	return false
+}
+
 // mpuFault records a MemManage violation for the instruction that is
 // executing. The bus access that triggered it is dropped; raisePendingMPU
 // enters the handler once the instruction retires.
