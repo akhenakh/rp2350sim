@@ -50,10 +50,10 @@ type PinState struct {
 	// LevelOverride, when it returns ok, supplies a pin's level from a
 	// peripheral that drives it between microsecond ticks (the PWM slices).
 	LevelOverride func(pin int) (level bool, ok bool)
-	// LevelOverrideStable, when set, reports whether the override can be
-	// cached for this cycle. Nil means the override may change at any time
-	// and must be re-evaluated whenever a PWM pin is present.
-	LevelOverrideStable func() bool
+	// LevelOverridePWM marks the built-in PWM override, whose levels can be
+	// cached while no PWM slice is enabled. A custom override must leave this
+	// false so every PWM pin is re-evaluated.
+	LevelOverridePWM bool
 }
 
 func NewPinState() *PinState {
@@ -342,16 +342,36 @@ func (p *PinState) setOE(pin int, oe bool) {
 type ioBank struct {
 	bank0 *regBlock
 	pads  *regBlock
+	// intr holds the latched edge bits for INTR0..5; levelBits mirrors the
+	// current LEVEL_LOW/LEVEL_HIGH fields for each word.
+	intr      [6]uint32
+	levelBits [6]uint32
+	// prev is the last logical input (after INOVER) used for edge detection.
+	prev      [48]bool
+	prevValid [48]bool
+	// irqEnabled caches whether any processor INTE/INTF can assert; irqDirty
+	// marks a register write that must re-evaluate it. intrWatched starts edge
+	// tracking when firmware first reads or enables the GPIO IRQ registers.
+	irqEnabled  bool
+	irqDirty    bool
+	intrWatched bool
 }
 
-const padsBase = 0x40038000
+const (
+	padsBase = 0x40038000
+	// gpioIRQ is IO_IRQ_BANK0. PROC0 and PROC1 have separate enables but the
+	// same interrupt number in each core's NVIC.
+	gpioIRQ = 21
+)
 
 func (io *ioBank) init(c *Chip) {
 	io.bank0 = newRegBlock(0x40028000, 0x1000)
 	io.pads = newRegBlock(padsBase, 0x1000)
 
+	io.bank0.readFn = io.read
 	io.bank0.writeFn = func(c *Chip, off, v uint32) {
-		if off >= 0x04 && off < 0x04+8*48 && (off-0x04)%8 == 0 {
+		switch {
+		case off >= 0x04 && off < 0x04+8*48 && (off-0x04)%8 == 0:
 			pin := int((off - 0x04) / 8)
 			old := c.Pins.Func[pin]
 			c.Pins.Func[pin] = uint8(v & 0x1F)
@@ -388,7 +408,14 @@ func (io *ioBank) init(c *Chip) {
 					c.pwm.updatePinDrive(pinSlice(pin))
 				}
 			}
+			io.syncPin(c, pin)
+		case off >= 0x230 && off < 0x248: // INTR0..5: edge bits are W1C
+			io.intr[(off-0x230)/4] &^= v
+		case off >= 0x248 && off < 0x308: // INTE/INTF writes change the cache
+			io.irqDirty = true
+			io.watch(c)
 		}
+		io.updateIRQ(c)
 	}
 	io.pads.writeFn = func(c *Chip, off, v uint32) {
 		if off >= 0x04 && off < 0x04+4*48 && (off-0x04)%4 == 0 {
@@ -425,13 +452,17 @@ func (io *ioBank) init(c *Chip) {
 			}
 			c.pioInputValid = false
 			p.notifyChange(pin, before)
+			io.syncPin(c, pin)
 		}
+		io.updateIRQ(c)
 	}
 	// IO_BANK0 CTRL resets to FUNCSEL=NULL (0x1F), matching PinState.Func.
 	io.bank0.resetFn = func(c *Chip) {
 		for pin := range 48 {
 			io.bank0.regs[(0x04+pin*8)/4] = 0x1F
 		}
+		io.intr = [6]uint32{}
+		io.prevValid = [48]bool{}
 	}
 	io.pads.resetFn = func(c *Chip) {
 		c.Pins.pullUpMask = 0
@@ -448,6 +479,7 @@ func (io *ioBank) init(c *Chip) {
 		}
 		c.pioInputValid = false
 	}
+	c.Pins.AddChangeListener(func(pin int, level bool) { io.pinChanged(c, pin, level) })
 }
 
 func (io *ioBank) reset() {}

@@ -30,6 +30,7 @@ type ChipSnapshot struct {
 	NVIC0         NVICState
 	NVIC1         NVICState
 	Pins          PinStateSnapshot
+	GPIOIntr      [6]uint32
 	RegBlocks     map[uint32][]uint32
 
 	LastMicros    uint64
@@ -135,6 +136,7 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		NVIC0:         c.ppb[0].snapshot(),
 		NVIC1:         c.ppb[1].snapshot(),
 		Pins:          c.Pins.snapshot(),
+		GPIOIntr:      c.io.intr,
 		RegBlocks:     map[uint32][]uint32{},
 		LastMicros:    c.lastMicros,
 		NextMicros:    c.nextMicros,
@@ -254,6 +256,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.NVIC = c.ppb[0]
 	c.updateMPUActive()
 	c.Pins.restore(s.Pins)
+	c.io.intr = s.GPIOIntr
 	c.lastMicros = s.LastMicros
 	c.nextMicros = s.NextMicros
 	c.bootselHeld = s.BootselHeld
@@ -324,6 +327,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 			copy(b.regs, regs)
 		}
 	}
+	c.io.restore(c)
 	c.partTable = ParsePartitionTable(c.Flash)
 	c.memGen++
 	if c.memGen == 0 {

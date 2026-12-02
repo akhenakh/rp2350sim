@@ -392,7 +392,7 @@ func New() *Chip {
 	c.pwm = newPWM(c)
 	c.addRegBlock(c.pwm.block)
 	c.Pins.LevelOverride = c.pwm.pinLevel
-	c.Pins.LevelOverrideStable = func() bool { return !c.pwm.busy() }
+	c.Pins.LevelOverridePWM = true
 	c.adc = newADC(c)
 	c.addRegBlock(c.adc.block)
 	c.i2c[0] = newI2C(c, 0x40090000, 0)
@@ -1205,6 +1205,8 @@ func (c *Chip) rependIRQ(irq int) {
 		if c.powman != nil {
 			c.powman.syncIRQ(c)
 		}
+	case irq == gpioIRQ:
+		c.io.updateIRQ(c)
 	}
 }
 
@@ -1342,6 +1344,7 @@ func (c *Chip) Reset() {
 	for _, b := range c.regs {
 		b.reset(c)
 	}
+	c.io.afterReset(c)
 	c.pioInputValid = false
 	if c.Debug != nil {
 		c.Debug.Reset()

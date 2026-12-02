@@ -96,6 +96,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	c.powman.alarmOn = true
 	c.qmi.enabled = true
 	c.qmi.rx = []byte{1, 2}
+	c.io.intr[2] = 0x5A
 
 	// ITM/DWT and PSM/boot-RAM state outside the register files.
 	c.itmTER[0] = 1 << 2
@@ -219,6 +220,9 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	}
 	if !c2.qmi.enabled || len(c2.qmi.rx) != 2 {
 		t.Fatalf("QMI not restored")
+	}
+	if c2.io.intr[2] != 0x5A {
+		t.Fatalf("GPIO INTR not restored: %#x", c2.io.intr[2])
 	}
 	if c2.itmTER[0] != 1<<2 || c2.itmTPR[1] != 3 || c2.itmTCR[0] != 1 ||
 		c2.dwtCTRL[0] != 1 || c2.demcr[0] != 1<<24 ||

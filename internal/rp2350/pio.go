@@ -1640,10 +1640,8 @@ func (c *Chip) pioInputStable() bool {
 	// A FUNCSEL=PWM pin only needs the cycle-resolution override while the
 	// override can change; a register write that enables a PWM slice also
 	// drives Out/OE, which invalidates this cache.
-	pwmStatic := p.pwmPins == 0
-	if !pwmStatic {
-		pwmStatic = p.LevelOverrideStable != nil && p.LevelOverrideStable()
-	}
+	pwmStatic := p.pwmPins == 0 ||
+		(p.LevelOverridePWM && c.pwm != nil && !c.pwm.busy())
 	return c.pioInputValid && pwmStatic &&
 		c.pioInputOut == p.Out && c.pioInputOE == p.OE &&
 		c.pioInputExtLevel == p.ExtLevel && c.pioInputExtValid == p.ExtValid &&
