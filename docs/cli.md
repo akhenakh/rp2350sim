@@ -75,6 +75,8 @@ core).
 | `-seconds N` | virtual seconds to run (150 MHz clock); overrides `-steps` |
 | `-steps N` | cycle budget (default 50,000,000) |
 | `-core1` | start core 1 (default true; parked if false) |
+| `-bootsel` | hold the QSPI chip-select low through a reset (BOOTSEL button) |
+| `-usb-hid` | log decoded USB HID reports |
 | `-wall-timeout D` | fail with code 5 after this much real time (0 = unlimited) |
 | `-quiet` | suppress the informational header and final summary records |
 | `-allow-halt` | exit 0 even when a core halts |
@@ -198,6 +200,10 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-ch9120` | CH9120 on UART1 (GP20/21), CFG0 GP18, RST GP19, TCPCS GP17 |
 | `-cyw43439` | CYW43439 gSPI radio on GP23/24/25/29 (see [boards.md](boards.md)) |
 | `-cyw43439-pins pico2w\|plusw` | pin preset replacing the four wiring flags |
+| `-cyw43439-reg-on GPIO` | CYW43439 `WL_REG_ON` (default 23) |
+| `-cyw43439-data GPIO` | CYW43439 `WL_D` (default 24) |
+| `-cyw43439-cs GPIO` | CYW43439 `WL_CS` (default 25) |
+| `-cyw43439-clk GPIO` | CYW43439 `WL_CLK` (default 29) |
 | `-cyw43439-ssid NAME` | virtual AP SSID; empty accepts any network |
 | `-cyw43439-password PASS` | virtual AP passphrase |
 | `-cyw43439-mac ADDR` | station MAC (default `02:11:22:33:44:55`) |

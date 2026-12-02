@@ -83,7 +83,7 @@ block forever. Build directories are kept between runs; set
   still stored but not enforced.
 - Usage/bus/mem fault escalation is not generated; tests that deliberately
   fault (for example `tests/arch/arm/arm_interrupt`'s ESF test) halt instead.
-- MSPLIM/PSPLIM are stored but violations are not checked.
+- MSPLIM/PSPLIM are enforced on SP writes and exception entry; a violation raises a UsageFault with UFSR.STKOF.
 - The watchdog counts at a fixed 1 µs tick. Zephyr's RP2350 path programs the
   TICKS watchdog generator to 1 MHz, which matches, but a different TICKS rate
   would not change the emulated period. Any watchdog event is a full chip

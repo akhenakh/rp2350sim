@@ -385,8 +385,9 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   are not implemented.
 - **CYW43439:** the gSPI host interface, firmware download, WLC control and
   `WL_GPIO0` are emulated (`-cyw43439`, board `pico2w-cyw`). The Ethernet data
-  path (join, DHCP/DNS/NAT) is still in progress; the legacy `pico2w` board
-  keeps the CH9120 netdev. A logical BLE controller is available with `-ble`:
+  path (join, DHCP/DNS/NAT through gVisor) runs on `pico2wnet`; the legacy
+  `pico2w` board keeps the CH9120 netdev. A logical BLE controller is available
+  with `-ble`:
   stock Pico W BTstack firmware runs against it through symbol hooks on the
   CYW43 HCI transport, and `pico2-w-ble` exposes it in the UI. See
   [ble.md](ble.md).
@@ -416,9 +417,10 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   accesses (AP/XN, `PRIVDEFENA`, `MMFAR`, MemManage with escalation to
   HardFault); DMA, host devices and the debugger bypass it, as they are not
   core accesses. See [mpu.md](mpu.md).
-- **Stack limits:** `MSPLIM`/`PSPLIM` are enforced on SP updates and stack
-  pushes; a violation sets `UFSR.STKOF` and raises UsageFault (HardFault or
-  lockup at priority < 0 unless `CCR.STKOFHFNMIGN` is set).
+- **Stack limits:** `MSPLIM`/`PSPLIM` are enforced on SP writes (including
+  `VPUSH`/`STMDB`/`STRD`/`LDMDB` writebacks) and exception entry; a violation
+  sets `UFSR.STKOF` and raises UsageFault (HardFault or lockup at priority < 0
+  unless `CCR.STKOFHFNMIGN` is set). `MSR` stack updates are exempt.
 - **Not enforced:** CPACR gating and SAU/TrustZone partitioning (the SAU
   registers are stored but no isolation is applied).
   TrustZone/ACCESSCTRL/security isolation and the full interrupt matrix are
@@ -441,9 +443,8 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   disabled, because TinyGo's `SetX`/`SetY` rely on it. Treat this as more
   permissive than hardware when porting hand-written PIO.
 - **VFP/DSP:** VFMA/VFMS are separate multiply/add (up to 1 ulp from fused
-  hardware). `SEL` halts rather than selecting without GE tracking; SSAT/USAT
-  are implemented, while QADD and the parallel SADD/UADD16 family halt rather
-  than execute.
+  hardware). `SEL` halts rather than selecting without GE tracking; SSAT/USAT,
+  QADD/QSUB and the parallel SADD/UADD16 family are implemented.
 - **USB host:** the emulated host enumerates the device from its configuration
   descriptor, follows the DPRAM buffer addresses in `EP_CONTROL`, and pumps
   CDC (TinyGo and TinyUSB) and USB-MIDI; arbitrary USB classes and isochronous
@@ -456,9 +457,9 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 - **Timers:** the 64-bit read pair is latched and PAUSE/SOURCE/LOCKED/DBGPAUSE
   are honoured. TIMEHW/TIMELW writes set the counter (TIMELW is latched until
   TIMEHW is written).
-- **ADC:** conversions complete immediately in a one-shot model. Free-running
-  pacing, the sample FIFO, overrun/error flags, DREQ and ADC interrupt delivery
-  are not modelled.
+- **ADC:** conversions complete after the paced 96-clock conversion. The
+  sample FIFO, overrun/error flags, DREQ and the FIFO interrupt are modelled;
+  temperature is not.
 - **Package/pins:** SYSINFO reports the selected package: RP2350A QFN-60 by
   default, RP2350B QFN-80 with `-rp2350b` or `package: qfn80`. The GPIO model
   always covers 48 pins and the coprocessor can touch GP32-47; the board and

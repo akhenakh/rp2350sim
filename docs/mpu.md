@@ -11,13 +11,19 @@ against the configured regions; a violation raises a **MemManage fault**
   `MPU_RBAR` / `MPU_RLAR` (and the `MPU_RBAR_A1..A3` / `MPU_RLAR_A1..A3`
   aliases).
 - `MPU_CTRL`: `ENABLE` (bit 0), `HFNMIENA` (bit 1), `PRIVDEFENA` (bit 2).
-  With `HFNMIENA` clear, HardFault, NMI and FAULTMASK handlers bypass the MPU.
+  With `HFNMIENA` clear, HardFault, NMI and any execution at negative
+  priority (including FAULTMASK in Thread mode) bypass the MPU.
 - Base/limit addresses (32-byte aligned, inclusive limit).
 - `AP[2:1]`: 00 = RW privileged, 01 = RW any, 10 = RO privileged, 11 = RO any.
 - `XN` (execute-never).
 - Privileged default memory map when `PRIVDEFENA` is set.
 - Unprivileged accesses to uncovered addresses fault; privileged accesses
   fault too unless `PRIVDEFENA` provides the background map.
+- The PPB and exception vector fetches always use the default memory map:
+  privileged data accesses are allowed, unprivileged ones fault, and execution
+  is blocked.
+- A multi-byte access that crosses a region boundary must satisfy both
+  regions.
 - Escalation to HardFault when the MemManage cannot be taken (FAULTMASK or
   already in HardFault).
 
@@ -40,6 +46,5 @@ isolate tasks the way they do on silicon.
 
 - SAU/IDAU (TrustZone partitioning) registers are stored but not enforced.
 - Cacheability/shareability attributes are ignored (no cache model).
-- An access that crosses a region boundary is treated as a fault.
 - DMA, host devices and the debugger bypass the MPU, as they are not the core
   executing an instruction.

@@ -35,7 +35,7 @@ commands and UI steps; the register-level wiring lives in
 | W5500 Ethernet | `-eth` | `ethernet: w5500`, Ethernet | `w5500` |
 | W6300 Ethernet | `-w6300` | `ethernet: w6300`, Ethernet | `w6300` |
 | CH9120 Ethernet | `-ch9120` | `ethernet: ch9120`, Ethernet | `ch9120` |
-| Virtual Wi-Fi | `-ch9120` transport | `wifi`, Wi-Fi | `wifi` |
+| Virtual Wi-Fi | `-ch9120` or `-cyw43439` | `wifi`, Wi-Fi | `wifi`, `pico2wnet` |
 | WS2812B strip | `-ws2812 GPIO` | `ws2812`, LEDs | `ws2812` |
 | QSPI PSRAM | `-psram 8 -psram-latency 6` | `psram`, Board status | `firmware/c/psram` |
 | OTP fuses | `-otp`, `-otp-dump` | OTP | `firmware/c/otp` |
@@ -328,10 +328,12 @@ Reference boards: `pico2-w5500`, `poe-eth`, `rp2350-eth`. Tasks:
 
 ## Virtual Wi-Fi (Pico 2 W)
 
-The Pico 2 W board is **not** a CYW43439 emulation. It attaches the same
-host-backed serial netdev through the CH9120 transport, and firmware uses
-`drivers/ch9120.NetDevice` plus `netdev.UseNetdev` to get TinyGo's `net`
-package. Bluetooth is not modelled.
+`pico2w-cyw` attaches the on-board CYW43439 over gSPI: the stock
+`soypat/cyw43439` driver downloads firmware and runs WLC ioctls against the
+model, and DHCP/DNS/TCP go through the gVisor NAT. The legacy `pico2w` board
+keeps the CH9120 UART netdev (`drivers/ch9120.NetDevice` plus
+`netdev.UseNetdev`). `pico2-w-ble` adds the virtual CYW43 BLE controller on
+the HCI symbol hooks; see [ble.md](ble.md).
 
 **Headless.** `firmware/wifi` uses the CH9120 transport:
 
@@ -340,12 +342,12 @@ build/ethhost &
 rp2350sim -fw build/wifi.elf -seconds 3 -ch9120
 ```
 
-**UI.** The `pico2w` board shows the same socket state under **Wi-Fi**; the
+**UI.** `pico2w-cyw` and `pico2w` show the socket state under **Wi-Fi**; the
 firmware prints `wifi echo: hello wifi`.
 
 ![Wi-Fi tab](images/wifi.png)
 
-Reference board: `pico2w`. Task: `task ui:wifi`.
+Reference boards: `pico2w-cyw`, `pico2w`, `pico2-w-ble`. Task: `task ui:wifi`.
 
 ## WS2812B
 

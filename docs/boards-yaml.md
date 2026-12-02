@@ -249,8 +249,8 @@ use the same controller.
 
 ## `wifi`
 
-The CYW43439 gSPI radio (`kind: cyw43439`, default) or the CH9120 UART netdev
-(`kind: ch9120`). The CYW43439 is modelled at its host pins, so the stock
+The CYW43439 gSPI radio (`kind: cyw43439`) or the CH9120 UART netdev
+(`kind: ch9120`, default). The CYW43439 is modelled at its host pins, so the stock
 `soypat/cyw43439` driver runs; the CH9120 uses the host-backed serial protocol
 and gives TinyGo `net` socket offload.
 
