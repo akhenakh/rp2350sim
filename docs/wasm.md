@@ -48,12 +48,14 @@ Limitations of the demo build:
 
 Speed difference: the browser is much slower than the desktop for compute-bound
 firmware, because Go's WebAssembly backend runs the interpreter at about 3.2M
-emulated cycles per second against ~36M natively (same benchmark):
+emulated cycles per second against ~36M natively (same benchmark). The LCD demo
+firmware sleeps between frames, so the virtual clock fast-forwards through the
+idle time and both browser demos now run above real time:
 
 | demo | desktop | browser |
 |---|---|---|
-| Touch-LCD-2 (`touchlcd.elf`) | ~1.0× real time | ~0.15× |
-| GEEK LCD (`lcd.elf`) | ~0.3× | ~0.04× |
+| Touch-LCD-2 (`touchlcd.elf`) | ~1.0× real time | ~1.2–1.4× |
+| GEEK LCD (`lcd.elf`) | ~1.0× | ~1.2–1.4× |
 | sleep-heavy firmware (blinky and friends) | 1.0× | ~1.0× |
 
 The status line shows the achieved ratio and turns the virtual clock red when it
