@@ -16,8 +16,10 @@ func TestVFPFused(t *testing.T) {
 	}{
 		{"vfma", 0xEEA0, 0x0A81, 7},   // 1 + 2*3
 		{"vfms", 0xEEA0, 0x0AC1, -5},  // 1 - 2*3
-		{"vfnma", 0xEE90, 0x0AC1, -7}, // -(1 + 2*3)
-		{"vfnms", 0xEE90, 0x0A81, 5},  // -(1 - 2*3)
+		{"vfnma", 0xEE90, 0x0AC1, 5},  // -1 + 2*3
+		{"vfnms", 0xEE90, 0x0A81, -7}, // -1 - 2*3
+		{"vnmla", 0xEE10, 0x0AC1, -7}, // -(1 + 2*3)
+		{"vnmls", 0xEE10, 0x0A81, 5},  // -(1 - 2*3)
 	}
 	for _, tc := range cases {
 		cpu := New(newTestBus())

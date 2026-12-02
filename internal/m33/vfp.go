@@ -93,10 +93,10 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 	case h1n == 0xEE00 && h2n == 0x0A40: // VMLS (chained)
 		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, false))
 		return
-	case h1n == 0xEE10 && h2n == 0x0A00: // VNMLA (chained)
+	case h1n == 0xEE10 && h2n == 0x0A40: // VNMLA: -(Sd + Sn*Sm)
 		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, false))
 		return
-	case h1n == 0xEE10 && h2n == 0x0A40: // VNMLS (chained)
+	case h1n == 0xEE10 && h2n == 0x0A00: // VNMLS: -(Sd - Sn*Sm)
 		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, false))
 		return
 	case h1n == 0xEEA0 && h2n == 0x0A00: // VFMA (fused)
@@ -105,11 +105,11 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 	case h1n == 0xEEA0 && h2n == 0x0A40: // VFMS (fused)
 		c.vfpSetS(sd, c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, true))
 		return
-	case h1n == 0xEE90 && h2n == 0x0A40: // VFNMA (fused)
-		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, true))
-		return
-	case h1n == 0xEE90 && h2n == 0x0A00: // VFNMS (fused)
+	case h1n == 0xEE90 && h2n == 0x0A40: // VFNMA: -Sd + Sn*Sm
 		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), true, true))
+		return
+	case h1n == 0xEE90 && h2n == 0x0A00: // VFNMS: -Sd - Sn*Sm
+		c.vfpSetS(sd, -c.vfpFMA(c.vfpS(sd), c.vfpS(sn), c.vfpS(sm), false, true))
 		return
 	}
 
