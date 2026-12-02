@@ -991,33 +991,10 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		psp := cpu.IPSR == 0 && cpu.CONTROL&2 != 0
 		c.profile.observe(c, c.core, pc, cpu.R[13], psp)
 	}
-	limited := cpu.StackLimitActive()
-	var itBefore uint8
-	if cpu.MPUActive || limited {
-		itBefore = cpu.ITState()
-	}
-	var spBefore uint32
-	var bankBefore int
-	if limited {
-		spBefore = cpu.R[13]
-		bankBefore = cpu.SPBank()
-	}
 	cpu.Step()
 	if c.pendingMPU {
-		cpu.SetITState(itBefore)
+		cpu.SetITState(cpu.FaultIT)
 		c.raisePendingMPU(cpu)
-	}
-	// Stack-limit checks happen on SP writes, not on the SP level: MSR
-	// MSP/PSP/MSPLIM/PSPLIM and a bank switch are exempt, and a write that
-	// did not descend the same bank is not a new violation.
-	if limited {
-		exempt := cpu.StackCheckExempt
-		cpu.StackCheckExempt = false
-		if !exempt && cpu.SPBank() == bankBefore && cpu.R[13] < spBefore &&
-			c.stackLimitViolated(cpu) {
-			cpu.SetITState(itBefore)
-			c.stackLimitFault(cpu)
-		}
 	}
 	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {
 		c.hangSample(c.core, cpu.R[15])

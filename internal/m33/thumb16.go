@@ -199,6 +199,11 @@ func (c *CPU) exec16(pc uint32, hw uint16) {
 	case 0x18: // STM
 		rn := uint32(hw>>8) & 7
 		list := uint32(hw & 0xFF)
+		if rn == 13 && c.stackLimitSet {
+			if !c.stackOK(c.R[13] + uint32(popcount(list))*4) {
+				return
+			}
+		}
 		base := c.R[rn]
 		for i := range uint32(8) {
 			if list&(1<<i) != 0 {
@@ -408,6 +413,9 @@ func (c *CPU) pushList(list uint32) {
 }
 
 func (c *CPU) popList(list uint32) {
+	if c.stackLimitSet && !c.stackOK(c.R[13]+uint32(popcount(list))*4) {
+		return
+	}
 	addr := c.R[13]
 	var pcVal uint32
 	havePC := false

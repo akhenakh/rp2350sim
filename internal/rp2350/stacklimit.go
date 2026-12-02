@@ -3,15 +3,8 @@ package rp2350
 import "github.com/akhenakh/rp2350sim/internal/m33"
 
 // Stack limit enforcement: an SP update below the active MSPLIM/PSPLIM raises
-// a UsageFault with UFSR.STKOF. The push/SUB helpers check before committing
-// the new SP; the per-instruction check catches any remaining SP write.
-func (c *Chip) stackLimitViolated(cpu *m33.CPU) bool {
-	limit := cpu.MSPLIM
-	if cpu.IPSR == 0 && cpu.CONTROL&2 != 0 {
-		limit = cpu.PSPLIM
-	}
-	return limit != 0 && cpu.R[13] < limit
-}
+// a UsageFault with UFSR.STKOF. Every instruction that updates SP checks the
+// new value before committing it, so no per-instruction level scan is needed.
 
 // stackLimitFault records STKOF and enters the UsageFault handler. It returns
 // true when the stack update must be abandoned.

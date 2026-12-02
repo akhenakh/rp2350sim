@@ -170,6 +170,12 @@ func (c *Chip) mpuFault(addr uint32, write, exec bool) {
 		return
 	}
 	n := c.ppbForCore()
+	if cpu := n.cpu(); cpu != nil {
+		cpu.FaultIT = cpu.ITState()
+		if cpu.FetchingSecondHalf {
+			exec = true
+		}
+	}
 	mmfsr := uint32(0)
 	if exec {
 		mmfsr |= 1 << 0 // IACCVIOL

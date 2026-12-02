@@ -103,6 +103,11 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		}
 		list := uint32(hw2 & 0xFFFF)
 		wback := hw1&0x0020 != 0
+		if rn == 13 && wback && c.stackLimitSet {
+			if !c.stackOK(c.R[13] + uint32(popcount(list))*4) {
+				return
+			}
+		}
 		base := c.R[rn]
 		for i := range 16 {
 			if list&(1<<i) != 0 {
@@ -147,6 +152,11 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 			return
 		}
 		base := c.R[rn]
+		if rn == 13 && wback && list&(1<<rn) == 0 && c.stackLimitSet {
+			if !c.stackOK(c.R[13] + uint32(popcount(list))*4) {
+				return
+			}
+		}
 		var pcVal uint32
 		havePC := false
 		for i := range 16 {

@@ -124,10 +124,12 @@ type CPU struct {
 	// MPUActive lets the fetch path skip the execute check while this core's
 	// MPU is disabled.
 	MPUActive bool
-	// StackCheckExempt suppresses the post-instruction stack-limit check for
-	// the MSR forms that are architecturally exempt. The platform clears it
-	// after each instruction.
-	StackCheckExempt bool
+	// FaultIT saves the ITSTATE when a deferred MPU fault is recorded, so the
+	// exception frame describes the faulting instruction.
+	FaultIT uint8
+	// FetchingSecondHalf marks the read of pc+2 while fetching a 32-bit
+	// instruction, so a permission fault is reported as IACCVIOL.
+	FetchingSecondHalf bool
 	// entryStackFault tracks nested exception entry attempts while a stack
 	// limit violation is already being processed.
 	entryStackFault int
@@ -449,11 +451,11 @@ func (c *CPU) cache() *PredecodeCache {
 	return c.predecode
 }
 
-func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide, execChecked bool) {
+func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 	p := c.cache()
 	e := &p.entries[(pc>>1)&uint32(len(p.entries)-1)]
 	if e.gen == p.gen && e.tagPlus == pc+2 {
-		return e.hw1, e.hw2, e.hw1 >= 0xE800, false
+		return e.hw1, e.hw2, e.hw1 >= 0xE800
 	}
 	if c.CodeFetch != nil {
 		c.CodeFetch(pc)
@@ -461,23 +463,17 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide, execChecked bool) {
 	hw1 = c.Bus.Read16(pc)
 	wide = hw1 >= 0xE800
 	if wide {
-		// Validate the whole fetch before reading the second halfword: an
-		// instruction-fetch fault must report IACCVIOL, not the DACCVIOL a
-		// data read of pc+2 would record. On success Step need not check the
-		// same fetch again.
-		if c.MPUActive && c.execCheck != nil {
-			if !c.execCheck.CheckExec(pc, 4) {
-				return hw1, 0, true, false
-			}
-			execChecked = true
-		}
 		if c.CodeFetch != nil {
 			c.CodeFetch(pc + 2)
 		}
+		// A permission fault on the second halfword is still an instruction
+		// fetch; label it IACCVIOL rather than the data read the bus sees.
+		c.FetchingSecondHalf = true
 		hw2 = c.Bus.Read16(pc + 2)
+		c.FetchingSecondHalf = false
 	}
 	*e = predecodeEntry{tagPlus: pc + 2, hw1: hw1, hw2: hw2, gen: p.gen}
-	return hw1, hw2, wide, execChecked
+	return hw1, hw2, wide
 }
 
 // Step executes one instruction and returns the number of cycles consumed.
@@ -507,13 +503,13 @@ func (c *CPU) Step() int {
 	c.exceptionBack = false
 	pc := c.R[15]
 	c.curPC = pc
-	hw1, hw2, wide, execChecked := c.fetch(pc)
+	hw1, hw2, wide := c.fetch(pc)
 	if c.TracePC != nil {
 		c.TracePC(c, pc, hw1)
 	}
 	// A 32-bit instruction can straddle a region boundary that its first
 	// halfword satisfies; let the bus validate the whole fetch.
-	if wide && !execChecked && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+	if wide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
 		return 1
 	}
 
@@ -556,9 +552,6 @@ func (c *CPU) Step() int {
 // syncSP keeps the banked stack pointer in step with R13, which is the register
 // instructions actually modify. Exception entry/exit and CONTROL writes read
 // MSP/PSP directly, so those copies must not go stale.
-// StackLimitActive reports whether either stack limit is nonzero.
-func (c *CPU) StackLimitActive() bool { return c.stackLimitSet }
-
 // SetStackLimits writes both limits and refreshes the hot-path flag.
 func (c *CPU) SetStackLimits(msplim, psplim uint32) {
 	c.MSPLIM = msplim
@@ -572,14 +565,6 @@ func (c *CPU) syncSP() {
 	} else {
 		c.MSP = c.R[13]
 	}
-}
-
-// SPBank reports which bank R13 mirrors: 0 for MSP, 1 for PSP.
-func (c *CPU) SPBank() int {
-	if c.IPSR == 0 && c.CONTROL&2 != 0 {
-		return 1
-	}
-	return 0
 }
 
 // stackOK checks an SP update against the active stack limit. A limit of zero
