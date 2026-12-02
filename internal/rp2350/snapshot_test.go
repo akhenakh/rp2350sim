@@ -97,6 +97,19 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	c.qmi.enabled = true
 	c.qmi.rx = []byte{1, 2}
 
+	// ITM/DWT and PSM/boot-RAM state outside the register files.
+	c.itmTER[0] = 1 << 2
+	c.itmTPR[1] = 3
+	c.itmTCR[0] = 1
+	c.dwtCTRL[0] = 1
+	c.demcr[0] = 1 << 24
+	c.dwtCYCBase[0] = 100
+	c.dwtCYCVal[1] = 7
+	c.dwtCYCRun[0] = true
+	c.psmForced = true
+	c.bootramUnclaimed = 0x5
+	c.bootramWriteOnce = [2]uint32{0xAA, 0xBB}
+
 	// Boot and reset bookkeeping.
 	c.booted = true
 	c.IRQCount = 7
@@ -207,6 +220,14 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	if !c2.qmi.enabled || len(c2.qmi.rx) != 2 {
 		t.Fatalf("QMI not restored")
 	}
+	if c2.itmTER[0] != 1<<2 || c2.itmTPR[1] != 3 || c2.itmTCR[0] != 1 ||
+		c2.dwtCTRL[0] != 1 || c2.demcr[0] != 1<<24 ||
+		c2.dwtCYCBase[0] != 100 || c2.dwtCYCVal[1] != 7 || !c2.dwtCYCRun[0] {
+		t.Fatalf("ITM/DWT not restored")
+	}
+	if !c2.psmForced || c2.bootramUnclaimed != 0x5 || c2.bootramWriteOnce != [2]uint32{0xAA, 0xBB} {
+		t.Fatalf("PSM/boot RAM not restored")
+	}
 
 	// Boot bookkeeping and host caches.
 	if !c2.Booted() || c2.IRQCount != 7 || !c2.pendingReset || c2.pendingResetAt != 999 {
@@ -245,5 +266,52 @@ func TestSnapshotRejectsMismatch(t *testing.T) {
 	s.PsramSize = 4096
 	if err := c.Validate(s); err == nil {
 		t.Fatal("PSRAM size without backing accepted")
+	}
+	s = c.Snapshot()
+	s.PsramSize = PSRAMMaxSize + 4096
+	s.PSRAM = make([]byte, s.PsramSize)
+	if err := c.Validate(s); err == nil {
+		t.Fatal("oversized PSRAM accepted")
+	}
+	s = c.Snapshot()
+	s.PsramSize = 3
+	s.PSRAM = make([]byte, 3)
+	if err := c.Validate(s); err == nil {
+		t.Fatal("non-power-of-two PSRAM accepted")
+	}
+}
+
+func TestSnapshotRestoreRebasesHooks(t *testing.T) {
+	c := New()
+	h := c.AddPeriodicHook(100, func() {})
+	d := c.AddDeadline(func() {})
+	c.Cycles = 1000
+	d.Schedule(5000)
+
+	path := t.TempDir() + "/hooks.gob"
+	if err := c.SaveSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the machine running past the snapshot; the handles and their
+	// deadlines still describe the old timeline.
+	c.Cycles = 9000
+	if !d.Live() {
+		t.Fatal("deadline unexpectedly disarmed")
+	}
+	if err := c.LoadSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.periodicHooks[h.idx].next; got != 1100 {
+		t.Fatalf("hook next = %d, want 1100", got)
+	}
+	if c.periodicNext != 1100 {
+		t.Fatalf("periodicNext = %d, want 1100", c.periodicNext)
+	}
+	if d.Live() {
+		t.Fatal("deadline survived a restore")
+	}
+	if c.deadlineNext != noPeriodic {
+		t.Fatalf("deadlineNext = %d, want noPeriodic", c.deadlineNext)
 	}
 }

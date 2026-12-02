@@ -1181,6 +1181,14 @@ func (e *Emu) LoadSnapshot(path string) error {
 	e.hangText = ""
 	e.frozen = frozenLogic{}
 	e.frozenScope = frozenScope{}
+	if e.scope != nil {
+		e.scope.Reset()
+		e.scope.Tick()
+	}
+	if e.logic != nil {
+		e.logic.Reset()
+		e.logic.Tick()
+	}
 	e.traceEvents = e.traceEvents[:0]
 	e.usbEvents = e.usbEvents[:0]
 	e.uartEvents = e.uartEvents[:0]

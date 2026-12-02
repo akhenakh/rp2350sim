@@ -14,13 +14,12 @@ const (
 
 func newPSM(c *Chip) *regBlock {
 	b := newRegBlock(psmBase, 0x1000)
-	forced := false
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		if off != psmDone {
 			return 0, false
 		}
 		done := uint32(psmDoneMask)
-		if forced {
+		if c.psmForced {
 			done &^= psmFrceOffProc1
 		}
 		return done, true
@@ -30,17 +29,17 @@ func newPSM(c *Chip) *regBlock {
 			return
 		}
 		on := v&psmFrceOffProc1 != 0
-		if on == forced {
+		if on == c.psmForced {
 			return
 		}
-		forced = on
+		c.psmForced = on
 		if on {
 			c.holdCore1()
 			return
 		}
 		c.releaseCore1()
 	}
-	b.resetFn = func(c *Chip) { forced = false }
+	b.resetFn = func(c *Chip) { c.psmForced = false }
 	return b
 }
 

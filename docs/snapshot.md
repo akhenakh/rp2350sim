@@ -95,7 +95,9 @@ restores one at startup and needs no firmware image. The desktop UI has a
 - Peripheral engine state: DMA channels and credits, timer counts and alarms,
   UART/SPI/I2C and ADC FIFOs, PWM counters, PIO memory and state machines,
   USB endpoints and host enumeration, HSTX framebuffer assembly, OTP rows and
-  locks, SIO FIFOs and doorbells, TRNG/SHA, watchdog and POWMAN, QMI.
+  locks, SIO FIFOs and doorbells, TRNG/SHA, watchdog and POWMAN, QMI, PSM
+  force-off and boot-RAM locks.
+- ITM/DWT trace registers and the DWT cycle counter anchor.
 - Pin state (levels, directions, pulls, analog).
 - Boot and reset bookkeeping: partition selection, BOOTSEL, package,
   unhandled-access map, pending resets and reboot parameters.

@@ -359,18 +359,17 @@ func newBootRAM(c *Chip) *regBlock {
 	// it to SRAM and calls it from flash_start_xip(); a bare bx lr is enough
 	// because XIP is always usable in this model.
 	b.regs[0] = 0x0000_4770
-	unclaimed := uint8(bootramUnclaimed)
-	var writeOnce [2]uint32
+	c.bootramUnclaimed = bootramUnclaimed
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		switch {
 		case off == bootramWriteOnce0 || off == bootramWriteOnce1:
-			return writeOnce[(off-bootramWriteOnce0)/4], true
+			return c.bootramWriteOnce[(off-bootramWriteOnce0)/4], true
 		case off == bootramLockStat:
-			return uint32(unclaimed), true
+			return uint32(c.bootramUnclaimed), true
 		case off >= bootramLock0 && off < bootramLock0+bootramLockCount*4:
 			n := (off - bootramLock0) / 4
-			if unclaimed&(1<<n) != 0 {
-				unclaimed &^= 1 << n
+			if c.bootramUnclaimed&(1<<n) != 0 {
+				c.bootramUnclaimed &^= 1 << n
 				return 1 << n, true
 			}
 			return 0, true
@@ -380,18 +379,18 @@ func newBootRAM(c *Chip) *regBlock {
 	b.writeFn = func(c *Chip, off, v uint32) {
 		switch {
 		case off == bootramWriteOnce0 || off == bootramWriteOnce1:
-			writeOnce[(off-bootramWriteOnce0)/4] |= v
+			c.bootramWriteOnce[(off-bootramWriteOnce0)/4] |= v
 		case off == bootramLockStat:
-			unclaimed = uint8(v)
+			c.bootramUnclaimed = uint8(v)
 		case off >= bootramLock0 && off < bootramLock0+bootramLockCount*4:
 			n := (off - bootramLock0) / 4
-			unclaimed |= 1 << n
+			c.bootramUnclaimed |= 1 << n
 		}
 	}
 	b.resetFn = func(c *Chip) {
 		b.regs[0] = 0x0000_4770 // boot2 stub
-		unclaimed = bootramUnclaimed
-		writeOnce = [2]uint32{}
+		c.bootramUnclaimed = bootramUnclaimed
+		c.bootramWriteOnce = [2]uint32{}
 	}
 	return b
 }

@@ -245,6 +245,10 @@ type Chip struct {
 	pioLogN  int
 	rom      *bootROM
 	booted   bool
+	// PSM FRCE_OFF and boot RAM lock state live outside the register files.
+	psmForced        bool
+	bootramUnclaimed uint8
+	bootramWriteOnce [2]uint32
 
 	// symbolHooks replace selected firmware functions by entry address. They
 	// are installed after an ELF is loaded; see InstallSymbolHook.

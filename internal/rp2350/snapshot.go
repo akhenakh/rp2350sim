@@ -57,6 +57,13 @@ type ChipSnapshot struct {
 	PendingBootType    uint8
 	PendingReboot      [2]uint32
 
+	// Trace is the ITM/DWT register state (core-local arrays).
+	Trace TraceState
+	// PSM and boot-RAM state outside the register files.
+	PSMForced        bool
+	BootRAMUnclaimed uint8
+	BootRAMWriteOnce [2]uint32
+
 	DMA      DMAState
 	Timers   [2]TimerState
 	UART     [2]UARTState
@@ -74,6 +81,19 @@ type ChipSnapshot struct {
 	Watchdog WatchdogState
 	POWMAN   POWMANState
 	QMI      QMIState
+}
+
+// TraceState is the per-core ITM and DWT register state.
+type TraceState struct {
+	ItmTER  [2]uint32
+	ItmTPR  [2]uint32
+	ItmTCR  [2]uint32
+	DwtCTRL [2]uint32
+	Demcr   [2]uint32
+
+	DwtCYCBase [2]uint64
+	DwtCYCVal  [2]uint32
+	DwtCYCRun  [2]bool
 }
 
 // PinStateSnapshot serializes PinState.
@@ -141,6 +161,20 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		PendingBootType:    c.pendingBootType,
 		PendingReboot:      c.pendingRebootParams,
 
+		Trace: TraceState{
+			ItmTER:     c.itmTER,
+			ItmTPR:     c.itmTPR,
+			ItmTCR:     c.itmTCR,
+			DwtCTRL:    c.dwtCTRL,
+			Demcr:      c.demcr,
+			DwtCYCBase: c.dwtCYCBase,
+			DwtCYCVal:  c.dwtCYCVal,
+			DwtCYCRun:  c.dwtCYCRun,
+		},
+		PSMForced:        c.psmForced,
+		BootRAMUnclaimed: c.bootramUnclaimed,
+		BootRAMWriteOnce: c.bootramWriteOnce,
+
 		DMA:      c.dma.snapshot(),
 		UART:     [2]UARTState{c.uart[0].snapshot(), c.uart[1].snapshot()},
 		SPI:      [2]SPIState{c.spi[0].snapshot(), c.spi[1].snapshot()},
@@ -184,6 +218,12 @@ func (c *Chip) Validate(s ChipSnapshot) error {
 	}
 	if uint64(s.PsramSize) > uint64(len(s.PSRAM)) {
 		return fmt.Errorf("snapshot PSRAM is %d bytes, configured size is %d", len(s.PSRAM), s.PsramSize)
+	}
+	if s.PsramSize > PSRAMMaxSize {
+		return fmt.Errorf("snapshot PSRAM size %d exceeds %d", s.PsramSize, PSRAMMaxSize)
+	}
+	if s.PsramSize != 0 && s.PsramSize&(s.PsramSize-1) != 0 {
+		return fmt.Errorf("snapshot PSRAM size %d is not a power of two", s.PsramSize)
 	}
 	return nil
 }
@@ -238,6 +278,18 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.rebootParams = s.RebootParams
 	c.pendingBootType = s.PendingBootType
 	c.pendingRebootParams = s.PendingReboot
+
+	c.itmTER = s.Trace.ItmTER
+	c.itmTPR = s.Trace.ItmTPR
+	c.itmTCR = s.Trace.ItmTCR
+	c.dwtCTRL = s.Trace.DwtCTRL
+	c.demcr = s.Trace.Demcr
+	c.dwtCYCBase = s.Trace.DwtCYCBase
+	c.dwtCYCVal = s.Trace.DwtCYCVal
+	c.dwtCYCRun = s.Trace.DwtCYCRun
+	c.psmForced = s.PSMForced
+	c.bootramUnclaimed = s.BootRAMUnclaimed
+	c.bootramWriteOnce = s.BootRAMWriteOnce
 
 	c.dma.restore(s.DMA)
 	for i := range c.tmr {
@@ -299,6 +351,11 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.Hang = nil
 	c.Paused = false
 	c.Halted = c.CPU0.Halted || c.CPU1.Halted
+	// The host-side samplers and one-shot deadlines belong to the old
+	// timeline: restart their grids at the restored cycle and disarm
+	// deadlines so they do not fire for time that has been rewound.
+	c.cancelDeadlines()
+	c.rewindPeriodicHooks()
 }
 
 // SaveSnapshot writes a snapshot to a file.
