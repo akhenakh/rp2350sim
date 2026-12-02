@@ -459,7 +459,7 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   TIMEHW is written).
 - **ADC:** conversions complete after the paced 96-clock conversion. The
   sample FIFO, overrun/error flags, DREQ and the FIFO interrupt are modelled;
-  temperature is not.
+  the temperature channel returns a fixed room-temperature value.
 - **Package/pins:** SYSINFO reports the selected package: RP2350A QFN-60 by
   default, RP2350B QFN-80 with `-rp2350b` or `package: qfn80`. The GPIO model
   always covers 48 pins and the coprocessor can touch GP32-47; the board and
