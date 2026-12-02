@@ -318,6 +318,38 @@ func TestSVCInsideITBlockStacksITState(t *testing.T) {
 	}
 }
 
+// TestSVCBlockedInsideITStacksAdvancedIT: the escalation to HardFault also
+// returns to the instruction after the SVC, so it must stack the advanced IT
+// state just like a successful SVC entry.
+func TestSVCBlockedInsideITStacksAdvancedIT(t *testing.T) {
+	bus := codeBus()
+	vectorAt(bus, 0x8000, 3, 0x9000) // HardFault
+	put16(t, bus, 0, 0xBF04)         // itt eq
+	put16(t, bus, 2, 0xDF00)         // svceq #0
+	put16(t, bus, 4, 0x2001)         // moveq r0, #1
+	put16(t, bus, 0x9000, 0xE7FE)
+
+	c := New(bus)
+	c.Interrupts = &fakeIRQ{allow: false}
+	c.VTOR = 0x8000
+	c.MSP = 0x7000
+	c.R[13] = c.MSP
+	c.APSR = flagZ
+	stepAt(t, c, 0) // ITT
+	if c.itstate != 0x04 {
+		t.Fatalf("ITSTATE = %#x", c.itstate)
+	}
+	c.R[15] = 2
+	c.Step() // SVC cannot be taken, escalates to HardFault
+	if c.IPSR != 3 {
+		t.Fatalf("IPSR = %d, want HardFault", c.IPSR)
+	}
+	xpsr := bus.Read32(c.MSP + 28)
+	if got := uint8((xpsr>>10&0x3F)<<2 | (xpsr>>25)&3); got != 0x08 {
+		t.Fatalf("stacked ITSTATE = %#x, want 8", got)
+	}
+}
+
 // TestExceptionReturnInsideITBlockKeepsRestoredITState: an exception return
 // restores the interrupted thread's ITSTATE from the stacked xPSR. Advancing
 // it afterwards (as an ordinary instruction in the handler's IT block would)

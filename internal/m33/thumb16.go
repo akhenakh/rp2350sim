@@ -237,6 +237,9 @@ func (c *CPU) exec16(pc uint32, hw uint16) {
 					c.Halt("SVC escalated to lockup")
 					return
 				}
+				// The escalated HardFault also returns to the following
+				// instruction, so it must stack the advanced IT state.
+				c.advanceIT()
 				c.Exception(3)
 				return
 			}
