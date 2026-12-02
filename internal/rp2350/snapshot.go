@@ -48,7 +48,6 @@ type ChipSnapshot struct {
 	BootEntry     uint32
 	BootSP        uint32
 	Booted        bool
-	Paused        bool
 	IRQCount      uint64
 
 	PendingReset       bool
@@ -133,7 +132,6 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		BootEntry:     c.bootEntry,
 		BootSP:        c.bootSP,
 		Booted:        c.booted,
-		Paused:        c.Paused,
 		IRQCount:      c.IRQCount,
 
 		PendingReset:       c.pendingReset,
@@ -233,7 +231,6 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.bootEntry = s.BootEntry
 	c.bootSP = s.BootSP
 	c.booted = s.Booted
-	c.Paused = s.Paused
 	c.IRQCount = s.IRQCount
 	c.pendingReset = s.PendingReset
 	c.pendingResetAt = s.PendingResetAt
@@ -299,6 +296,8 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.execPC = 0
 	c.usbPoll = 0
 	c.pioLogN = 0
+	c.Hang = nil
+	c.Paused = false
 	c.Halted = c.CPU0.Halted || c.CPU1.Halted
 }
 

@@ -99,7 +99,6 @@ func TestSnapshotRoundTrip(t *testing.T) {
 
 	// Boot and reset bookkeeping.
 	c.booted = true
-	c.Paused = true
 	c.IRQCount = 7
 	c.pendingReset = true
 	c.pendingResetAt = 999
@@ -210,7 +209,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	}
 
 	// Boot bookkeeping and host caches.
-	if !c2.Booted() || !c2.Paused || c2.IRQCount != 7 || !c2.pendingReset || c2.pendingResetAt != 999 {
+	if !c2.Booted() || c2.IRQCount != 7 || !c2.pendingReset || c2.pendingResetAt != 999 {
 		t.Fatalf("boot state not restored")
 	}
 	if c2.rebootParams[0] != 3 || c2.pendingBootType != 2 {
