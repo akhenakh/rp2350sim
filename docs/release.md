@@ -50,6 +50,12 @@ Working notes for changes after v0.7 go here.
 
 ## v0.7 highlights
 
+v0.7 is a stabilization release: it turns the MPU and snapshot primitives that
+were added during the 0.6 cycle into enforced, documented features, wires the
+remaining interrupt lines, and closes a large set of audit findings across the
+CPU, DMA, VFP, USB, SIO and predecode paths. No new boards or peripherals;
+the focus is correctness, determinism and developer tooling.
+
 - Board files are now a headless feature too. The UI and the runner share the
   same `boards.yaml` schema, loader, validation and embedded list in
   `internal/board`; `rp2350sim -boards PATH -board ID` runs a board file and
