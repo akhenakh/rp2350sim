@@ -75,6 +75,15 @@ The same pattern works in a test: build the machine, restore a snapshot kept in
 `testdata/`, run a fixed number of cycles and compare the observable result
 (UART bytes, pin levels, the LCD framebuffer) with the expected values.
 
+## From the tools
+
+The headless runner writes a snapshot with `-snapshot-save PATH`, either at
+exit, at `-snapshot-at DURATION`, or on `SIGUSR1`; `-snapshot-load PATH`
+restores one at startup and needs no firmware image. The desktop UI has a
+**Snapshot** button and `--snapshot-load PATH`/`--snapshot-save PATH`, and a
+`.gob` path typed in the toolbar loads it. See [cli.md](cli.md) and
+[ui.md](ui.md) for the flags and examples.
+
 ## What is captured
 
 - Virtual time (`Cycles`), flash, SRAM, PSRAM and their configuration.
@@ -110,3 +119,6 @@ The same pattern works in a test: build the machine, restore a snapshot kept in
   capture points.
 - The gob layout is versioned and the fixed memory sizes are checked, so a
   snapshot from an incompatible build is rejected instead of partially loaded.
+- Host devices are rebuilt from the board/flags, not from the snapshot. A
+  restored LCD panel is blank until the firmware repaints it, and an SD card or
+  network socket resumes with fresh host-side state.

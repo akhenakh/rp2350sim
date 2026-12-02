@@ -223,6 +223,9 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-otp-dump PATH` | write every programmed OTP row to a JSON file at exit |
 | `-flash PATH` | load a raw 16 MiB flash image and write it back after self-updates |
 | `-flash-out PATH` | write the final flash image to this path without loading one |
+| `-snapshot-load PATH` | restore a machine snapshot at startup (no firmware needed) |
+| `-snapshot-save PATH` | write a machine snapshot at exit, at `-snapshot-at`, or on SIGUSR1 |
+| `-snapshot-at DURATION` | take the `-snapshot-save` snapshot at this virtual time |
 | `-psram MIB` | attach PSRAM on QMI CS1 (1, 2, 4, 8 or 16 MiB; 0 disables) |
 | `-psram-latency CYCLES` | extra virtual time per PSRAM access (default 4) |
 | `-psram-cs GPIO` | QMI CS1 GPIO reported to firmware (default 8) |
@@ -231,6 +234,37 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 
 `-sd-dir` and `-sd-image` are mutually exclusive. `-eth` and `-w6300` are
 mutually exclusive, as are `-lcd` and `-touch-lcd2`.
+
+## Snapshots
+
+`-snapshot-save PATH` writes the full chip state (flash, SRAM, PSRAM, both
+cores, interrupt controllers, peripheral engines and pins) to a gob file.
+`-snapshot-load PATH` restores it and runs from the saved cycle; the firmware
+argument becomes optional because the snapshot carries flash and SRAM, so an
+image is only useful for symbols.
+
+```sh
+# Save at the end of a two-second run.
+rp2350sim -fw build/blinky.elf -seconds 2 -snapshot-save state.gob
+
+# Save one second into a three-second run.
+rp2350sim -fw build/lcd.elf -lcd -seconds 3 -snapshot-at 1s -snapshot-save state.gob
+
+# Resume and run another virtual second.
+rp2350sim -snapshot-load state.gob -seconds 1
+
+# Save on demand; the run continues. SIGUSR1 is Unix-only.
+rp2350sim -fw build/lcd.elf -seconds 600 -snapshot-save state.gob &
+kill -USR1 $!
+```
+
+The run budget (`-seconds`, `-steps`) is additional virtual time from the
+restored cycle. A save at `-snapshot-at` or on SIGUSR1 suppresses the exit
+save so the file keeps the requested state; a later SIGUSR1 overwrites it.
+Host devices (LCD framebuffer, SD backing, network sockets, bus bridges,
+plugins) are not captured: the restored board is rebuilt from the same flags,
+and the panel stays blank until the firmware repaints it. See
+[snapshot.md](snapshot.md) for the Go API.
 
 ## Flash and self-update
 

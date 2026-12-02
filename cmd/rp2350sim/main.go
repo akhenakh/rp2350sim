@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/coverage"
@@ -36,6 +37,10 @@ import (
 
 // version is set by GoReleaser with -X main.version.
 var version = "dev"
+
+// snapshotSignal is set by the SIGUSR1 handler; the run loop turns it into a
+// SaveSnapshot between chunks so the chip is never read mid-instruction.
+var snapshotSignal atomic.Bool
 
 // stopCPUProfile is installed when -cpuprofile starts. os.Exit skips defers,
 // and the failing runs are exactly the ones worth profiling, so exit() flushes
@@ -254,6 +259,9 @@ func main() {
 		otpOut       = flag.String("otp-dump", "", "write programmed OTP rows to this JSON file at exit")
 		flashIn      = flag.String("flash", "", "load a raw flash image and write it back (enables self-update)")
 		flashOut     = flag.String("flash-out", "", "write the final raw flash image to this path")
+		snapshotLoad = flag.String("snapshot-load", "", "restore a machine snapshot at startup instead of booting the firmware")
+		snapshotSave = flag.String("snapshot-save", "", "write a machine snapshot to this path at exit, at -snapshot-at, or on SIGUSR1")
+		snapshotAt   = flag.Duration("snapshot-at", 0, "take the -snapshot-save snapshot at this virtual time")
 		psramMB      = flag.Int("psram", 0, "attach PSRAM on QMI CS1 with this size in MiB (0 disables)")
 		psramLat     = flag.Int("psram-latency", 4, "extra cycles charged for each PSRAM access")
 		psramCS      = flag.Int("psram-cs", 8, "QMI CS1 GPIO used by the PSRAM device")
@@ -400,6 +408,14 @@ func main() {
 	if *listBoards {
 		printBoards(*boardsPath)
 		return
+	}
+	if *snapshotAt < 0 {
+		fmt.Fprintln(os.Stderr, "-snapshot-at must not be negative")
+		exit(2)
+	}
+	if *snapshotAt > 0 && *snapshotSave == "" {
+		fmt.Fprintln(os.Stderr, "-snapshot-at needs -snapshot-save")
+		exit(2)
 	}
 	boardDef, err := selectBoard(*boardsPath, *boardName)
 	if err != nil {
@@ -712,7 +728,7 @@ func main() {
 		}
 		stopCPUProfile = pprof.StopCPUProfile
 	}
-	if *path == "" && *flashIn == "" {
+	if *path == "" && *flashIn == "" && *snapshotLoad == "" {
 		flag.Usage()
 		exit(2)
 	}
@@ -816,7 +832,7 @@ func main() {
 				exit(1)
 			}
 		}
-	} else {
+	} else if *snapshotLoad == "" {
 		// Booting straight from a flash image: validate the vector table the
 		// same way a host-loaded firmware is validated, following a partition
 		// table to the slot the bootrom would run.
@@ -902,7 +918,9 @@ func main() {
 	if *bootsel {
 		c.SetBootsel(true)
 	}
-	c.Boot()
+	if *snapshotLoad == "" {
+		c.Boot()
+	}
 	var bleCtrl *ble.Controller
 	if *bleFlag {
 		addr, berr := ble.ParseAddress(*bleAddr)
@@ -998,6 +1016,34 @@ func main() {
 		}
 	}
 	lastBoot := c.BootCount()
+	snapshotSaved := false
+	snapshotTarget := uint64(0)
+	if *snapshotAt > 0 {
+		snapshotTarget = uint64((*snapshotAt).Seconds() * 150_000_000)
+	}
+	saveSnapshot := func(reason string) {
+		if *snapshotSave == "" {
+			return
+		}
+		debugMu.Lock()
+		err := c.SaveSnapshot(*snapshotSave)
+		cycles := c.Cycles
+		debugMu.Unlock()
+		if err != nil {
+			log.Error("snapshot save", slog.String("path", *snapshotSave), slog.Any("err", err))
+			return
+		}
+		snapshotSaved = true
+		if !*quiet {
+			log.Info("snapshot saved",
+				slog.String("path", *snapshotSave),
+				slog.String("reason", reason),
+				slog.Uint64("cycles", cycles))
+		}
+	}
+	if *snapshotSave != "" {
+		watchSnapshotSignal()
+	}
 
 	var lcd *devices.ST7789
 	lcdSPI := 1
@@ -1862,6 +1908,22 @@ func main() {
 			log.Info("gdb server listening", slog.String("addr", ln.Addr().String()))
 		}
 	}
+	if *snapshotLoad != "" {
+		debugMu.Lock()
+		loadErr := c.LoadSnapshot(*snapshotLoad)
+		cycles := c.Cycles
+		debugMu.Unlock()
+		if loadErr != nil {
+			log.Error("snapshot load", slog.String("path", *snapshotLoad), slog.Any("err", loadErr))
+			exit(1)
+		}
+		lastBoot = c.BootCount()
+		if !*quiet {
+			log.Info("snapshot restored",
+				slog.String("path", *snapshotLoad),
+				slog.Uint64("cycles", cycles))
+		}
+	}
 	start := time.Now()
 	timedOut := false
 	if *sampleN == 0 {
@@ -1927,6 +1989,12 @@ func main() {
 				resetEntry = c.BootEntry()
 			}
 			debugMu.Unlock()
+			if snapshotSignal.Swap(false) {
+				saveSnapshot("signal")
+			}
+			if snapshotTarget > 0 && !snapshotSaved && c.Cycles >= snapshotTarget {
+				saveSnapshot("at")
+			}
 			runCycles -= done
 			netLog.report(w5500, w6300, ch9120, cyw)
 			if boots != lastBoot {
@@ -1974,6 +2042,12 @@ func main() {
 				break
 			}
 			c.Run(10_000_000)
+			if snapshotSignal.Swap(false) {
+				saveSnapshot("signal")
+			}
+			if snapshotTarget > 0 && !snapshotSaved && c.Cycles >= snapshotTarget {
+				saveSnapshot("at")
+			}
 			if c.Hang != nil {
 				break
 			}
@@ -2005,6 +2079,9 @@ func main() {
 			log.Warn("gdb close", slog.Any("err", err))
 		}
 		<-gdbDone
+	}
+	if !snapshotSaved {
+		saveSnapshot("exit")
 	}
 	netLog.report(w5500, w6300, ch9120, cyw)
 	saveFlash()
