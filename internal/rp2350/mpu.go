@@ -20,12 +20,6 @@ func (c *Chip) mpuPrivileged() bool {
 	return cpu.CONTROL&1 == 0
 }
 
-// mpuEnabled reports whether the MPU is active for the current security state.
-func (c *Chip) mpuEnabled() bool {
-	n := c.ppbForCore()
-	return n.mpuCtrl&1 != 0
-}
-
 // mpuRegion returns the index of the highest-numbered enabled region
 // containing addr, or -1 if none matches (or MPU disabled).
 func (c *Chip) mpuRegion(addr uint32) int {
@@ -34,7 +28,7 @@ func (c *Chip) mpuRegion(addr uint32) int {
 		return -1
 	}
 	best := -1
-	for i := 0; i < mpuRegions; i++ {
+	for i := range mpuRegions {
 		rlar := n.mpuRlar[i]
 		if rlar&1 == 0 {
 			continue

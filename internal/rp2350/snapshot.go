@@ -2,6 +2,7 @@ package rp2350
 
 import (
 	"encoding/gob"
+	"maps"
 	"os"
 
 	"github.com/akhenakh/rp2350sim/internal/m33"
@@ -9,56 +10,56 @@ import (
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
-	Cycles            uint64
-	Flash             []byte
-	SRAM              []byte
-	PSRAM             []byte
-	PsramSize         uint32
-	PsramLatency      uint32
-	PsramWritable     bool
-	PsramCS           int
-	CPU0              m33.CPUState
-	CPU1              m33.CPUState
-	Pins              PinStateSnapshot
-	RegBlocks         map[uint32][]uint32
-	CyclesMicros      uint64
-	LastMicros        uint64
-	NextMicros        uint64
-	BootselHeld       bool
-	BootselAtBoot     bool
-	PartOffset        uint32
-	PartSize          uint32
-	PreferredPart     int
-	Unhandled         map[uint32]uint32
-	PackageSel        uint32
-	FlashWrites       uint64
-	Boots             uint64
-	ResetReason       string
-	BootType          uint8
-	BootEntry         uint32
-	BootSP            uint32
+	Cycles        uint64
+	Flash         []byte
+	SRAM          []byte
+	PSRAM         []byte
+	PsramSize     uint32
+	PsramLatency  uint32
+	PsramWritable bool
+	PsramCS       int
+	CPU0          m33.CPUState
+	CPU1          m33.CPUState
+	Pins          PinStateSnapshot
+	RegBlocks     map[uint32][]uint32
+	CyclesMicros  uint64
+	LastMicros    uint64
+	NextMicros    uint64
+	BootselHeld   bool
+	BootselAtBoot bool
+	PartOffset    uint32
+	PartSize      uint32
+	PreferredPart int
+	Unhandled     map[uint32]uint32
+	PackageSel    uint32
+	FlashWrites   uint64
+	Boots         uint64
+	ResetReason   string
+	BootType      uint8
+	BootEntry     uint32
+	BootSP        uint32
 }
 
 // PinStateSnapshot serializes PinState.
 type PinStateSnapshot struct {
-	Out             uint64
-	OE              uint64
-	Func            [48]uint8
-	PullUp          [48]bool
-	PullDown        [48]bool
-	ExtPullUp       uint64
-	PadIE           uint64
-	PadOD           uint64
-	PadISO          uint64
-	LatchedOut      uint64
-	LatchedOE       uint64
-	LatchedPullUp   uint64
-	PullUpMask      uint64
-	PwmPins         uint64
-	ExtLevel        uint64
-	ExtValid        uint64
-	Analog          [48]float32
-	AnalogValid     [48]bool
+	Out           uint64
+	OE            uint64
+	Func          [48]uint8
+	PullUp        [48]bool
+	PullDown      [48]bool
+	ExtPullUp     uint64
+	PadIE         uint64
+	PadOD         uint64
+	PadISO        uint64
+	LatchedOut    uint64
+	LatchedOE     uint64
+	LatchedPullUp uint64
+	PullUpMask    uint64
+	PwmPins       uint64
+	ExtLevel      uint64
+	ExtValid      uint64
+	Analog        [48]float32
+	AnalogValid   [48]bool
 }
 
 // Snapshot captures the current machine state.
@@ -92,9 +93,7 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		BootEntry:     c.bootEntry,
 		BootSP:        c.bootSP,
 	}
-	for k, v := range c.Unhandled {
-		s.Unhandled[k] = v
-	}
+	maps.Copy(s.Unhandled, c.Unhandled)
 	for _, b := range c.regs {
 		s.RegBlocks[b.base] = append([]uint32(nil), b.regs...)
 	}
@@ -126,9 +125,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.partSize = s.PartSize
 	c.preferredPartition = s.PreferredPart
 	c.Unhandled = map[uint32]uint32{}
-	for k, v := range s.Unhandled {
-		c.Unhandled[k] = v
-	}
+	maps.Copy(c.Unhandled, s.Unhandled)
 	c.packageSel = s.PackageSel
 	c.flashWrites = s.FlashWrites
 	c.boots = s.Boots
@@ -160,7 +157,7 @@ func (c *Chip) SaveSnapshot(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	enc := gob.NewEncoder(f)
 	return enc.Encode(c.Snapshot())
 }
@@ -171,7 +168,7 @@ func (c *Chip) LoadSnapshot(path string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var s ChipSnapshot
 	dec := gob.NewDecoder(f)
 	if err := dec.Decode(&s); err != nil {
