@@ -26,6 +26,64 @@ func TestSIOOutputHonoursExternalPullUp(t *testing.T) {
 	}
 }
 
+func TestPIOInputStableWithIdlePWM(t *testing.T) {
+	c := New()
+	const pin = 15
+	c.Pins.Func[pin] = pwmFuncSel
+	c.Pins.pwmPins |= 1 << pin
+	c.Pins.padISO &^= 1 << pin
+	c.Pins.padIE |= 1 << pin
+
+	_ = c.pioInputLevels()
+	if !c.pioInputStable() {
+		t.Fatal("idle PWM pin defeated the input cache")
+	}
+	c.pwm.enabled = 1 << pinSlice(pin)
+	if c.pioInputStable() {
+		t.Fatal("running PWM reported a stable input cache")
+	}
+}
+
+func TestPinsChangedVisitsOnlyChangedPins(t *testing.T) {
+	c := New()
+	c.Pins.padISO = 0
+	c.Pins.padOD = 0
+	c.Pins.PullDown = [48]bool{}
+	c.Pins.pullUpMask = 0
+	edges := map[int]bool{}
+	c.Pins.OnChange = func(pin int, level bool) { edges[pin] = level }
+
+	// Old state: both pins undriven and low. New: pin 1 driven high, pin 2
+	// driven low, so only pin 1 changes.
+	c.Pins.Out = 1 << 1
+	c.Pins.OE = 1<<1 | 1<<2
+	c.pinsChanged(0, 0)
+	if !edges[1] {
+		t.Fatal("pin 1 rise not reported")
+	}
+	if _, ok := edges[2]; ok {
+		t.Fatal("pin 2 level did not change but was reported")
+	}
+
+	// Pin 2 rises; pin 1 is unchanged.
+	edges = map[int]bool{}
+	c.Pins.Out |= 1 << 2
+	c.pinsChanged(1<<1, 1<<1|1<<2)
+	if !edges[2] || edges[1] {
+		t.Fatalf("changed mask edges = %v", edges)
+	}
+
+	// An isolated pin cannot change on the wire.
+	edges = map[int]bool{}
+	c.Pins.padISO |= 1 << 3
+	c.Pins.Out |= 1 << 3
+	c.Pins.OE |= 1 << 3
+	c.pinsChanged(c.Pins.Out&^(1<<3), c.Pins.OE&^(1<<3))
+	if len(edges) != 0 {
+		t.Fatalf("isolated pin reported an edge: %v", edges)
+	}
+}
+
 func TestPADSResetValuesAndPulls(t *testing.T) {
 	c := New()
 	const base = 0x40038000

@@ -388,6 +388,7 @@ func New() *Chip {
 	c.pwm = newPWM(c)
 	c.addRegBlock(c.pwm.block)
 	c.Pins.LevelOverride = c.pwm.pinLevel
+	c.Pins.LevelOverrideStable = func() bool { return !c.pwm.busy() }
 	c.adc = newADC(c)
 	c.addRegBlock(c.adc.block)
 	c.i2c[0] = newI2C(c, 0x40090000, 0)

@@ -50,6 +50,10 @@ type PinState struct {
 	// LevelOverride, when it returns ok, supplies a pin's level from a
 	// peripheral that drives it between microsecond ticks (the PWM slices).
 	LevelOverride func(pin int) (level bool, ok bool)
+	// LevelOverrideStable, when set, reports whether the override can be
+	// cached for this cycle. Nil means the override may change at any time
+	// and must be re-evaluated whenever a PWM pin is present.
+	LevelOverrideStable func() bool
 }
 
 func NewPinState() *PinState {
@@ -829,11 +833,10 @@ func (c *Chip) pinsChanged(oldOut, oldOE uint64) {
 	if c.Pins.OnChange == nil && len(c.Pins.changeListeners) == 0 {
 		return
 	}
-	for pin := range 48 {
-		bit := uint64(1) << uint(pin)
-		if c.Pins.padISO&bit != 0 || c.Pins.padOD&bit != 0 {
-			continue
-		}
+	changed := ((c.Pins.Out ^ oldOut) | (c.Pins.OE ^ oldOE)) &^ c.Pins.padISO &^ c.Pins.padOD
+	for changed != 0 {
+		pin := bits.TrailingZeros64(changed)
+		changed &^= 1 << uint(pin)
 		if c.Pins.LevelOverride != nil {
 			// A peripheral (PWM) owns this pin's level; an SIO write does not
 			// change what is on the wire.

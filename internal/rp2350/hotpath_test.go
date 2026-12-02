@@ -174,6 +174,7 @@ func TestPIOInputLevelsFastPath(t *testing.T) {
 	// A PWM override is evaluated even when the pad summary is unchanged.
 	override := false
 	p.LevelOverride = func(int) (bool, bool) { return override, true }
+	p.LevelOverrideStable = nil // a custom override may change every call
 	p.Func[0] = pwmFuncSel
 	p.pwmPins = 1
 	p.Out, p.OE = 1, 1

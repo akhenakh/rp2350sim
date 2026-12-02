@@ -1637,11 +1637,18 @@ func (s *pioSM) execSet(instr uint16) {
 // padView computation and the pioInputLevels call when nothing changed.
 func (c *Chip) pioInputStable() bool {
 	p := c.Pins
-	return c.pioInputValid && p.pwmPins == 0 &&
+	// A FUNCSEL=PWM pin only needs the cycle-resolution override while the
+	// override can change; a register write that enables a PWM slice also
+	// drives Out/OE, which invalidates this cache.
+	pwmStatic := p.pwmPins == 0
+	if !pwmStatic {
+		pwmStatic = p.LevelOverrideStable != nil && p.LevelOverrideStable()
+	}
+	return c.pioInputValid && pwmStatic &&
 		c.pioInputOut == p.Out && c.pioInputOE == p.OE &&
 		c.pioInputExtLevel == p.ExtLevel && c.pioInputExtValid == p.ExtValid &&
 		c.pioInputExtPull == p.ExtPullUp &&
-		c.pioInputPulls == p.pullUpMask &&
+		c.pioInputPulls == p.pullUpMask && c.pioInputPWMPins == p.pwmPins &&
 		c.pioInputPadIE == p.padIE && c.pioInputPadISO == p.padISO &&
 		c.pioInputPadOD == p.padOD
 }
