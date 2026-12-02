@@ -151,3 +151,19 @@ func TestGPSNoFix(t *testing.T) {
 		t.Fatalf("no-fix sentences = %q", b.String())
 	}
 }
+
+func TestGPSResumesAfterClockRewind(t *testing.T) {
+	c := rp2350.New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	g := NewGPS(c, 0, GPSConfig{Rate: time.Millisecond})
+
+	c.Cycles = 10_000_000
+	g.tick()
+	before := g.sentences
+	c.Cycles = 0
+	g.tick()
+	if g.sentences <= before {
+		t.Fatalf("sentences = %d after rewind, want more than %d", g.sentences, before)
+	}
+}

@@ -189,14 +189,24 @@ func (g *GPS) advance(seconds float64) {
 }
 
 func (g *GPS) tick() {
-	if g.rmcBody != "" && g.c.Cycles >= g.rmcAt {
+	now := g.c.Cycles
+	interval := uint64(g.cfg.Rate/time.Microsecond) * uint64(rp2350.CyclesPerMicrosecond)
+	// A snapshot restore can rewind the virtual clock; restart the schedule
+	// from the restored time instead of freezing until the old deadline.
+	if g.rmcBody != "" && g.rmcAt > now && g.rmcAt-now > interval {
+		g.rmcAt = now
+	}
+	if now < g.next && g.next-now > interval {
+		g.next = now
+	}
+	if g.rmcBody != "" && now >= g.rmcAt {
 		g.sendLine(g.rmcBody)
 		g.rmcBody = ""
 	}
-	if g.c.Cycles < g.next {
+	if now < g.next {
 		return
 	}
-	g.next = g.c.Cycles + uint64(g.cfg.Rate/time.Microsecond)*uint64(rp2350.CyclesPerMicrosecond)
+	g.next = now + interval
 	g.advance(g.cfg.Rate.Seconds())
 	g.seconds++
 	t := fmt.Sprintf("%02d%02d%02d.00", (g.seconds/3600)%24, (g.seconds/60)%60, g.seconds%60)

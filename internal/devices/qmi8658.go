@@ -100,6 +100,10 @@ func (m *QMI8658) Enabled() (accel, gyro bool) {
 // deterministic in virtual time.
 func (m *QMI8658) Tick() {
 	now := m.Chip.Cycles
+	if now < m.lastTick {
+		// The virtual clock was rewound by a snapshot restore.
+		m.lastTick = now
+	}
 	accel, gyro := m.Enabled()
 	if !accel && !gyro {
 		m.lastTick = now

@@ -333,6 +333,10 @@ func (d *CH9120) send(b []byte) {
 // for milliseconds in practice.
 func (d *CH9120) Tick() {
 	now := d.Chip.Cycles
+	if now < d.nextTick && d.nextTick-now > 150_000 {
+		// The virtual clock was rewound by a snapshot restore.
+		d.nextTick = now
+	}
 	if now < d.nextTick {
 		return
 	}

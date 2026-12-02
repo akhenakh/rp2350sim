@@ -1204,6 +1204,15 @@ func (e *Emu) LoadSnapshot(path string) error {
 	e.running = false
 	e.slow = false
 	e.speed = 0
+	// The restored machine owns new frame/OTP/profile state; drop caches that
+	// could otherwise match the previous run's generation.
+	e.dviFrame = nil
+	e.lcdFrame = nil
+	e.lcdDuty = -1
+	e.otpGen, e.otpRows = 0, nil
+	e.profileCache = nil
+	e.profileCacheAt = 0
+	e.profileCacheEnd = false
 	e.applyInputsLocked()
 	if e.debugger != nil {
 		e.debugger.Pause(0, e.chip.CPU0.R[15], e.chip.Cycles)
@@ -3301,7 +3310,7 @@ func (e *Emu) Snapshot() MachineState {
 	s.PSRAMBytes = e.chip.PSRAMSize()
 	s.PSRAMLatency = e.chip.PSRAMLatency()
 	s.Err = e.errText
-	if gen := e.chip.HSTXSerial(); gen != e.dviGen {
+	if gen := e.chip.HSTXSerial(); e.dviFrame == nil || gen != e.dviGen {
 		e.dviGen = gen
 		e.dviFrame = e.chip.HSTXFrame()
 	}

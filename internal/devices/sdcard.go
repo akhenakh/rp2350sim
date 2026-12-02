@@ -101,7 +101,13 @@ func (s *SDCard) markDirty() {
 // Tick writes a dirty card back to its host directory when the quiet period
 // expires.
 func (s *SDCard) Tick() {
-	if !s.dirty || s.Dir == "" || s.Chip.Cycles < s.syncAt {
+	now := s.Chip.Cycles
+	if s.dirty && s.syncAt > now && s.syncAt-now > 7_500_000 {
+		// The virtual clock was rewound by a snapshot restore; restart the
+		// quiet period from the restored time.
+		s.syncAt = now + 7_500_000
+	}
+	if !s.dirty || s.Dir == "" || now < s.syncAt {
 		return
 	}
 	if err := s.Sync(); err != nil {
