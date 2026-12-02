@@ -46,7 +46,9 @@ release page consistent without retroactively editing the tagged commit.
 
 ## Next release (unreleased)
 
-Working notes for changes after v0.6 go here.
+Working notes for changes after v0.7 go here.
+
+## v0.7 highlights
 
 - Board files are now a headless feature too. The UI and the runner share the
   same `boards.yaml` schema, loader, validation and embedded list in
