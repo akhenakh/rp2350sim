@@ -11,6 +11,7 @@ against the configured regions; a violation raises a **MemManage fault**
   `MPU_RBAR` / `MPU_RLAR` (and the `MPU_RBAR_A1..A3` / `MPU_RLAR_A1..A3`
   aliases).
 - `MPU_CTRL`: `ENABLE` (bit 0), `HFNMIENA` (bit 1), `PRIVDEFENA` (bit 2).
+  With `HFNMIENA` clear, HardFault, NMI and FAULTMASK handlers bypass the MPU.
 - Base/limit addresses (32-byte aligned, inclusive limit).
 - `AP[2:1]`: 00 = RW privileged, 01 = RW any, 10 = RO privileged, 11 = RO any.
 - `XN` (execute-never).

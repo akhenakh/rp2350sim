@@ -69,13 +69,25 @@ func (c *Chip) mpuAllowed(addr uint32, size int, write, exec bool) bool {
 	if n.mpuCtrl&1 == 0 {
 		return true
 	}
+	// HFNMIENA=0 disables the MPU in HardFault, NMI and handlers whose
+	// execution priority is forced below 0 by FAULTMASK.
+	if n.mpuCtrl&2 == 0 {
+		cpu := c.CPU0
+		if c.core == 1 {
+			cpu = c.CPU1
+		}
+		if cpu != nil && cpu.IPSR != 0 && n.executionPriority(cpu) < 0 {
+			return true
+		}
+	}
 	priv := c.mpuPrivileged()
 	region := c.mpuRegion(addr)
-	// Check that the whole access fits in one region; an access that crosses
-	// a boundary is treated as a fault.
+	// Check that the whole access fits in one region. Region edges are
+	// 32-byte aligned, so both ends can only be in different regions when the
+	// access crosses a 32-byte boundary.
 	if size > 1 {
 		end := addr + uint32(size) - 1
-		if c.mpuRegion(end) != region {
+		if (addr^end) >= 32 && c.mpuRegion(end) != region {
 			region = -2
 		}
 	}

@@ -183,9 +183,43 @@ func TestMPU32BitFetchAcrossXNRegion(t *testing.T) {
 	}
 }
 
+func TestMPUHFNMIENA(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)
+	n := c.ppb[0]
+	c.inCPU = true
+	c.core = 0
+	defer func() { c.inCPU = false }()
+
+	// HFNMIENA=0: NMI, HardFault and FAULTMASK handlers bypass the MPU.
+	n.write(0xD94, 1)
+	c.CPU0.IPSR = 2 // NMI
+	if !c.mpuAllowed(0x20040000, 1, false, false) {
+		t.Fatal("NMI access faulted with HFNMIENA=0")
+	}
+	c.CPU0.IPSR = 3 // HardFault
+	if !c.mpuAllowed(0x20040000, 1, false, false) {
+		t.Fatal("HardFault access faulted with HFNMIENA=0")
+	}
+	c.CPU0.IPSR = 16 // configurable handler
+	c.CPU0.FAULTMASK = 1
+	if !c.mpuAllowed(0x20040000, 1, false, false) {
+		t.Fatal("FAULTMASK handler access faulted with HFNMIENA=0")
+	}
+
+	// HFNMIENA=1 keeps the MPU active in those handlers.
+	c.CPU0.FAULTMASK = 0
+	n.write(0xD94, 3)
+	for _, ipsr := range []uint32{2, 3} {
+		c.CPU0.IPSR = ipsr
+		if c.mpuAllowed(0x20040000, 1, false, false) {
+			t.Fatalf("HFNMIENA=1 bypassed the MPU in IPSR %d", ipsr)
+		}
+	}
+}
+
 func TestMPUReadOnlyRegion(t *testing.T) {
 	c := mpuTestChip(t, 2, 0, false) // AP=10: RO privileged
-	c.CPU0.IPSR = 3                  // privileged handler mode
+	c.CPU0.IPSR = 16                 // privileged configurable handler
 	binary.LittleEndian.PutUint32(c.SRAM[0x1000:], 0x12345678)
 	c.CPU0.R[15] = 0x20000030
 	binary.LittleEndian.PutUint16(c.SRAM[0x30:], 0x6008) // str r0, [r1]
