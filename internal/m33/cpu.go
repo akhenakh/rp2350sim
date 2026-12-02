@@ -121,10 +121,9 @@ type CPU struct {
 	Interrupts Interrupts
 	// execCheck is the bus's full-instruction execute check, when it has one.
 	execCheck ExecChecker
-	// LastIT is the ITSTATE before the most recently started instruction. A
-	// deferred bus fault restores it so the stacked xPSR describes the
-	// faulting instruction, not the next one in the IT block.
-	LastIT uint8
+	// MPUActive lets the fetch path skip the execute check while this core's
+	// MPU is disabled.
+	MPUActive bool
 	// StackCheckExempt suppresses the post-instruction stack-limit check for
 	// the MSR forms that are architecturally exempt. The platform clears it
 	// after each instruction.
@@ -465,7 +464,7 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 		// Validate the whole fetch before reading the second halfword: an
 		// instruction-fetch fault must report IACCVIOL, not the DACCVIOL a
 		// data read of pc+2 would record.
-		if c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+		if c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
 			return hw1, 0, true
 		}
 		if c.CodeFetch != nil {
@@ -502,7 +501,6 @@ func (c *CPU) Step() int {
 	}
 
 	c.exceptionBack = false
-	c.LastIT = c.itstate
 	pc := c.R[15]
 	c.curPC = pc
 	hw1, hw2, wide := c.fetch(pc)
@@ -511,7 +509,7 @@ func (c *CPU) Step() int {
 	}
 	// A 32-bit instruction can straddle a region boundary that its first
 	// halfword satisfies; let the bus validate the whole fetch.
-	if wide && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+	if wide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
 		return 1
 	}
 
@@ -797,6 +795,9 @@ func (c *CPU) Exception(n uint32) {
 	// PC is loaded from the validated vector table, with the Thumb bit stripped.
 	c.R[15] = vector &^ 1
 }
+
+// ITState returns the current IT block state.
+func (c *CPU) ITState() uint8 { return c.itstate }
 
 // SetITState restores a saved ITSTATE, used when a deferred fault re-enters
 // the faulting instruction.

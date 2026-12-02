@@ -7,10 +7,24 @@ import "github.com/akhenakh/rp2350sim/internal/m33"
 // MPU_RLAR, MPU_MAIR). This file adds the access checks that turn those
 // settings into MemManage faults.
 
-// updateMPUActive caches whether either core has the MPU enabled.
+// updateMPUActive caches whether either core has the MPU enabled and mirrors
+// the per-core bit into the CPU so the fetch path can skip the execute check.
 func (c *Chip) updateMPUActive() {
-	c.mpuAny = (c.ppb[0] != nil && c.ppb[0].mpuCtrl&1 != 0) ||
-		(c.ppb[1] != nil && c.ppb[1].mpuCtrl&1 != 0)
+	on0 := c.ppb[0] != nil && c.ppb[0].mpuCtrl&1 != 0
+	on1 := c.ppb[1] != nil && c.ppb[1].mpuCtrl&1 != 0
+	c.mpuAny = on0 || on1
+	if c.CPU0 != nil {
+		c.CPU0.MPUActive = on0
+	}
+	if c.CPU1 != nil {
+		c.CPU1.MPUActive = on1
+	}
+}
+
+// mpuCheck is the inlineable fast path: the full region scan only runs while
+// at least one MPU is enabled.
+func (c *Chip) mpuCheck(addr uint32, size int, write, exec bool) bool {
+	return !c.mpuAny || c.mpuAllowed(addr, size, write, exec)
 }
 
 // mpuPrivileged reports whether the current execution context is privileged.
@@ -141,7 +155,7 @@ func (c *Chip) mpuRegionAllows(n *NVIC, region int, priv, write, exec bool) bool
 // CheckExec validates a full 32-bit instruction fetch, which may cross a
 // region boundary that the first halfword check did not cover.
 func (c *Chip) CheckExec(addr uint32, size int) bool {
-	if c.mpuAllowed(addr, size, false, true) {
+	if c.mpuCheck(addr, size, false, true) {
 		return true
 	}
 	c.mpuFault(addr, false, true)

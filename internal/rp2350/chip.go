@@ -949,7 +949,7 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		return
 	}
 	c.inCPU = true
-	if !c.mpuAllowed(pc, 2, false, true) {
+	if !c.mpuCheck(pc, 2, false, true) {
 		c.mpuFault(pc, false, true)
 		if c.pendingMPU {
 			c.raisePendingMPU(cpu)
@@ -992,6 +992,10 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 		c.profile.observe(c, c.core, pc, cpu.R[13], psp)
 	}
 	limited := cpu.StackLimitActive()
+	var itBefore uint8
+	if cpu.MPUActive || limited {
+		itBefore = cpu.ITState()
+	}
 	var spBefore uint32
 	var bankBefore int
 	if limited {
@@ -1002,7 +1006,7 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	exempt := cpu.StackCheckExempt
 	cpu.StackCheckExempt = false
 	if c.pendingMPU {
-		cpu.SetITState(cpu.LastIT)
+		cpu.SetITState(itBefore)
 		c.raisePendingMPU(cpu)
 	}
 	// Stack-limit checks happen on SP writes, not on the SP level: MSR
@@ -1010,7 +1014,7 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	// did not descend the same bank is not a new violation.
 	if limited && !exempt && cpu.SPBank() == bankBefore && cpu.R[13] < spBefore &&
 		c.stackLimitViolated(cpu) {
-		cpu.SetITState(cpu.LastIT)
+		cpu.SetITState(itBefore)
 		c.stackLimitFault(cpu)
 	}
 	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {
@@ -1654,7 +1658,7 @@ func (c *Chip) LoadSegment(addr uint32, data []byte) error {
 // Bus interface implementation.
 
 func (c *Chip) Read8(addr uint32) uint8 {
-	if !c.mpuAllowed(addr, 1, false, false) {
+	if !c.mpuCheck(addr, 1, false, false) {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
@@ -1698,7 +1702,7 @@ func (c *Chip) Read8(addr uint32) uint8 {
 }
 
 func (c *Chip) Read16(addr uint32) uint16 {
-	if !c.mpuAllowed(addr, 2, false, false) {
+	if !c.mpuCheck(addr, 2, false, false) {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
@@ -1749,7 +1753,7 @@ func (c *Chip) Read16(addr uint32) uint16 {
 }
 
 func (c *Chip) Read32(addr uint32) uint32 {
-	if !c.mpuAllowed(addr, 4, false, false) {
+	if !c.mpuCheck(addr, 4, false, false) {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
@@ -1796,7 +1800,7 @@ func (c *Chip) Read32(addr uint32) uint32 {
 }
 
 func (c *Chip) Write8(addr uint32, v uint8) {
-	if !c.mpuAllowed(addr, 1, true, false) {
+	if !c.mpuCheck(addr, 1, true, false) {
 		c.mpuFault(addr, true, false)
 		return
 	}
@@ -1852,7 +1856,7 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 }
 
 func (c *Chip) Write16(addr uint32, v uint16) {
-	if !c.mpuAllowed(addr, 2, true, false) {
+	if !c.mpuCheck(addr, 2, true, false) {
 		c.mpuFault(addr, true, false)
 		return
 	}
@@ -1911,7 +1915,7 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 }
 
 func (c *Chip) Write32(addr uint32, v uint32) {
-	if !c.mpuAllowed(addr, 4, true, false) {
+	if !c.mpuCheck(addr, 4, true, false) {
 		c.mpuFault(addr, true, false)
 		return
 	}
