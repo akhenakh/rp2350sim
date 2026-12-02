@@ -449,11 +449,11 @@ func (c *CPU) cache() *PredecodeCache {
 	return c.predecode
 }
 
-func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
+func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide, execChecked bool) {
 	p := c.cache()
 	e := &p.entries[(pc>>1)&uint32(len(p.entries)-1)]
 	if e.gen == p.gen && e.tagPlus == pc+2 {
-		return e.hw1, e.hw2, e.hw1 >= 0xE800
+		return e.hw1, e.hw2, e.hw1 >= 0xE800, false
 	}
 	if c.CodeFetch != nil {
 		c.CodeFetch(pc)
@@ -463,9 +463,13 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 	if wide {
 		// Validate the whole fetch before reading the second halfword: an
 		// instruction-fetch fault must report IACCVIOL, not the DACCVIOL a
-		// data read of pc+2 would record.
-		if c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
-			return hw1, 0, true
+		// data read of pc+2 would record. On success Step need not check the
+		// same fetch again.
+		if c.MPUActive && c.execCheck != nil {
+			if !c.execCheck.CheckExec(pc, 4) {
+				return hw1, 0, true, false
+			}
+			execChecked = true
 		}
 		if c.CodeFetch != nil {
 			c.CodeFetch(pc + 2)
@@ -473,7 +477,7 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 		hw2 = c.Bus.Read16(pc + 2)
 	}
 	*e = predecodeEntry{tagPlus: pc + 2, hw1: hw1, hw2: hw2, gen: p.gen}
-	return hw1, hw2, wide
+	return hw1, hw2, wide, execChecked
 }
 
 // Step executes one instruction and returns the number of cycles consumed.
@@ -503,13 +507,13 @@ func (c *CPU) Step() int {
 	c.exceptionBack = false
 	pc := c.R[15]
 	c.curPC = pc
-	hw1, hw2, wide := c.fetch(pc)
+	hw1, hw2, wide, execChecked := c.fetch(pc)
 	if c.TracePC != nil {
 		c.TracePC(c, pc, hw1)
 	}
 	// A 32-bit instruction can straddle a region boundary that its first
 	// halfword satisfies; let the bus validate the whole fetch.
-	if wide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+	if wide && !execChecked && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
 		return 1
 	}
 
