@@ -101,6 +101,8 @@ type CPU struct {
 	// modelled.
 	MSPLIM uint32
 	PSPLIM uint32
+	// stackLimitSet caches MSPLIM|PSPLIM != 0 for the hot SP paths.
+	stackLimitSet bool
 
 	// FPCCR is the FP context control register: ASPEN/LSPEN select automatic
 	// and lazy FP stacking. LSPACT marks a reserved lazy frame.
@@ -204,6 +206,7 @@ func (c *CPU) Reset() {
 	c.PSP = 0
 	c.MSPLIM = 0
 	c.PSPLIM = 0
+	c.stackLimitSet = false
 	for i := range c.S {
 		c.S[i] = 0
 	}
@@ -328,7 +331,7 @@ func (c *CPU) reg(i uint32) uint32 {
 }
 
 func (c *CPU) setReg(i, v uint32) {
-	if i == 13 && !c.stackOK(v) {
+	if i == 13 && c.stackLimitSet && !c.stackOK(v) {
 		return
 	}
 	if i == 15 {
@@ -523,6 +526,16 @@ func (c *CPU) Step() int {
 // syncSP keeps the banked stack pointer in step with R13, which is the register
 // instructions actually modify. Exception entry/exit and CONTROL writes read
 // MSP/PSP directly, so those copies must not go stale.
+// StackLimitActive reports whether either stack limit is nonzero.
+func (c *CPU) StackLimitActive() bool { return c.stackLimitSet }
+
+// SetStackLimits writes both limits and refreshes the hot-path flag.
+func (c *CPU) SetStackLimits(msplim, psplim uint32) {
+	c.MSPLIM = msplim
+	c.PSPLIM = psplim
+	c.stackLimitSet = c.MSPLIM|c.PSPLIM != 0
+}
+
 func (c *CPU) syncSP() {
 	if c.IPSR == 0 && c.CONTROL&2 != 0 {
 		c.PSP = c.R[13]
@@ -534,6 +547,9 @@ func (c *CPU) syncSP() {
 // stackOK checks an SP update against the active stack limit. A limit of zero
 // disables the check (the architectural reset value and the emulator default).
 func (c *CPU) stackOK(newSP uint32) bool {
+	if !c.stackLimitSet {
+		return true
+	}
 	limit := c.MSPLIM
 	if c.IPSR == 0 && c.CONTROL&2 != 0 {
 		limit = c.PSPLIM

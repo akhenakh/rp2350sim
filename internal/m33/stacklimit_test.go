@@ -4,7 +4,7 @@ import "testing"
 
 func TestStackLimitAbortsPush(t *testing.T) {
 	c := New(newTestBus())
-	c.MSPLIM = 0x7000
+	c.SetStackLimits(0x7000, c.PSPLIM)
 	c.R[13] = 0x7004
 	c.MSP = c.R[13]
 	calls := 0
@@ -22,8 +22,7 @@ func TestStackLimitAbortsPush(t *testing.T) {
 
 func TestStackLimitUsesActiveStack(t *testing.T) {
 	c := New(newTestBus())
-	c.MSPLIM = 0x7000
-	c.PSPLIM = 0x6000
+	c.SetStackLimits(0x7000, 0x6000)
 	c.CONTROL = 2 // thread uses PSP
 	c.IPSR = 0
 	c.R[13] = 0x6004
@@ -46,7 +45,7 @@ func TestStackLimitUsesActiveStack(t *testing.T) {
 
 func TestStackLimitSetReg(t *testing.T) {
 	c := New(newTestBus())
-	c.MSPLIM = 0x7000
+	c.SetStackLimits(0x7000, c.PSPLIM)
 	c.R[13] = 0x7008
 	calls := 0
 	c.StackFault = func(*CPU) bool { calls++; return true }

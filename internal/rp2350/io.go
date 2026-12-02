@@ -46,6 +46,9 @@ type PinState struct {
 	// They are kept separate so an application can use OnChange for its own
 	// chaining without dropping device listeners.
 	changeListeners []func(pin int, level bool)
+	// irqChange is the GPIO interrupt bank's optional hot-path observer. It is
+	// installed only after firmware first reads or enables GPIO interrupts.
+	irqChange func(pin int, level bool)
 
 	// LevelOverride, when it returns ok, supplies a pin's level from a
 	// peripheral that drives it between microsecond ticks (the PWM slices).
@@ -307,6 +310,9 @@ func (p *PinState) fireChange(pin int, level bool) {
 	if p.OnChange != nil {
 		p.OnChange(pin, level)
 	}
+	if p.irqChange != nil {
+		p.irqChange(pin, level)
+	}
 	for _, fn := range p.changeListeners {
 		fn(pin, level)
 	}
@@ -479,7 +485,6 @@ func (io *ioBank) init(c *Chip) {
 		}
 		c.pioInputValid = false
 	}
-	c.Pins.AddChangeListener(func(pin int, level bool) { io.pinChanged(c, pin, level) })
 }
 
 func (io *ioBank) reset() {}

@@ -117,8 +117,7 @@ func (c *CPU) Restore(s CPUState) {
 	c.CONTROL = s.CONTROL
 	c.MSP = s.MSP
 	c.PSP = s.PSP
-	c.MSPLIM = s.MSPLIM
-	c.PSPLIM = s.PSPLIM
+	c.SetStackLimits(s.MSPLIM, s.PSPLIM)
 	c.FPCCR = s.FPCCR
 	c.FPCAR = s.FPCAR
 	c.Cycles = s.Cycles

@@ -124,7 +124,7 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		wback := hw1&0x0020 != 0
 		n := popcount(list)
 		base := c.R[rn] - uint32(n)*4
-		if rn == 13 && wback && !c.stackOK(base) {
+		if rn == 13 && wback && c.stackLimitSet && !c.stackOK(base) {
 			return
 		}
 		addr := base
@@ -1016,9 +1016,9 @@ func (c *CPU) writeSpecialReg(sysm, v uint32) {
 			c.R[13] = c.PSP
 		}
 	case 0x0A: // MSPLIM
-		c.MSPLIM = v &^ 7
+		c.SetStackLimits(v&^7, c.PSPLIM)
 	case 0x0B: // PSPLIM
-		c.PSPLIM = v &^ 7
+		c.SetStackLimits(c.MSPLIM, v&^7)
 	case 0x10: // PRIMASK
 		c.PRIMASK = v & 1
 	case 0x11: // BASEPRI: four implemented priority bits on the RP2350

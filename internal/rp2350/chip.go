@@ -995,7 +995,7 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	if c.pendingMPU {
 		c.raisePendingMPU(cpu)
 	}
-	if (cpu.MSPLIM|cpu.PSPLIM) != 0 && c.stackLimitViolated(cpu) {
+	if cpu.StackLimitActive() && c.stackLimitViolated(cpu) {
 		c.stackLimitFault(cpu)
 	}
 	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {

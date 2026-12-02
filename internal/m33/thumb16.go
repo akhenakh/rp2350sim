@@ -265,7 +265,7 @@ func (c *CPU) exec16Misc(hw uint16) {
 	case hw&0xFF00 == 0xB000: // ADD/SUB SP, immediate (bit7 is the sign)
 		imm := uint32(hw&0x7F) << 2
 		if hw&0x0080 != 0 {
-			if !c.stackOK(c.R[13] - imm) {
+			if c.stackLimitSet && !c.stackOK(c.R[13]-imm) {
 				return
 			}
 			c.R[13] -= imm
@@ -389,11 +389,15 @@ func (c *CPU) loadStoreReg(op, addr, rt uint32) {
 
 func (c *CPU) pushList(list uint32) {
 	n := popcount(list)
-	newSP := c.R[13] - uint32(n)*4
-	if !c.stackOK(newSP) {
-		return
+	if c.stackLimitSet {
+		newSP := c.R[13] - uint32(n)*4
+		if !c.stackOK(newSP) {
+			return
+		}
+		c.R[13] = newSP
+	} else {
+		c.R[13] -= uint32(n) * 4
 	}
-	c.R[13] = newSP
 	addr := c.R[13]
 	for i := range 16 {
 		if list&(1<<i) != 0 {

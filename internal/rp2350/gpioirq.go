@@ -131,8 +131,6 @@ func (io *ioBank) pinChanged(c *Chip, pin int, level bool) {
 // start edge tracking.
 func (io *ioBank) readsIRQ(off uint32) bool {
 	switch {
-	case off < 48*8 && off%8 == 0:
-		return true // GPIOx_STATUS
 	case off >= gpioIntr0 && off < gpioIntr0+gpioIRQWords*4:
 		return true // INTR0..5
 	case off >= gpioProc0Ints && off < gpioProc0Ints+gpioIRQWords*4,
@@ -152,6 +150,7 @@ func (io *ioBank) watch(c *Chip) {
 		return
 	}
 	io.intrWatched = true
+	c.Pins.irqChange = func(pin int, level bool) { io.pinChanged(c, pin, level) }
 	for pin := range 48 {
 		io.syncPin(c, pin)
 	}
@@ -248,6 +247,7 @@ func (io *ioBank) afterReset(c *Chip) {
 	io.irqEnabled = false
 	io.irqDirty = true
 	io.intrWatched = false
+	c.Pins.irqChange = nil
 	io.prevValid = [48]bool{}
 	for pin := range 48 {
 		io.syncPin(c, pin)
@@ -261,6 +261,7 @@ func (io *ioBank) restore(c *Chip) {
 	io.irqEnabled = false
 	io.irqDirty = true
 	io.intrWatched = true
+	c.Pins.irqChange = func(pin int, level bool) { io.pinChanged(c, pin, level) }
 	io.levelBits = [6]uint32{}
 	io.prevValid = [48]bool{}
 	for pin := range 48 {
@@ -289,8 +290,24 @@ func (io *ioBank) status(c *Chip, pin int) uint32 {
 	if out&bit != 0 {
 		v |= 1 << 9 // OUTTOPAD
 	}
+	w := pin / 8
 	rawMask := uint32(0xF) << (uint(pin%8) * 4)
-	irq := io.ints(c, 0, pin/8)&rawMask != 0 || io.ints(c, 1, pin/8)&rawMask != 0
+	raw := io.intr[w] & rawMask
+	base := uint32(pin%8) * 4
+	if io.logicalInput(c, pin) {
+		raw |= 1 << (base + 1)
+	} else {
+		raw |= 1 << base
+	}
+	irq := false
+	for dest := range 2 {
+		b := gpioDestBases[dest]
+		st := (raw & io.bank0.regs[b[0]/4+uint32(w)]) | io.bank0.regs[b[1]/4+uint32(w)]
+		if st&rawMask != 0 {
+			irq = true
+			break
+		}
+	}
 	switch (io.bank0.regs[(0x04+pin*8)/4] >> 28) & 3 {
 	case 1:
 		irq = !irq
