@@ -184,6 +184,9 @@ func (c *Chip) Validate(s ChipSnapshot) error {
 	if len(s.SRAM) != len(c.SRAM) {
 		return fmt.Errorf("snapshot SRAM is %d bytes, machine has %d", len(s.SRAM), len(c.SRAM))
 	}
+	if uint64(s.PsramSize) > uint64(len(s.PSRAM)) {
+		return fmt.Errorf("snapshot PSRAM is %d bytes, configured size is %d", len(s.PSRAM), s.PsramSize)
+	}
 	return nil
 }
 

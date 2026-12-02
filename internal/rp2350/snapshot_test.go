@@ -242,4 +242,9 @@ func TestSnapshotRejectsMismatch(t *testing.T) {
 	if err := c.Validate(s); err == nil {
 		t.Fatal("truncated SRAM accepted")
 	}
+	s = c.Snapshot()
+	s.PsramSize = 4096
+	if err := c.Validate(s); err == nil {
+		t.Fatal("PSRAM size without backing accepted")
+	}
 }
