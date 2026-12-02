@@ -632,6 +632,14 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
 			}
 		}
+		if b.BLE != nil {
+			if b.Wifi != nil && b.Wifi.Kind == "cyw43439" {
+				return nil, fmt.Errorf("boards: %s: wifi kind cyw43439 and ble are mutually exclusive", b.ID)
+			}
+			if b.BLE.HostWake == 0 {
+				b.BLE.HostWake = 24
+			}
+		}
 		spi := map[spiPin]string{}
 		spiCS := map[int]spiPin{}
 		var uartOwner [2]string
@@ -1270,6 +1278,9 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 				return nil, fmt.Errorf("boards: %s: ws2812 needs a pin", b.ID)
 			}
 			addDevicePin("ws2812", d.Pin)
+		}
+		if d := b.BLE; d != nil {
+			addDevicePin("ble host_wake", d.HostWake)
 		}
 		if d := b.PSRAM; d != nil {
 			addDevicePin("psram cs", d.CS)
