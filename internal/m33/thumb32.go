@@ -124,6 +124,9 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		wback := hw1&0x0020 != 0
 		n := popcount(list)
 		base := c.R[rn] - uint32(n)*4
+		if rn == 13 && wback && !c.stackOK(base) {
+			return
+		}
 		addr := base
 		for i := range 16 {
 			if list&(1<<i) != 0 {
@@ -484,7 +487,7 @@ func (c *CPU) exec32DataProc(hw1, hw2 uint16, _ bool) {
 		c.setNZ(res)
 	}
 	if rd != 15 {
-		c.R[rd] = res
+		c.setReg(rd, res)
 	}
 }
 
@@ -495,12 +498,12 @@ func (c *CPU) exec32ImmData(hw1, hw2 uint16) {
 	case 0xF240: // MOVW
 		rd := uint32(hw2 >> 8 & 0xF)
 		imm16 := uint32(hw1>>10&1)<<11 | uint32(hw1&0xF)<<12 | uint32(hw2>>12&7)<<8 | uint32(hw2&0xFF)
-		c.R[rd] = imm16
+		c.setReg(rd, imm16)
 		return
 	case 0xF2C0: // MOVT
 		rd := uint32(hw2 >> 8 & 0xF)
 		imm16 := uint32(hw1>>10&1)<<11 | uint32(hw1&0xF)<<12 | uint32(hw2>>12&7)<<8 | uint32(hw2&0xFF)
-		c.R[rd] = c.R[rd]&0xFFFF | imm16<<16
+		c.setReg(rd, c.R[rd]&0xFFFF|imm16<<16)
 		return
 	case 0xF200: // ADDW (Rn=15 is ADR.W)
 		rn := uint32(hw1 & 0xF)
@@ -510,7 +513,7 @@ func (c *CPU) exec32ImmData(hw1, hw2 uint16) {
 		if rn == 15 {
 			base = c.pcRead() &^ 3
 		}
-		c.R[rd] = base + imm12
+		c.setReg(rd, base+imm12)
 		return
 	case 0xF2A0: // SUBW (Rn=15 is ADR.W)
 		rn := uint32(hw1 & 0xF)
@@ -520,7 +523,7 @@ func (c *CPU) exec32ImmData(hw1, hw2 uint16) {
 		if rn == 15 {
 			base = c.pcRead() &^ 3
 		}
-		c.R[rd] = base - imm12
+		c.setReg(rd, base-imm12)
 		return
 	}
 
@@ -598,7 +601,7 @@ func (c *CPU) exec32ImmData(hw1, hw2 uint16) {
 		}
 	}
 	if rd != 15 {
-		c.R[rd] = res
+		c.setReg(rd, res)
 	}
 }
 

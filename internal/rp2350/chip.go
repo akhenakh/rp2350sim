@@ -343,9 +343,11 @@ func New() *Chip {
 	c.CPU0 = m33.New(c)
 	c.CPU0.Interrupts = c.ppb[0]
 	c.CPU0.CodeFetch = c.markCodeFetch
+	c.CPU0.StackFault = c.stackLimitFault
 	c.CPU1 = m33.New(c)
 	c.CPU1.Interrupts = c.ppb[1]
 	c.CPU1.CodeFetch = c.markCodeFetch
+	c.CPU1.StackFault = c.stackLimitFault
 	predecode := m33.NewPredecodeCache()
 	c.CPU0.SetPredecodeCache(predecode)
 	c.CPU1.SetPredecodeCache(predecode)
@@ -992,6 +994,9 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	cpu.Step()
 	if c.pendingMPU {
 		c.raisePendingMPU(cpu)
+	}
+	if (cpu.MSPLIM|cpu.PSPLIM) != 0 && c.stackLimitViolated(cpu) {
+		c.stackLimitFault(cpu)
 	}
 	if c.HangCycles != 0 && c.Cycles&(hangSampleCycles-1) == 0 {
 		c.hangSample(c.core, cpu.R[15])

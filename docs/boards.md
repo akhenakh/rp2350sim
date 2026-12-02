@@ -415,11 +415,14 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   accesses (AP/XN, `PRIVDEFENA`, `MMFAR`, MemManage with escalation to
   HardFault); DMA, host devices and the debugger bypass it, as they are not
   core accesses. See [mpu.md](mpu.md).
-- **Not enforced:** MSPLIM/PSPLIM violations, CPACR gating and SAU/TrustZone
-  partitioning (the SAU registers are stored but no isolation is applied).
+- **Stack limits:** `MSPLIM`/`PSPLIM` are enforced on SP updates and stack
+  pushes; a violation sets `UFSR.STKOF` and raises UsageFault (HardFault or
+  lockup at priority < 0 unless `CCR.STKOFHFNMIGN` is set).
+- **Not enforced:** CPACR gating and SAU/TrustZone partitioning (the SAU
+  registers are stored but no isolation is applied).
   TrustZone/ACCESSCTRL/security isolation and the full interrupt matrix are
-  outside the model. Fault escalation beyond masked SVC and MemManage
-  (bus/usage faults) is not generated.
+  outside the model. Fault escalation beyond masked SVC, MemManage and
+  stack-limit UsageFault is not generated.
 - **Peripheral interrupts:** NVIC lines are wired for DMA (10-13), both timers
   (0-7), SPI0/1 (31/32), UART0/1 RX and TX (33/34), ADC FIFO (35), I2C0/1
   (36/37), USB (14), PIO (15-20), TRNG (39), POWMAN (45), SIO FIFO (25),

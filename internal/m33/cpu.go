@@ -153,6 +153,12 @@ type CPU struct {
 	// It may return false to ignore the instruction (advance past it).
 	Unimplemented func(pc uint32, hw1, hw2 uint16) bool
 
+	// StackFault is called before an SP update would fall below the active
+	// MSPLIM/PSPLIM. It returns true when the update must be abandoned
+	// because the chip took a UsageFault (or halted); false when the
+	// violation is ignored (CCR.STKOFHFNMIGN at priority < 0).
+	StackFault func(cpu *CPU) bool
+
 	// EventRegister models the SEV event register: WFE clears it if set.
 	EventRegister bool
 
@@ -322,6 +328,9 @@ func (c *CPU) reg(i uint32) uint32 {
 }
 
 func (c *CPU) setReg(i, v uint32) {
+	if i == 13 && !c.stackOK(v) {
+		return
+	}
 	if i == 15 {
 		c.branchTo(v)
 		return
@@ -520,6 +529,19 @@ func (c *CPU) syncSP() {
 	} else {
 		c.MSP = c.R[13]
 	}
+}
+
+// stackOK checks an SP update against the active stack limit. A limit of zero
+// disables the check (the architectural reset value and the emulator default).
+func (c *CPU) stackOK(newSP uint32) bool {
+	limit := c.MSPLIM
+	if c.IPSR == 0 && c.CONTROL&2 != 0 {
+		limit = c.PSPLIM
+	}
+	if limit == 0 || newSP >= limit {
+		return true
+	}
+	return c.StackFault == nil || !c.StackFault(c)
 }
 
 func (c *CPU) advanceIT() {
