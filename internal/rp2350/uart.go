@@ -213,6 +213,10 @@ func newUART(c *Chip, base uint32, id int) *uartBlock {
 			u.fillRXLocked()
 			u.updateInterruptsLocked(c)
 			u.rxMu.Unlock()
+		case 0x30: // UARTCR: UARTEN gates the interrupt status
+			u.rxMu.Lock()
+			u.updateInterruptsLocked(c)
+			u.rxMu.Unlock()
 		case 0x38: // UARTIMSC
 			u.imsc = v
 			u.rxMu.Lock()
@@ -307,14 +311,18 @@ func (u *uartBlock) updateInterruptsLocked(c *Chip) {
 		u.oeIRQ = true
 	}
 	u.raw &^= uartRXIM | uartTXIM | uartOEIRQ
-	// TX completes instantaneously, so the TX FIFO is always empty and TXRIS
-	// stays asserted while TXIM is enabled.
-	u.raw |= uartTXIM
-	if len(u.rx) >= u.rxThresholdLocked() {
-		u.raw |= uartRXIM
-	}
-	if u.oeIRQ {
-		u.raw |= uartOEIRQ
+	// The interrupt status is only driven while the UART is enabled
+	// (UARTCR.UARTEN, bit 0).
+	if u.block.regs[0x30/4]&1 != 0 {
+		// TX completes instantaneously, so the TX FIFO is always empty and
+		// TXRIS stays asserted while TXIM is enabled.
+		u.raw |= uartTXIM
+		if len(u.rx) >= u.rxThresholdLocked() {
+			u.raw |= uartRXIM
+		}
+		if u.oeIRQ {
+			u.raw |= uartOEIRQ
+		}
 	}
 	if u.raw&u.imsc != 0 {
 		c.PendIRQ(u.irq)

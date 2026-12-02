@@ -34,6 +34,33 @@ func TestUARTResetAndIdentification(t *testing.T) {
 	}
 }
 
+func TestUARTTXInterruptGatedByEnable(t *testing.T) {
+	c := New()
+	const base = 0x40070000
+	u := c.uart[0]
+	// TX interrupt requested while the UART is still disabled.
+	c.Write32(base+0x38, uartTXIM)
+	if u.raw&uartTXIM != 0 {
+		t.Fatal("TXRIS asserted with UARTEN clear")
+	}
+	// Enabling the UART asserts an empty-TX interrupt.
+	c.Write32(base+0x30, 0x301)
+	if u.raw&uartTXIM == 0 {
+		t.Fatal("TXRIS not asserted after UARTEN")
+	}
+	if c.ppb[0].pending[1]&(1<<(u.irq-32)) == 0 {
+		t.Fatal("UART TX IRQ not pended")
+	}
+	// Disabling it clears both.
+	c.Write32(base+0x30, 0x300)
+	if u.raw&uartTXIM != 0 {
+		t.Fatal("TXRIS survived UARTEN clear")
+	}
+	if c.ppb[0].pending[1]&(1<<(u.irq-32)) != 0 {
+		t.Fatal("UART TX IRQ stayed pended")
+	}
+}
+
 func TestUARTHostBurstPreservesSingleEntryFIFO(t *testing.T) {
 	c := New()
 	const base = 0x40070000
@@ -92,6 +119,7 @@ func TestUARTDROverrunClearsOnNewByte(t *testing.T) {
 func TestUARTECRPreservesOverrunInterrupt(t *testing.T) {
 	c := New()
 	const base = 0x40070000
+	c.Write32(base+0x30, 0x301) // UARTEN|TXE|RXE
 	c.SendUART(0, make([]byte, uartHostQueueLimit+1))
 	c.Write32(base+0x04, 1<<3) // UARTECR before the emulator polls the event
 	if got := c.Read32(base + 0x04); got != 0 {
@@ -105,8 +133,9 @@ func TestUARTECRPreservesOverrunInterrupt(t *testing.T) {
 func TestUARTFIFOCapacityAndRXInterrupt(t *testing.T) {
 	c := New()
 	const base = 0x40070000
-	c.Write32(base+0x2c, 1<<4) // UARTLCR_H.FEN
-	c.Write32(base+0x38, 1<<4) // UARTIMSC.RXIM
+	c.Write32(base+0x30, 0x301) // UARTEN|TXE|RXE
+	c.Write32(base+0x2c, 1<<4)  // UARTLCR_H.FEN
+	c.Write32(base+0x38, 1<<4)  // UARTIMSC.RXIM
 	data := make([]byte, 33)
 	for i := range data {
 		data[i] = byte(i)
@@ -165,6 +194,7 @@ func TestUARTRXFIFOInterruptThresholds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := New()
 			const base = 0x40070000
+			c.Write32(base+0x30, 0x301) // UARTEN|TXE|RXE
 			c.Write32(base+0x2c, 1<<4)
 			c.Write32(base+0x34, tc.sel<<3|2)
 			c.SendUART(0, make([]byte, tc.want-1))

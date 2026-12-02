@@ -47,9 +47,10 @@ func TestLevelIRQRependsOnReturn(t *testing.T) {
 	t.Run("uart", func(t *testing.T) {
 		const base = 0x40070000
 		c := New()
-		c.Write32(base+0x2C, 1<<4) // FEN
-		c.Write32(base+0x34, 2)    // RX threshold: one eighth (4 bytes)
-		c.Write32(base+0x38, 1<<4) // RXIM
+		c.Write32(base+0x30, 0x301) // UARTEN|TXE|RXE
+		c.Write32(base+0x2C, 1<<4)  // FEN
+		c.Write32(base+0x34, 2)     // RX threshold: one eighth (4 bytes)
+		c.Write32(base+0x38, 1<<4)  // RXIM
 		c.SendUART(0, []byte{1, 2, 3, 4})
 		c.uart[0].tick()
 		if c.ppb[0].pending[1]&(1<<(uartRXIRQ-32)) == 0 {
