@@ -44,7 +44,8 @@ and reference firmware. In short:
 ## Raspberry Pi Pico 2 (RP2350A)
 
 No device flags are needed. The core brings up the RP2350 peripherals the
-TinyGo and Pico SDK runtimes use: GPIO/IO_BANK0/PADS, SIO, NVIC/SCB, timers,
+TinyGo and Pico SDK runtimes use: GPIO/IO_BANK0/PADS, SIO (FIFOs, doorbells,
+spinlocks and both interpolators), NVIC/SCB, timers,
 clocks/PLL/XOSC, watchdog, UART0/1, SPI0/1, I2C0/1, PWM, ADC, DMA, USB device
 + CDC console, and PIO0/1/2. TinyGo `-scheduler=cores` and Pico SDK
 `multicore_launch_core1` both boot core 1. Sub-word peripheral register writes

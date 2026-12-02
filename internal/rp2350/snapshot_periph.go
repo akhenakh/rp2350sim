@@ -522,10 +522,11 @@ type SIOState struct {
 	Core1Parked bool
 	Pushes      uint64
 	Launches    uint64
+	Interp      [2][2]InterpState
 }
 
 func (s *sioBlock) snapshot() SIOState {
-	return SIOState{
+	st := SIOState{
 		FIFO0:       append([]uint32(nil), s.fifo[0]...),
 		FIFO1:       append([]uint32(nil), s.fifo[1]...),
 		FifoWOF:     s.fifoWOF,
@@ -540,6 +541,12 @@ func (s *sioBlock) snapshot() SIOState {
 		Pushes:      s.Pushes,
 		Launches:    s.Launches,
 	}
+	for core := range 2 {
+		for idx := range 2 {
+			st.Interp[core][idx] = s.interp[core][idx].snapshot()
+		}
+	}
+	return st
 }
 
 func (s *sioBlock) restore(st SIOState) {
@@ -556,6 +563,11 @@ func (s *sioBlock) restore(st SIOState) {
 	s.core1Parked = st.Core1Parked
 	s.Pushes = st.Pushes
 	s.Launches = st.Launches
+	for core := range 2 {
+		for idx := range 2 {
+			s.interp[core][idx].restore(st.Interp[core][idx])
+		}
+	}
 }
 
 // QMIState is the direct-mode QSPI engine.

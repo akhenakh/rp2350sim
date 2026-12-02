@@ -506,6 +506,9 @@ type sioBlock struct {
 
 	spinlock uint32
 
+	// Per-core interpolator state (INTERP0/1).
+	interp [2][2]interpState
+
 	// Core 1 bootrom launch handshake state. The bootrom waits for a first
 	// word of 0 or 1, then accepts VTOR, SP and entry; a 0 anywhere restarts
 	// the sequence and other junk before the 1 is discarded.
@@ -539,6 +542,7 @@ func (s *sioBlock) reset() {
 	s.fifoWOF = [2]bool{}
 	s.fifoROE = [2]bool{}
 	s.doorbellIn = [2]uint32{}
+	s.interp = [2][2]interpState{}
 }
 
 // resetLaunch parks core 1 in the bootrom handshake and drops a partial
@@ -554,6 +558,9 @@ func (s *sioBlock) resetLaunch() {
 // peek returns SIO state without FIFO-pop or spinlock-acquire side effects.
 // Narrow writes use it for their lane merge so a write cannot consume data.
 func (s *sioBlock) peek(c *Chip, off uint32) uint32 {
+	if off >= interp0Base && off <= interp1Base+interpBase1and0 {
+		return s.peekInterp(c, off)
+	}
 	switch off {
 	case 0x00: // CPUID
 		return uint32(c.core)
@@ -615,6 +622,9 @@ func (s *sioBlock) peek(c *Chip, off uint32) uint32 {
 }
 
 func (s *sioBlock) read(c *Chip, off uint32) uint32 {
+	if off >= interp0Base && off <= interp1Base+interpBase1and0 {
+		return s.readInterp(c, off)
+	}
 	v := s.peek(c, off)
 	if off == 0x58 { // FIFO_RD
 		src := c.core
@@ -635,6 +645,10 @@ func (s *sioBlock) read(c *Chip, off uint32) uint32 {
 }
 
 func (s *sioBlock) write(c *Chip, off, v uint32) {
+	if off >= interp0Base && off <= interp1Base+interpBase1and0 {
+		s.writeInterp(c, off, v)
+		return
+	}
 	// RP2350-E2: the SIO decoder also treats writes to 0x180..0x1fc as
 	// writes to the corresponding spinlock 0x80 bytes below.
 	if off >= 0x180 && off < 0x200 {
