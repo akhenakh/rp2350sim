@@ -151,7 +151,7 @@ func TestMPU32BitFetchAcrossXNRegion(t *testing.T) {
 	n := c.ppb[0]
 	// Region 0: 0x20000000-0x2000001F executable. Region 1: 0x20-0x3F XN.
 	n.write(0xD98, 0)
-	n.write(0xD9C, 0x20000000|(1<<1)|0)
+	n.write(0xD9C, 0x20000000|(1<<1))
 	n.write(0xDA0, (0x2000001F&^0x1F)|1)
 	n.write(0xD98, 1)
 	n.write(0xD9C, 0x20000020|(1<<1)|1)
