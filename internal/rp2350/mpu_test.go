@@ -205,6 +205,10 @@ func TestMPUHFNMIENA(t *testing.T) {
 	if !c.mpuAllowed(0x20040000, 1, false, false) {
 		t.Fatal("FAULTMASK handler access faulted with HFNMIENA=0")
 	}
+	c.CPU0.IPSR = 0 // FAULTMASK also boosts Thread mode
+	if !c.mpuAllowed(0x20040000, 1, false, false) {
+		t.Fatal("FAULTMASK thread access faulted with HFNMIENA=0")
+	}
 
 	// HFNMIENA=1 keeps the MPU active in those handlers.
 	c.CPU0.FAULTMASK = 0
@@ -229,5 +233,74 @@ func TestMPUReadOnlyRegion(t *testing.T) {
 	c.Step()
 	if c.ppb[0].cfsr&2 == 0 {
 		t.Fatalf("privileged write to RO region did not fault (CFSR=%#x)", c.ppb[0].cfsr)
+	}
+}
+
+func TestMPUPPBDefaultMap(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false) // PRIVDEFENA=0, PPB uncovered
+	c.inCPU = true
+	c.core = 0
+	defer func() { c.inCPU = false }()
+
+	c.CPU0.CONTROL = 0 // privileged thread
+	if !c.mpuAllowed(0xE000ED94, 4, true, false) {
+		t.Fatal("privileged PPB access faulted")
+	}
+	if c.mpuAllowed(0xE000ED94, 4, false, true) {
+		t.Fatal("execute from the PPB was allowed")
+	}
+	c.CPU0.CONTROL = 1 // unprivileged thread
+	if c.mpuAllowed(0xE000ED94, 4, false, false) {
+		t.Fatal("unprivileged PPB read was allowed")
+	}
+}
+
+func TestMPUCrossRegionPermissions(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, true) // PRIVDEFENA=1
+	n := c.ppb[0]
+	// Region 0: 0x20000000-0x2000001F, RW any, executable.
+	n.write(0xD98, 0)
+	n.write(0xD9C, 0x20000000|(1<<1))
+	n.write(0xDA0, (0x2000001F&^0x1F)|1)
+	// Region 1: 0x20000020-0x2000003F, read-only privileged, XN.
+	n.write(0xD98, 1)
+	n.write(0xD9C, 0x20000020|(2<<1)|1)
+	n.write(0xDA0, (0x2000003F&^0x1F)|1)
+	n.write(0xD94, 5) // ENABLE | PRIVDEFENA
+
+	c.inCPU = true
+	c.core = 0
+	c.CPU0.CONTROL = 0
+	defer func() { c.inCPU = false }()
+
+	// A word at 0x1E crosses into the read-only region.
+	if c.mpuAllowed(0x2000001E, 4, true, false) {
+		t.Fatal("write crossing into a read-only region was allowed")
+	}
+	if !c.mpuAllowed(0x2000001E, 4, false, false) {
+		t.Fatal("read crossing into a readable region was denied")
+	}
+	if c.mpuAllowed(0x2000001E, 4, false, true) {
+		t.Fatal("fetch crossing into an XN region was allowed")
+	}
+}
+
+func TestMPUVectorFetchBypassesMPU(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false) // PRIVDEFENA=0, unprivileged thread
+	c.CPU0.VTOR = 0x20040000         // vector table outside every region
+	binary.LittleEndian.PutUint32(c.SRAM[0x40000+4*15:], 0x20000101)
+	c.inCPU = true
+	c.core = 0
+	defer func() { c.inCPU = false }()
+
+	c.CPU0.Exception(15) // SysTick
+	if c.CPU0.IPSR != 15 {
+		t.Fatalf("IPSR = %d, want 15", c.CPU0.IPSR)
+	}
+	if c.ppb[0].cfsr != 0 {
+		t.Fatalf("vector fetch raised CFSR %#x", c.ppb[0].cfsr)
+	}
+	if c.CPU0.R[15] != 0x20000100 {
+		t.Fatalf("PC = %#x, want 0x20000100", c.CPU0.R[15])
 	}
 }

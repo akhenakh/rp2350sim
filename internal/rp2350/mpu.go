@@ -69,31 +69,46 @@ func (c *Chip) mpuAllowed(addr uint32, size int, write, exec bool) bool {
 	if n.mpuCtrl&1 == 0 {
 		return true
 	}
-	// HFNMIENA=0 disables the MPU in HardFault, NMI and handlers whose
-	// execution priority is forced below 0 by FAULTMASK.
+	priv := c.mpuPrivileged()
+	// The PPB always uses the default memory map: privileged data accesses
+	// are allowed, unprivileged ones fault, and execution is blocked. The
+	// NVIC/debug registers cannot be covered by an MPU region.
+	if addr >= 0xE0000000 && addr < 0xE0100000 {
+		return priv && !exec
+	}
+	// HFNMIENA=0 disables the MPU in HardFault, NMI and when FAULTMASK forces
+	// the execution priority below 0, including in Thread mode.
 	if n.mpuCtrl&2 == 0 {
 		cpu := c.CPU0
 		if c.core == 1 {
 			cpu = c.CPU1
 		}
-		if cpu != nil && cpu.IPSR != 0 && n.executionPriority(cpu) < 0 {
+		if cpu != nil && n.executionPriority(cpu) < 0 {
 			return true
 		}
 	}
-	priv := c.mpuPrivileged()
 	region := c.mpuRegion(addr)
-	// Check that the whole access fits in one region. Region edges are
-	// 32-byte aligned, so both ends can only be in different regions when the
-	// access crosses a 32-byte boundary.
+	// Region edges are 32-byte aligned, so both ends can only be in
+	// different regions when the access crosses a 32-byte boundary. Both
+	// halves must be permitted; the background map only covers the half
+	// that has no matching region.
 	if size > 1 {
 		end := addr + uint32(size) - 1
-		if (addr^end) >= 32 && c.mpuRegion(end) != region {
-			region = -2
+		if (addr ^ end) >= 32 {
+			endRegion := c.mpuRegion(end)
+			if endRegion != region {
+				return c.mpuRegionAllows(n, region, priv, write, exec) &&
+					c.mpuRegionAllows(n, endRegion, priv, write, exec)
+			}
 		}
 	}
+	return c.mpuRegionAllows(n, region, priv, write, exec)
+}
+
+// mpuRegionAllows applies one region's permissions, or the privileged
+// background map when region is -1.
+func (c *Chip) mpuRegionAllows(n *NVIC, region int, priv, write, exec bool) bool {
 	if region < 0 {
-		// No matching region: only the privileged background map
-		// (PRIVDEFENA) can allow the access.
 		return priv && n.mpuCtrl&4 != 0
 	}
 	rbar := n.mpuRbar[region]
@@ -112,21 +127,15 @@ func (c *Chip) mpuAllowed(addr uint32, size int, write, exec bool) bool {
 			}
 		}
 		// privileged read always allowed for a matching region
-	} else {
-		// write
-		if priv {
-			// privileged write allowed only if not read-only (AP 00 or 01)
-			if ap&2 != 0 {
-				return false
-			}
-		} else {
-			// unprivileged write allowed only if AP == 01 (RW all)
-			if ap != 1 {
-				return false
-			}
-		}
+		return true
 	}
-	return true
+	// write
+	if priv {
+		// privileged write allowed only if not read-only (AP 00 or 01)
+		return ap&2 == 0
+	}
+	// unprivileged write allowed only if AP == 01 (RW all)
+	return ap == 1
 }
 
 // CheckExec validates a full 32-bit instruction fetch, which may cross a
@@ -183,4 +192,15 @@ func (c *Chip) raisePendingMPU(cpu *m33.CPU) {
 		cpu.Exception(4)
 	}
 	c.inMPUFault = false
+}
+
+// ReadVector fetches an exception vector through the default memory map. The
+// PPB and vector fetches are not subject to the MPU, and exception entry is
+// privileged even when the interrupted thread was not.
+func (c *Chip) ReadVector(addr uint32) uint32 {
+	saved := c.inCPU
+	c.inCPU = false
+	v := c.Read32(addr)
+	c.inCPU = saved
+	return v
 }

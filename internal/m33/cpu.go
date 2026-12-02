@@ -30,6 +30,12 @@ type ExecChecker interface {
 	CheckExec(addr uint32, size int) bool
 }
 
+// VectorReader is implemented by buses whose exception vector fetch uses the
+// default memory map, as Armv8-M requires, rather than the MPU configuration.
+type VectorReader interface {
+	ReadVector(addr uint32) uint32
+}
+
 // Interrupts is implemented by the interrupt controller (NVIC) the CPU is
 // attached to. The controller owns the pending bits and the priority
 // arbitration; the CPU reports every entry and return so the controller can
@@ -610,7 +616,7 @@ func (c *CPU) condTrue(cond uint8) bool {
 
 // Exception enters handler mode for the given exception number.
 func (c *CPU) Exception(n uint32) {
-	vector := c.Bus.Read32(c.VectorBase() + 4*n)
+	vector := c.readVector(c.VectorBase() + 4*n)
 	if vector&1 == 0 {
 		c.Halt("INVSTATE: exception vector has Thumb bit clear")
 		return
@@ -714,6 +720,15 @@ func (c *CPU) Exception(n uint32) {
 	}
 	// PC is loaded from the validated vector table, with the Thumb bit stripped.
 	c.R[15] = vector &^ 1
+}
+
+// readVector fetches an exception vector through the default memory map when
+// the bus supports it.
+func (c *CPU) readVector(addr uint32) uint32 {
+	if v, ok := c.Bus.(VectorReader); ok {
+		return v.ReadVector(addr)
+	}
+	return c.Bus.Read32(addr)
 }
 
 // flushLazy writes the pending lazy FP frame and updates the stacked
