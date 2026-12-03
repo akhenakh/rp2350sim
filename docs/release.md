@@ -50,11 +50,11 @@ Working notes for changes after v0.7 go here.
 
 ## v0.7 highlights
 
-v0.7 is a stabilization release: it turns the MPU and snapshot primitives that
-were added during the 0.6 cycle into enforced, documented features, wires the
-remaining interrupt lines, and closes a large set of audit findings across the
-CPU, DMA, VFP, USB, SIO and predecode paths. No new boards or peripherals;
-the focus is correctness, determinism and developer tooling.
+- **Stability:** MPU faults, NVIC lines, VFP/DMA/USB fixes, faster predecode.
+- **Board files:** headless and UI, YAML editor with `-check-boards`, JSON schema.
+- **Save/resume:** byte-for-byte snapshots from the CLI and the UI.
+- **Devices:** AT24Cxx, MCP23017, PCA9685, SHT4x, DS3231, MCP3008.
+- **Polish:** Pico 2 W/Plus-W, DNS/DHCP, `-serial-tcp usb:`; smoke suite green.
 
 - Board files are now a headless feature too. The UI and the runner share the
   same `boards.yaml` schema, loader, validation and embedded list in
