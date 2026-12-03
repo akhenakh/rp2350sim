@@ -25,6 +25,7 @@ The desktop UI also runs as a WebAssembly demo — the same window, no install.
 The default demo boots a mate-in-1 chess game on the Touch-LCD-2:
 
 [Open the web demo](demo/?board=touch-lcd2&fw=firmware/tinychess.elf&tab=lcd) ·
+[rp9ux tutorial demo](demo/?board=touch-lcd2&fw=firmware/rp9ux-tutorial.elf&tab=lcd) ·
 [GEEK LCD demo](demo/?board=geek&fw=firmware/lcd.elf&tab=lcd)
 
 It is a demo build: firmware comes from the page, host devices (Ethernet,

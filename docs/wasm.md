@@ -16,6 +16,7 @@ A live build is published with the documentation:
 - **https://akhenakh.github.io/rp2350sim/demo/** — the default demo opens the
   tinychess mate-in-1 game on the Touch-LCD-2.
 - TinyChess: [demo/?board=touch-lcd2&fw=firmware/tinychess.elf&tab=lcd](https://akhenakh.github.io/rp2350sim/demo/?board=touch-lcd2&fw=firmware/tinychess.elf&tab=lcd)
+- rp9ux tutorial: [demo/?board=touch-lcd2&fw=firmware/rp9ux-tutorial.elf&tab=lcd](https://akhenakh.github.io/rp2350sim/demo/?board=touch-lcd2&fw=firmware/rp9ux-tutorial.elf&tab=lcd)
 - GEEK LCD: [demo/?board=geek&fw=firmware/lcd.elf&tab=lcd](https://akhenakh.github.io/rp2350sim/demo/?board=geek&fw=firmware/lcd.elf&tab=lcd)
 
 The GitHub Pages job builds it with `task docs:demo`, which runs
@@ -31,11 +32,11 @@ parameter is only for links to the bundled demos.
 Limitations of the demo build:
 
 - **No filesystem**: firmware arrives from the picker, a drop, or `?fw=`. There
-  is no flash backing file. The bundled tinychess image is packed without
-  DWARF, so its Debug tab shows registers and memory, and the Profile tab falls
-  back to 256-byte PC buckets. A picked/dropped ELF is parsed in memory and
-  keeps its symbols and DWARF; UF2/raw images use the same PC-bucket fallback.
-  See [profiler.md](profiler.md) for the Profile tab.
+  is no flash backing file. The bundled tinychess and rp9ux images are packed
+  without DWARF, so their Debug tabs show registers and memory, and the Profile
+  tab falls back to 256-byte PC buckets. A picked/dropped ELF is parsed in
+  memory and keeps its symbols and DWARF; UF2/raw images use the same PC-bucket
+  fallback. See [profiler.md](profiler.md) for the Profile tab.
 - **No host devices**: no Ethernet/Wi-Fi controllers, no Bus Pirate or UART TCP
   bridges, no GDB server and no SD directory backing (the built-in FAT16 card is
   used).
@@ -71,11 +72,13 @@ task wasm:serve    # build and serve http://127.0.0.1:8787
 ```
 
 `wasm:build` copies `build/lcd.elf` and `build/touchlcd.elf` into
-`build/web/firmware/`, and bundles the prebuilt tinychess image from
-`site/static/demo/firmware/tinychess.elf`. The tinychess sources live in
-[github.com/akhenakh/tinychess](https://github.com/akhenakh/tinychess) and are
-not vendored here; `tools/pack_demo_elf.py` turns its debug ELF into the
-single-segment flash image the browser downloads (~190 KB).
+`build/web/firmware/`, and bundles the prebuilt tinychess and rp9ux tutorial
+images from `site/static/demo/firmware/`. Their sources live in
+[github.com/akhenakh/tinychess](https://github.com/akhenakh/tinychess) and
+[github.com/akhenakh/rp9ux](https://github.com/akhenakh/rp9ux) and are not
+vendored here; `tools/pack_demo_elf.py` turns each debug ELF into the
+single-segment flash image the browser downloads (~190 KB for tinychess,
+~46 KB for the tutorial).
 
 The page reads its configuration from the query string:
 

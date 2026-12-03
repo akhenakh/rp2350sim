@@ -1040,9 +1040,11 @@ tasks:
       - mkdir -p {{.BUILD}}/web/firmware
       - cp {{.BUILD}}/lcd.elf {{.BUILD}}/web/firmware/lcd.elf
       - cp {{.BUILD}}/touchlcd.elf {{.BUILD}}/web/firmware/touchlcd.elf
-      # Prebuilt from github.com/akhenakh/tinychess; its sources are not
-      # vendored here, so the browser demo ships the packed ELF as an asset.
+      # Prebuilt from github.com/akhenakh/tinychess and github.com/akhenakh/rp9ux;
+      # their sources are not vendored here, so the browser demo ships the
+      # packed ELFs as assets.
       - cp site/static/demo/firmware/tinychess.elf {{.BUILD}}/web/firmware/tinychess.elf
+      - cp site/static/demo/firmware/rp9ux-tutorial.elf {{.BUILD}}/web/firmware/rp9ux-tutorial.elf
       - mkdir -p {{.BUILD}}/web/plugins/examples
       - cp plugins/examples/*.lua plugins/examples/*.wasm {{.BUILD}}/web/plugins/examples/
       - cd cmd/simui && go run go.hasen.dev/shirei/cmd/shirei_web -webcompiler=go -o ../../{{.BUILD}}/web .
