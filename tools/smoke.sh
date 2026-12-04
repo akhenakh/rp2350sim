@@ -149,6 +149,13 @@ contains "QMI8658 IMU" "touchlcd imu ax=0 ay=0 az=4096" "$out"
 contains "battery ADC" "touchlcd battery raw=25808 mv=3897" "$out"
 out=$("$EMU" -fw "$BUILD/touchlcd.elf" -seconds 0.6 -quiet -touch-lcd2 -sensors 2>&1)
 contains "Touch-LCD-2 sensors" '"sd_blocks":32768' "$out"
+if out=$("$EMU" -board touch-lcd2 -fw "$BUILD/touchlcd.elf" -seconds 3 -quiet \
+	-scenario tap-centre 2>&1); then
+	ok "scenario tap-centre"
+else
+	bad "scenario tap-centre" "$out" "expected the touch report assertion to pass"
+fi
+contains "scenario console report" "touchlcd touch" "$out"
 
 # --- SD card backed by a host directory -------------------------------------
 mkdir -p "$BUILD/sdhost"
@@ -650,6 +657,14 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 		out=$("$EMU" -fw "$C_BUILD/inputs.elf" -seconds 0.5 -quiet 2>&1)
 		contains "C board inputs demo" "inputs: btn=0 sw=0 enc=0 boot=0" "$out"
 		contains "C board inputs float" "0.00 V" "$out"
+		if out=$("$EMU" -board pico2-inputs -fw "$C_BUILD/inputs.elf" -seconds 5 -quiet \
+			-scenario demo 2>&1); then
+			ok "scenario board controls"
+		else
+			bad "scenario board controls" "$out" "expected the input assertions to pass"
+		fi
+		contains "scenario input state" "inputs: btn=0 sw=1 enc=2 boot=0" "$out"
+		contains "scenario pot voltage" "2.50 V" "$out"
 		out=$("$EMU" -fw "$C_BUILD/floatdemo.elf" -seconds 1 -quiet 2>&1)
 		contains "C single-precision FPU" "40700000 40580000 3fc00000 3f400000" "$out"
 		out=$("$EMU" -fw "$C_BUILD/dcp.elf" -seconds 1 -quiet 2>&1)

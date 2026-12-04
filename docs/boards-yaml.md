@@ -106,6 +106,7 @@ boards:
 | `hstx` | bool | `false` | enable the DVI/HSTX tab |
 | `scope` | list of GPIOs | `[0, 1]` | default scope channels, at most 16 |
 | `inputs` | list | empty | interactive Board-tab controls |
+| `scenarios` | list | empty | named scripted touch/input runs (see below) |
 | `analog` | list | empty | generated analog signals |
 | `logic` | mapping | empty | logic-analyzer protocol hints |
 
@@ -115,7 +116,7 @@ has no tab.
 | device key | tab | peripheral |
 |---|---|---|
 | `lcd` | LCD | ST7789 over SPI |
-| `touch` | LCD + Sensors | CST816D touch on I2C |
+| `touch` | LCD + Sensors | CST816D touch on I2C, optional named tap targets |
 | `imu` | Sensors | QMI8658 on I2C |
 | `battery` | Sensors | resistor-divider battery ADC |
 | `sd` | Sensors | microSD over SPI |
@@ -186,16 +187,13 @@ A CST816D capacitive controller on I2C. `width`/`height` must match the LCD's
 | `width` | int | required | native width |
 | `height` | int | required | native height |
 | `rotation` | 0 \| 90 \| 180 \| 270 | `0` | coordinate rotation |
+| `targets` | list | empty | named tap rectangles in display coordinates |
+
+`targets` lets a scenario tap a name instead of a pixel. Coordinates are in the
+**logical display frame** (the post-rotation `lcd` width/height), so the same
+target works on a rotated panel:
 
 ```yaml
-lcd:
-  spi: 0
-  cs: 17
-  dc: 16
-  rst: 20
-  width: 320
-  height: 240
-  rotation: 90
 touch:
   bus: 0
   addr: 0x15
@@ -204,7 +202,14 @@ touch:
   width: 240
   height: 320
   rotation: 90
+  targets:
+    - { id: centre, label: Centre, x: 140, y: 100, w: 40, h: 40 }
+    - { id: play, label: Play, x: 20, y: 190, w: 48, h: 36 }
 ```
+
+An `id` must be unique; a target must fit entirely inside the display. `tap:
+centre` presses the target's centre. The LCD tab draws the boxes with
+**Targets** and offers one chip per target.
 
 ## `imu`
 
@@ -504,6 +509,78 @@ inputs:
 
 If no `bootsel` input is declared, one is added automatically for every board.
 The `bootsel` id is reserved when it is not the BOOTSEL kind.
+
+## `scenarios`
+
+Named runs of touch, board-control and console actions. They run on the
+emulator's virtual clock, so a scenario is deterministic and the same steps work
+headlessly and in the desktop UI.
+
+```yaml
+scenarios:
+  - name: tap-centre
+    description: Wait for the demo, tap the centre target and check its report
+    steps:
+      - wait_console: "touchlcd lcd ready"
+      - tap: { target: centre, hold: 150ms }
+      - wait: 100ms
+      - assert_console: "touchlcd touch"
+  - name: controls
+    description: Press the button, flip the switch, turn the encoder
+    steps:
+      - wait_console: "inputs:"
+      - button: { id: btn1, hold: 120ms }
+      - switch: { id: sw1, on: true }
+      - encoder: { id: enc1, steps: 2, interval: 20ms }
+```
+
+Steps run in order. Durations are Go durations (`150ms`, `1.5s`) or bare
+milliseconds. Touch coordinates are **display** pixels; prefix a point with
+`native:` to address the controller frame directly, or use a `targets` id.
+
+| step | value | meaning |
+|---|---|---|
+| `wait` | duration | sleep for that much virtual time |
+| `wait_console` | text or `{text, timeout}` | wait until the text appears **after this step starts** |
+| `wait_frame` | N | wait for N new LCD draw commands |
+| `wait_pixels` | N | wait for N new stored pixels |
+| `wait_pixel` | `{x, y, color, tolerance, timeout}` | wait until a display pixel matches |
+| `tap` | `id`, `x,y`, or `{target/x/y, native, hold, gesture}` | press and release; default hold 80 ms |
+| `drag` / `swipe` | `{from, to, duration, interval, gesture}` | interpolated contact across the panel |
+| `press` / `release` | input id | hold or release a button/BOOTSEL |
+| `button` | `id` or `{id, hold}` | press and release a button |
+| `switch` | `{id, on}` | set a slide switch |
+| `encoder` | `{id, steps, interval}` | one quadrature phase per step; four make a detent |
+| `adc` | `{id, volts}` | set the pot/slider voltage |
+| `bootsel` | `on`/`off`/`{hold}` | latch or pulse BOOTSEL |
+| `console` | text | send bytes to USB CDC and UART0 (`\n`, `\r`, `\xNN`) |
+| `screenshot` | path | write the current LCD frame as PNG |
+| `assert_console` | text | fail unless the whole console buffer contains the text |
+| `assert_pixel` | `{x, y, color, tolerance}` | fail unless the pixel matches |
+| `assert_pin` | `{pin, level}` | fail unless a GPIO is `high` or `low` |
+| `log` | text | write a line to the scenario log |
+
+`gesture` is one of `click`, `double`, `long`, `up`, `down`, `left`, `right`.
+Plain taps do not set a gesture register; request one explicitly when firmware
+reads the CST816D gesture byte.
+
+`wait_console` is relative to the step: it does not match text printed before
+the step began. Use `assert_console` (whole buffer) after a tap or a `wait` to
+check output the firmware already produced.
+
+From the command line, `-scenario NAME` runs a named scenario and `-do` adds
+inline steps (repeatable). `-list-scenarios` shows the names. The same flags
+exist on `rp2350sim-ui`, where `--lcd-targets` also draws the target boxes.
+
+```sh
+rp2350sim -board touch-lcd2 -fw build/touchlcd.elf -seconds 3 -scenario tap-centre
+rp2350sim -board pico2-inputs -fw inputs.elf -seconds 5 -scenario demo
+rp2350sim -board touch-lcd2 -fw build/touchlcd.elf -seconds 2 \
+  -do "wait-console:touchlcd lcd ready" -do "tap:centre,hold=150ms"
+```
+
+A failed assertion or an unfinished script exits with code 6 (see
+`docs/cli.md`).
 
 ## `logic`
 

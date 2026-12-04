@@ -60,6 +60,8 @@ type ST7789 struct {
 	// visualGen changes whenever the exported image can change, including
 	// configuration-only changes such as MADCTL and sleep transitions.
 	visualGen uint64
+	// draws counts RAMWR commands: one per driver flush or rectangle fill.
+	draws uint64
 	// Brightness scales the exported image, matching a PWM backlight.
 	Brightness float32
 	pixels     int
@@ -187,6 +189,7 @@ func (d *ST7789) command(c byte) {
 	switch c {
 	case 0x2C: // RAMWR
 		d.inData = true
+		d.draws++
 		d.x = d.casetX[0]
 		d.y = d.casetY[0]
 	case 0x2A, 0x2B: // CASET / RASET: data follows
@@ -304,6 +307,46 @@ func (d *ST7789) putPixel(px uint16) {
 
 // PixelsWritten reports how many pixels were stored since creation.
 func (d *ST7789) PixelsWritten() int { return d.pixels }
+
+// Draws reports how many RAMWR commands the driver has issued. It is the
+// "frame" counter scenarios wait on: a full-screen flush or a rectangle fill is
+// one draw.
+func (d *ST7789) Draws() uint64 { return d.draws }
+
+// VisibleSize returns the exported framebuffer size in pixels.
+func (d *ST7789) VisibleSize() (int, int) { return d.visibleSize() }
+
+// PixelAt returns one pixel of the visible framebuffer in the same colour
+// space as Framebuffer (backlight brightness and BGR applied). It allocates
+// nothing, so a script can poll it every virtual millisecond.
+func (d *ST7789) PixelAt(x, y int) (r, g, b uint8, ok bool) {
+	w, h, originX, originY := d.visibleGeometry()
+	if x < 0 || y < 0 || x >= w || y >= h {
+		return 0, 0, 0, false
+	}
+	brightness := d.Brightness
+	if !d.on || d.sleeping {
+		brightness = 0
+	}
+	brightness = min(max(brightness, 0), 1)
+	addressWidth, addressHeight := d.addressSize()
+	var px uint16
+	gramX, gramY := originX+x, originY+y
+	if gramX >= 0 && gramX < addressWidth && gramY >= 0 && gramY < addressHeight {
+		if d.madctl&0x20 != 0 {
+			px = d.gram[gramX*d.stride+gramY]
+		} else {
+			px = d.gram[gramY*d.stride+gramX]
+		}
+	}
+	r = uint8(float32(uint8((px>>11)&0x1f)<<3) * brightness)
+	g = uint8(float32(uint8((px>>5)&0x3f)<<2) * brightness)
+	b = uint8(float32(uint8(px&0x1f)<<3) * brightness)
+	if d.madctl&0x08 != 0 {
+		r, b = b, r
+	}
+	return r, g, b, true
+}
 
 // On reports whether the display is enabled.
 func (d *ST7789) On() bool { return d.on }

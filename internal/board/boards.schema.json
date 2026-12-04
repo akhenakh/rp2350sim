@@ -184,6 +184,13 @@
         },
         "otp": {
           "$ref": "#/$defs/otp"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scenario"
+          },
+          "description": "Named scripted touch/input runs"
         }
       },
       "additionalProperties": false,
@@ -303,6 +310,13 @@
             270
           ],
           "description": "Logical panel rotation"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/touch_target"
+          },
+          "description": "Named tap targets in logical display coordinates"
         }
       },
       "additionalProperties": false,
@@ -1521,6 +1535,74 @@
         "row"
       ],
       "description": "Inline OTP row"
+    },
+    "touch_target": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Target id used by tap/drag steps"
+        },
+        "label": {
+          "type": "string",
+          "description": "Display label; defaults to id"
+        },
+        "x": {
+          "type": "integer",
+          "description": "Left edge in display pixels"
+        },
+        "y": {
+          "type": "integer",
+          "description": "Top edge in display pixels"
+        },
+        "w": {
+          "type": "integer",
+          "description": "Width in pixels",
+          "minimum": 1
+        },
+        "h": {
+          "type": "integer",
+          "description": "Height in pixels",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "description": "Named tap target"
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Scenario name used by -scenario"
+        },
+        "description": {
+          "type": "string",
+          "description": "One-line summary"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "One action mapping, e.g. { tap: e2 }"
+          },
+          "description": "Ordered actions"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "steps"
+      ],
+      "description": "Named scripted run"
     }
   }
 }

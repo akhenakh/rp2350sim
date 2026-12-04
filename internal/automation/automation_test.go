@@ -1,0 +1,334 @@
+package automation
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+type fakeHost struct {
+	cycles  uint64
+	events  []string
+	console []string
+	logs    []string
+	pixels  map[[2]int][3]uint8
+	draws   uint64
+	written uint64
+}
+
+func newFakeHost() *fakeHost {
+	return &fakeHost{pixels: map[[2]int][3]uint8{}}
+}
+
+func (h *fakeHost) Cycles() uint64 { return h.cycles }
+
+func (h *fakeHost) Touch(x, y int, pressed bool) {
+	h.events = append(h.events, fmt.Sprintf("%dms touch %d,%d %v", h.cycles/150_000, x, y, pressed))
+}
+
+func (h *fakeHost) Gesture(g byte) {
+	h.events = append(h.events, fmt.Sprintf("%dms gesture %#x", h.cycles/150_000, g))
+}
+
+func (h *fakeHost) Input(id string, on bool) bool {
+	if id == "missing" {
+		return false
+	}
+	h.events = append(h.events, fmt.Sprintf("%dms input %s %v", h.cycles/150_000, id, on))
+	return true
+}
+
+func (h *fakeHost) ADC(id string, volts float64) bool {
+	h.events = append(h.events, fmt.Sprintf("%dms adc %s %.2f", h.cycles/150_000, id, volts))
+	return true
+}
+
+func (h *fakeHost) Encoder(id string, delta int) bool {
+	h.events = append(h.events, fmt.Sprintf("%dms enc %s %+d", h.cycles/150_000, id, delta))
+	return true
+}
+
+func (h *fakeHost) SendConsole(text string) {
+	h.console = append(h.console, text)
+	h.events = append(h.events, fmt.Sprintf("%dms console %q", h.cycles/150_000, text))
+}
+
+func (h *fakeHost) PinLevel(pin int) (bool, bool) { return pin == 0, true }
+
+func (h *fakeHost) Pixel(x, y int) (uint8, uint8, uint8, bool) {
+	p, ok := h.pixels[[2]int{x, y}]
+	return p[0], p[1], p[2], ok
+}
+
+func (h *fakeHost) PixelsWritten() (uint64, bool) { return h.written, true }
+func (h *fakeHost) Draws() (uint64, bool)         { return h.draws, true }
+func (h *fakeHost) Screenshot(path string) error {
+	h.events = append(h.events, "screenshot "+path)
+	return nil
+}
+func (h *fakeHost) Logf(format string, args ...any) {
+	h.logs = append(h.logs, fmt.Sprintf(format, args...))
+}
+
+func testGeometry() Geometry {
+	return Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90}
+}
+
+func testInputs() map[string]string {
+	return map[string]string{
+		"btn1": "button", "sw1": "switch", "enc1": "encoder",
+		"pot1": "adc", "bootsel": "bootsel",
+	}
+}
+
+func parseStepsYAML(t *testing.T, body string) []Step {
+	t.Helper()
+	var doc struct {
+		Steps []Step `yaml:"steps"`
+	}
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("parse steps: %v", err)
+	}
+	return doc.Steps
+}
+
+func TestParseYAMLSteps(t *testing.T) {
+	steps := parseStepsYAML(t, `
+steps:
+  - wait_console: "lcd ready"
+  - tap: e2
+  - tap: { target: f3, hold: 150ms, gesture: long }
+  - swipe: { from: "240,120", to: "40,120", duration: 150ms }
+  - press: btn1
+  - button: { id: btn1, hold: 100ms }
+  - release: btn1
+  - switch: { id: sw1, on: true }
+  - encoder: { id: enc1, steps: 2 }
+  - adc: { id: pot1, volts: 2.5 }
+  - bootsel: { hold: 200ms }
+  - console: "hello\n"
+  - screenshot: /tmp/shot.png
+  - wait_frame: 2
+  - wait_pixel: { x: 10, y: 20, color: "#ff0000", tolerance: 4, timeout: 1s }
+  - assert_pin: { pin: 0, level: high }
+  - log: done
+`)
+	if len(steps) != 17 {
+		t.Fatalf("parsed %d steps, want 17", len(steps))
+	}
+	if steps[0].Kind != KindWaitConsole || steps[0].Text != "lcd ready" {
+		t.Fatalf("wait_console = %+v", steps[0])
+	}
+	if steps[1].Point.Target != "e2" || steps[1].Hold != 80_000_000 {
+		t.Fatalf("tap = %+v", steps[1])
+	}
+	if steps[2].Gesture != GestureLong || steps[2].Hold != 150_000_000 {
+		t.Fatalf("long tap = %+v", steps[2])
+	}
+	if steps[3].Point.X != 240 || steps[3].To.X != 40 || steps[3].Duration != 150_000_000 {
+		t.Fatalf("swipe = %+v", steps[3])
+	}
+	if steps[8].Steps != 2 || steps[9].Volts != 2.5 {
+		t.Fatalf("encoder/adc = %+v %+v", steps[8], steps[9])
+	}
+	if steps[10].Kind != KindBootsel || steps[10].Hold != 200_000_000 {
+		t.Fatalf("bootsel = %+v", steps[10])
+	}
+	if steps[14].Pixel.R != 0xff || steps[14].Pixel.Timeout != 1_000_000_000 {
+		t.Fatalf("wait_pixel = %+v", steps[14].Pixel)
+	}
+}
+
+func TestParseDSLRoundTrip(t *testing.T) {
+	specs := []string{
+		"wait:150ms",
+		"wait-console:lcd ready",
+		"tap:e2,hold=100ms,gesture=click",
+		"tap:160,120",
+		"swipe:240,120->40,120,dur=150ms",
+		"button:btn1,hold=100ms",
+		"switch:sw1=on",
+		"encoder:enc1=-2",
+		"adc:pot1=2.5",
+		"console:hello\\n",
+		"assert-pin:0=high",
+	}
+	steps, err := ParseDSL(specs)
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if len(steps) != len(specs) {
+		t.Fatalf("got %d steps", len(steps))
+	}
+	if steps[2].Hold != 100_000_000 || steps[2].Gesture != GestureClick {
+		t.Fatalf("tap = %+v", steps[2])
+	}
+	if steps[4].Duration != 150_000_000 {
+		t.Fatalf("swipe = %+v", steps[4])
+	}
+	if steps[7].Steps != -2 {
+		t.Fatalf("encoder = %+v", steps[7])
+	}
+	if steps[9].Text != "hello\n" {
+		t.Fatalf("console = %q", steps[9].Text)
+	}
+	if got := FormatDSL(steps[4]); got != "swipe:240,120->40,120,dur=150ms" {
+		t.Fatalf("FormatDSL = %q", got)
+	}
+	if got := FormatDSL(steps[2]); got != "tap:e2,hold=100ms,gesture=click" {
+		t.Fatalf("FormatDSL tap = %q", got)
+	}
+}
+
+func TestCompileResolvesTargets(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - tap: e2\n")
+	targets := []Target{{ID: "e2", X: 100, Y: 60, W: 40, H: 40}}
+	got, err := Compile(steps, targets, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if got[0].Point.X != 120 || got[0].Point.Y != 80 {
+		t.Fatalf("target centre = %d,%d", got[0].Point.X, got[0].Point.Y)
+	}
+	if _, err := Compile(steps, nil, testGeometry(), testInputs()); err == nil {
+		t.Fatal("unknown target accepted")
+	}
+	bad := parseStepsYAML(t, "steps:\n  - tap: { x: 400, y: 20 }\n")
+	if _, err := Compile(bad, nil, testGeometry(), testInputs()); err == nil {
+		t.Fatal("out-of-range point accepted")
+	}
+	badInput := parseStepsYAML(t, "steps:\n  - switch: { id: btn1, on: true }\n")
+	if _, err := Compile(badInput, nil, testGeometry(), testInputs()); err == nil {
+		t.Fatal("switch on a button input accepted")
+	}
+}
+
+func TestRunnerTapAndHold(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - tap: { x: 160, y: 120, hold: 100ms }\n  - press: btn1\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	for i := range 201 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if len(h.events) != 3 {
+		t.Fatalf("events = %v", h.events)
+	}
+	if h.events[0] != "0ms touch 119,160 true" {
+		t.Fatalf("press = %q", h.events[0])
+	}
+	if h.events[1] != "100ms touch 119,160 false" {
+		t.Fatalf("release = %q", h.events[1])
+	}
+	if h.events[2] != "100ms input btn1 true" {
+		t.Fatalf("button = %q", h.events[2])
+	}
+	if !r.Done() {
+		t.Fatalf("runner not done: %+v", r.State())
+	}
+}
+
+func TestRunnerWaitConsole(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - wait_console: ready\n  - log: after\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	h.cycles = 0
+	r.Tick()
+	if r.Done() {
+		t.Fatal("runner passed an unsatisfied gate")
+	}
+	h.cycles = 5 * 150_000
+	r.FeedConsole([]byte("firmware ready\n"))
+	r.Tick()
+	if !r.Done() {
+		t.Fatalf("gate did not clear: %+v", r.State())
+	}
+	if len(h.logs) == 0 || !strings.Contains(h.logs[0], "after") {
+		t.Fatalf("logs = %v", h.logs)
+	}
+}
+
+func TestRunnerEncoderSpacing(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - encoder: { id: enc1, steps: 2, interval: 5ms }\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	for i := range 30 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if len(h.events) != 2 {
+		t.Fatalf("encoder events = %v", h.events)
+	}
+	for i, want := range []string{"0ms enc enc1 +1", "5ms enc enc1 +1"} {
+		if h.events[i] != want {
+			t.Fatalf("event %d = %q, want %q", i, h.events[i], want)
+		}
+	}
+}
+
+func TestRunnerFailures(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - assert_console: never\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	r.Tick()
+	if r.Failed() == "" || !strings.Contains(r.Failed(), "never") {
+		t.Fatalf("failed = %q", r.Failed())
+	}
+
+	steps = parseStepsYAML(t, "steps:\n  - wait_pixel: { x: 1, y: 1, color: \"#112233\", timeout: 10ms }\n")
+	steps, _ = Compile(steps, nil, testGeometry(), testInputs())
+	h = newFakeHost()
+	r = New(h, testGeometry(), steps)
+	for i := range 20 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if r.Failed() == "" || !strings.Contains(r.Failed(), "timed out") {
+		t.Fatalf("wait_pixel failure = %q", r.Failed())
+	}
+}
+
+func TestFormatYAMLSteps(t *testing.T) {
+	steps, err := ParseDSL([]string{"tap:e2,hold=100ms", "wait:50ms", "console:hi\\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := FormatYAMLSteps(steps, "  ")
+	for _, want := range []string{`  - tap: { target: "e2", hold: "100ms" }`, `  - wait: "50ms"`, `  - console: "hi\n"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("FormatYAMLSteps missing %q:\n%s", want, got)
+		}
+	}
+	// The copied block must parse back into the same program.
+	var doc struct {
+		Scenarios []Scenario `yaml:"scenarios"`
+	}
+	body := "scenarios:\n  - name: recorded\n    steps:\n" + FormatYAMLSteps(steps, "      ")
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("copied YAML does not parse: %v\n%s", err, body)
+	}
+	if len(doc.Scenarios) != 1 || len(doc.Scenarios[0].Steps) != len(steps) {
+		t.Fatalf("round trip = %+v", doc.Scenarios)
+	}
+	if doc.Scenarios[0].Steps[2].Text != "hi\n" {
+		t.Fatalf("console text = %q", doc.Scenarios[0].Steps[2].Text)
+	}
+}

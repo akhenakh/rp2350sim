@@ -88,7 +88,10 @@ goes to stdout; emulator diagnostics stay on stderr.
   plus built-in presets (BME280, SSD1306, MPU6050, W25Q16) and timed
   1-Wire/DHT/HC-SR04/GPS/CAN fixtures.
 - **Headless and scriptable** — expect-style console assertions, JSON run
-  summaries, PNG/WAV/VCD/pcapng artifacts and a full CI smoke suite.
+  summaries, PNG/WAV/VCD/pcapng artifacts and a full CI smoke suite. Named
+  `scenarios:` in `boards.yaml` script touches, swipes, buttons, switches,
+  encoders, console I/O and pixel/console assertions on the virtual clock; the
+  UI can record the same steps and copy them back as `-do` flags or YAML.
 - **Cross-platform** — pure Go, no CGO and no external runtime; Linux, macOS and
   Windows binaries, with a browser build of the UI and emulator.
 

@@ -64,6 +64,10 @@ Startup flags:
 | `--snapshot-save PATH` | target of the toolbar **Snapshot** button (default `snapshot.gob`) |
 | `--touch x,y` | inject a held touch at native panel coordinates |
 | `--touch-demo` | move a synthetic touch around the panel while the UI runs |
+| `--scenario NAME` | run a named `boards.yaml` scenario at startup |
+| `--do ACTION` | add one inline scenario action; repeatable (same syntax as the CLI) |
+| `--list-scenarios` | print board scenario names and exit |
+| `--lcd-targets` | draw the board's named touch targets on the LCD |
 | `--scope-zoom N`, `--scope-range V` | initial scope time zoom / full-scale volts |
 | `--logic-trigger KIND` | arm the logic analyzer at startup: `off`, `any`, `uart`, `i2c`, `spi` |
 | `--logic-pause` | pause the machine when the startup logic trigger fires |
@@ -285,6 +289,14 @@ prints the control state on the Console tab and mirrors the button/switch on
 GP25. `task c:inputs` runs the same firmware headlessly to check the idle
 state.
 
+The Inputs panel and the LCD tab both carry the **Record** controls: while
+recording, clicks on the panel, buttons, switches, the encoder and the ADC are
+captured as automation steps with their virtual-time gaps. **Play** runs the
+sequence on the current machine, **Reset & Play** resets first, and **Copy CLI**
+/ **Copy YAML** put the same program on the clipboard in `-do` or
+`boards.yaml` form. Recording is UI-only; replay uses the shared automation
+runner, so the result is deterministic.
+
 ![Pico 2 with a button, switch, encoder and ADC pot](images/inputs.png)
 
 The `pico2b` board selects the QFN-80 package: the header diagram, GPIO table
@@ -303,7 +315,15 @@ entry point and write count, as in the banner below.
 The ST7789 framebuffer, only for boards with `lcd`. On a touch board, clicking
 or dragging the panel injects a finger at the corresponding native panel
 coordinate; the UI maps the displayed (rotated) frame back through the LCD
-`rotation`. Release injects a lift.
+`rotation`. Release injects a lift. Hovering the panel shows the display pixel,
+its native touch coordinate and the rendered `#rrggbb` colour in the header.
+
+Boards with `touch.targets` get one chip per named target (a click taps its
+centre), **Targets** toggles the box overlay, and the arrow/Double/Long buttons
+inject CST816D gestures (a directional swipe, a double click or a long press).
+Under the chips are the recorder controls described in the Board tab, plus the
+running scenario's step count, failure reason and log tail. `--lcd-targets`
+shows the overlay in headless screenshots.
 
 ![LCD tab](images/lcd.png)
 

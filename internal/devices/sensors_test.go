@@ -190,6 +190,29 @@ func TestCST816DPressDuringReset(t *testing.T) {
 	}
 }
 
+// TestCST816DPressSurvivesResetAssertion checks a finger held down before the
+// firmware pulses the shared panel reset is re-reported afterwards, which is
+// what a real controller with a finger still on the glass does.
+func TestCST816DPressSurvivesResetAssertion(t *testing.T) {
+	c := rp2350.New()
+	d := NewCST816D(c, 0x15, 20, 29)
+	d.SetTouch(120, 200, true)
+	if !c.Pins.Level(29) {
+		t.Fatal("INT is low after a press")
+	}
+	c.Pins.OE |= 1 << 20
+	c.Pins.Out &^= 1 << 20 // firmware pulses reset after the host tap
+	d.Tick()
+	c.Pins.Out |= 1 << 20
+	d.Tick()
+	if !c.Pins.Level(29) {
+		t.Fatal("held touch was not replayed after reset")
+	}
+	if d.regs[cstFingerNum] != 1 {
+		t.Fatalf("finger count = %d, want 1", d.regs[cstFingerNum])
+	}
+}
+
 func TestCST816DResetEveryTick(t *testing.T) {
 	c := rp2350.New()
 	d := NewCST816D(c, 0x15, 20, 29)

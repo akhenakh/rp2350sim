@@ -65,6 +65,7 @@ traces, PIO state-machine steps, USB enumeration and network socket activity.
 | `3` | a core halted or faulted (unimplemented instruction, UDF, unmapped MMIO, outside image) |
 | `4` | one or more `-expect` strings were not seen |
 | `5` | `-wall-timeout` expired |
+| `6` | a `-scenario`/`-do` assertion failed, or the script did not finish within the run budget |
 
 Use `-allow-halt` to make code `3` exit `0` (useful while developing the CPU
 core).
@@ -120,7 +121,9 @@ usually runs faster than the emulated clock, so a 3 s run may take less than
 
 `expectations_matched` is `true` only when at least one `-expect` was given and
 all of them matched. `missing_expectations`, `halt_reason`, `network`,
-`flash_path` and `logic_trace` appear when relevant.
+`flash_path` and `logic_trace` appear when relevant. A `-scenario`/`-do` run
+adds `scenario`, `scenario_steps`, `scenario_position`, `scenario_done` and
+`scenario_failed`.
 
 ## Console input
 
@@ -132,6 +135,38 @@ all of them matched. `missing_expectations`, `halt_reason`, `network`,
 | `-stdin` | forward host stdin to USB CDC and UART0 |
 | `-expect TEXT` | fail (code 4) unless this console text appears; repeatable |
 | `-stop-on-expect` | stop as soon as all `-expect` strings have appeared |
+
+## Scripted touch and board controls
+
+| flag | meaning |
+|---|---|
+| `-scenario NAME` | run a named scenario from `boards.yaml` (see [boards-yaml.md](boards-yaml.md#scenarios)) |
+| `-do ACTION` | add one inline action, e.g. `tap:centre` or `swipe:240,120->40,120`; repeatable |
+| `-list-scenarios` | print the scenario names and exit (all boards, or `-board ID`) |
+
+Actions run on the virtual clock and are validated against the board before the
+machine starts: an unknown target, input id or pixel is a usage error (code 2).
+`-scenario` steps run first, then the `-do` actions.
+
+```sh
+rp2350sim -board touch-lcd2 -fw build/touchlcd.elf -seconds 3 -scenario tap-centre
+rp2350sim -board pico2-inputs -fw inputs.elf -seconds 5 -scenario demo
+rp2350sim -board touch-lcd2 -fw build/touchlcd.elf -seconds 2 \
+  -do "wait-console:touchlcd lcd ready" -do "tap:centre,hold=150ms" \
+  -do "wait:200ms" -do "assert-console:touchlcd touch"
+```
+
+Inline forms: `wait:150ms`, `wait-console:TEXT`, `wait-frame:N`, `wait-pixel:x,y,#rrggbb[,tol=N][,timeout=D]`,
+`tap:TARGET|x,y[,hold=D][,gesture=NAME]`, `swipe:X1,Y1->X2,Y2[,dur=D]`,
+`press:ID`, `release:ID`, `button:ID[,hold=D]`, `switch:ID=on|off`,
+`encoder:ID=N`, `adc:ID=VOLTS`, `bootsel:on|off|hold=D`, `console:TEXT`,
+`screenshot:PATH`, `assert-console:TEXT`, `assert-pixel:...`, `assert-pin:N=high|low`,
+`log:TEXT`.
+
+A tap at virtual time zero can land while the firmware pulses the shared panel
+reset; the CST816D model re-reports a finger that is still down. Firmware that
+polls slowly (100 ms) can still miss a very short tap, so wait for a boot line
+and use a hold of at least one poll period in the scenario.
 
 `-input` sends the literal bytes you pass; it does not expand `\n`. Use the
 shell's ANSI-C quoting (`$'status\n'`), `-input-file`, or `-stdin` for a

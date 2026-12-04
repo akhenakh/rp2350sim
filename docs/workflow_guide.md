@@ -479,13 +479,46 @@ For a C project, keep the same `rp2350sim` step and replace the build with
 `cmake`/`ninja`; install the ARM toolchain and `PICO_SDK_PATH` as described in
 [c.md](c.md). The emulator invocation does not change.
 
+### Scripted touch and board controls
+
+When the firmware has a UI, gate the build on what a user does rather than only
+on what it prints. Add a named `scenarios:` block to the board (see
+[boards-yaml.md](boards-yaml.md#scenarios)) and run it with `-scenario`:
+
+```yaml
+touch:
+  # ...
+  targets:
+    - { id: start, label: Start, x: 120, y: 180, w: 80, h: 40 }
+scenarios:
+  - name: start-and-check
+    steps:
+      - wait_console: "ui ready"
+      - tap: { target: start, hold: 150ms }
+      - wait: 200ms
+      - assert_console: "starting acquisition"
+      - screenshot: build/ui-started.png
+```
+
+```sh
+rp2350sim -boards my-board.yaml -board my-node -fw build/app.elf \
+  -seconds 5 -scenario start-and-check
+```
+
+`-do` adds one-off actions with the same syntax (useful while iterating), and
+`-list-scenarios` prints the names. A failed assertion or an unfinished script
+exits 6, so the CI job fails without parsing logs. The same scenario runs in the
+UI with `--scenario`, and the LCD tab's **Record** button writes one for you.
+
 <a id="scenarios"></a>
 
-## 3. Stage 3 — scenarios with YAML anchors
+## 3. Stage 3 — board variants with YAML anchors
 
-The board file is now the source of truth. A scenario is the same board with
-one device changed: a healthy battery, a low battery, a gauge that is absent.
-YAML anchors and merge keys (`<<`) let one base board feed several variants.
+The board file is now the source of truth. A variant is the same board with one
+device changed: a healthy battery, a low battery, a gauge that is absent. YAML
+anchors and merge keys (`<<`) let one base board feed several variants. (The
+`scenarios:` key inside a board is a different thing: a scripted run of touch
+and input steps.)
 The parser is `gopkg.in/yaml.v3`, so both are native.
 
 ```yaml

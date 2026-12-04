@@ -63,6 +63,17 @@ boards:
       - { kind: switch, id: sw1, label: SW 1, pin: 14, initial: false }
       - { kind: encoder, id: enc1, label: ENC 1, pin_a: 12, pin_b: 13 }
       - { kind: adc, id: pot1, label: POT 1, pin: 26, volts: 1.65, step: 0.05 }
+    scenarios:
+      - name: demo
+        description: Press BTN 1, close SW 1, turn the encoder two steps and move the pot
+        steps:
+          - wait_console: "inputs:"
+          - button: { id: btn1, hold: 120ms }
+          - switch: { id: sw1, on: true }
+          - encoder: { id: enc1, steps: 2, interval: 20ms }
+          - adc: { id: pot1, volts: 2.5 }
+          - wait: 200ms
+          - assert_console: "enc=2"
 
   - id: pico2-can
     name: RP2350 + MCP2515 CAN
@@ -237,6 +248,25 @@ boards:
       width: 240
       height: 320
       rotation: 90
+      targets:
+        - { id: centre, label: Centre, x: 140, y: 100, w: 40, h: 40 }
+        - { id: top_left, label: Top-left, x: 16, y: 16, w: 32, h: 32 }
+        - { id: bottom_right, label: Bottom-right, x: 272, y: 192, w: 32, h: 32 }
+    scenarios:
+      - name: tap-centre
+        description: Wait for the touch demo, tap the centre target and check its report
+        steps:
+          - wait_console: "touchlcd lcd ready"
+          - tap: { target: centre, hold: 150ms }
+          - wait: 100ms
+          - assert_console: "touchlcd touch"
+      - name: swipe
+        description: Draw a horizontal swipe across the panel
+        steps:
+          - wait_console: "touchlcd lcd ready"
+          - swipe: { from: "260,120", to: "60,120", duration: 200ms, gesture: right }
+          - wait: 100ms
+          - assert_console: "touchlcd touch"
     imu:
       bus: 0
       addr: 0x6b

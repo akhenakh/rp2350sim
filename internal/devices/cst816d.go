@@ -100,6 +100,12 @@ func (d *CST816D) syncReset() bool {
 	if d.inReset() {
 		if !d.resetting {
 			d.resetting = true
+			// A finger that is already down is still there after the
+			// controller resets: remember it so the release edge re-reports it.
+			if d.pressed {
+				d.wantValid = true
+				d.wantX, d.wantY, d.wantPressed = d.x, d.y, true
+			}
 			d.reset()
 		}
 		d.driveINT(false)

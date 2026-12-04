@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/devices/cyw43439"
 	"github.com/akhenakh/rp2350sim/internal/otpfile"
@@ -54,6 +55,9 @@ type BoardDef struct {
 	Audio       *AudioDevice       `yaml:"audio"`
 	MIDI        *MIDIDevice        `yaml:"midi"`
 	OTP         *OTPDevice         `yaml:"otp"`
+	// Scenarios are named scripted touch/input runs. They run from the CLI
+	// with -scenario NAME or from the UI's LCD tab.
+	Scenarios []automation.Scenario `yaml:"scenarios"`
 	// Package selects the RP2350 variant: qfn60 (RP2350A, 30 GPIOs) or
 	// qfn80 (RP2350B, 48 GPIOs).
 	Package string `yaml:"package"`
@@ -343,6 +347,27 @@ type TouchDevice struct {
 	Width    int  `yaml:"width"`
 	Height   int  `yaml:"height"`
 	Rotation int  `yaml:"rotation"`
+	// Targets are named rectangles in logical display coordinates, so a
+	// scenario taps "e2" instead of hard-coded panel pixels.
+	Targets []automation.Target `yaml:"targets"`
+}
+
+// TouchGeometry maps the logical display frame to the controller's native
+// frame. Display coordinates are the post-rotation lcd width/height.
+func (b *BoardDef) TouchGeometry() automation.Geometry {
+	g := automation.Geometry{}
+	if b.LCD != nil {
+		g.DisplayW, g.DisplayH = b.LCD.Width, b.LCD.Height
+		g.Rotation = b.LCD.Rotation
+	}
+	if b.Touch != nil {
+		g.PanelW, g.PanelH = b.Touch.Width, b.Touch.Height
+		if b.LCD == nil {
+			g.DisplayW, g.DisplayH = b.Touch.Width, b.Touch.Height
+			g.Rotation = b.Touch.Rotation
+		}
+	}
+	return g
 }
 
 // RSTPin returns the shared reset GPIO, or -1 when it is not wired.
@@ -1444,8 +1469,75 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			}
 			b.Inputs = append(b.Inputs, InputDef{Kind: "bootsel", ID: "bootsel", Label: "BOOTSEL"})
 		}
+		if err := prepareAutomation(b); err != nil {
+			return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
+		}
 	}
 	return file.Boards, nil
+}
+
+// prepareAutomation validates touch targets and compiles every scenario.
+// Compiling here means -check-boards and the UI editor catch a bad target or
+// input reference at load time, not in the middle of a run.
+func prepareAutomation(b *BoardDef) error {
+	if b.Touch == nil && len(b.Scenarios) == 0 {
+		return nil
+	}
+	geom := b.TouchGeometry()
+	var targets []automation.Target
+	if b.Touch != nil {
+		targets = b.Touch.Targets
+		seen := map[string]bool{}
+		for i := range targets {
+			t := &targets[i]
+			if t.ID == "" {
+				return fmt.Errorf("touch target %d has no id", i+1)
+			}
+			if seen[t.ID] {
+				return fmt.Errorf("duplicate touch target %q", t.ID)
+			}
+			seen[t.ID] = true
+			if t.Label == "" {
+				t.Label = t.ID
+			}
+			if geom.Valid() {
+				if t.W <= 0 || t.H <= 0 {
+					return fmt.Errorf("touch target %q needs a positive width and height", t.ID)
+				}
+				if t.X < 0 || t.Y < 0 || t.X+t.W > geom.DisplayW || t.Y+t.H > geom.DisplayH {
+					return fmt.Errorf("touch target %q %d,%d %dx%d is outside the %dx%d display",
+						t.ID, t.X, t.Y, t.W, t.H, geom.DisplayW, geom.DisplayH)
+				}
+			}
+		}
+	}
+	if len(b.Scenarios) == 0 {
+		return nil
+	}
+	inputs := make(map[string]string, len(b.Inputs))
+	for i := range b.Inputs {
+		inputs[b.Inputs[i].ID] = b.Inputs[i].Kind
+	}
+	names := map[string]bool{}
+	for i := range b.Scenarios {
+		sc := &b.Scenarios[i]
+		if sc.Name == "" {
+			return fmt.Errorf("scenario %d has no name", i+1)
+		}
+		if names[sc.Name] {
+			return fmt.Errorf("duplicate scenario %q", sc.Name)
+		}
+		names[sc.Name] = true
+		if len(sc.Steps) == 0 {
+			return fmt.Errorf("scenario %q has no steps", sc.Name)
+		}
+		steps, err := automation.Compile(sc.Steps, targets, geom, inputs)
+		if err != nil {
+			return fmt.Errorf("scenario %q: %w", sc.Name, err)
+		}
+		sc.Steps = steps
+	}
+	return nil
 }
 
 // prepareOTP resolves the seed and persistence paths and validates the rows

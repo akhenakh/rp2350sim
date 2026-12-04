@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/otpfile"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
@@ -69,6 +70,7 @@ var (
 	pendingTouch       bool
 	pendingTouchX      int
 	pendingTouchY      int
+	doArgs             []string
 
 	watchEnabled  bool
 	flashMode     bool
@@ -538,6 +540,38 @@ func findBoard(id string) *BoardDef {
 	return nil
 }
 
+// printScenarioList prints the scripted scenarios defined in boards.yaml.
+func printScenarioList(id string) {
+	found := false
+	printed := false
+	for i := range boards {
+		b := &boards[i]
+		if id != "" && b.ID != id {
+			continue
+		}
+		found = true
+		for _, sc := range b.Scenarios {
+			printed = true
+			desc := sc.Description
+			if desc == "" {
+				desc = fmt.Sprintf("%d steps", len(sc.Steps))
+			}
+			fmt.Printf("%-18s %-16s %s\n", b.ID, sc.Name, desc)
+		}
+	}
+	if !found {
+		fmt.Fprintf(os.Stderr, "unknown board %q\n", id)
+		return
+	}
+	if !printed {
+		if id != "" {
+			fmt.Printf("%s: no scenarios\n", id)
+		} else {
+			fmt.Println("no scenarios defined")
+		}
+	}
+}
+
 // touchBootCycles is how much virtual time passes before a host-injected touch
 // is delivered. The touch controller and the panel share a reset line, so a
 // touch sent while the firmware is still in its driver init would be cleared;
@@ -752,6 +786,9 @@ func boardAndPins(snap MachineState) {
 			ScrollBars()
 			boardPanel(snap)
 			inputsPanel(snap)
+			if selectedBoard != nil && (len(selectedBoard.Inputs) > 0 || selectedBoard.Touch != nil) {
+				recorderControls(snap)
+			}
 		})
 		pinsPanel(snap)
 	})
@@ -762,6 +799,11 @@ func boardAndPins(snap MachineState) {
 // drag accumulation and the value buffer ProcessSlider mutates.
 type inputView struct {
 	volts float32
+	// recorded and recordedSet track the last ADC value captured by the UI
+	// recorder so a slider releases exactly one adc step.
+	recorded    float32
+	recordedSet bool
+	wasActive   bool
 }
 
 var inputViews = map[string]*inputView{}
@@ -833,10 +875,12 @@ func inputMomentary(in InputDef, snap MachineState) {
 		if state.Active && !*pressed {
 			*pressed = true
 			emu.SetInput(in.ID, InputValue{On: true})
+			recordInput(automation.Step{Kind: automation.KindPress, Input: in.ID})
 			RequestNextFrame()
 		} else if !state.Active && *pressed {
 			*pressed = false
 			emu.SetInput(in.ID, InputValue{On: false})
+			recordInput(automation.Step{Kind: automation.KindRelease, Input: in.ID})
 			RequestNextFrame()
 		}
 		on := st.On || state.Active
@@ -869,6 +913,7 @@ func inputBootsel(in InputDef, snap MachineState) {
 			st := ProcessToggleEvents(&held, false)
 			if st.Clicked {
 				emu.SetBootsel(held)
+				recordInput(automation.Step{Kind: automation.KindBootsel, Input: "bootsel", On: held})
 				RequestNextFrame()
 			}
 			if st.Hovered {
@@ -926,6 +971,7 @@ func inputSwitch(in InputDef, snap MachineState) {
 		st := ProcessToggleEvents(&on, false)
 		if st.Clicked {
 			emu.SetInput(in.ID, InputValue{On: on})
+			recordInput(automation.Step{Kind: automation.KindSwitch, Input: in.ID, On: on})
 			RequestNextFrame()
 		}
 		if st.Hovered {
@@ -976,6 +1022,7 @@ func inputADC(in InputDef, snap MachineState) {
 	st := snapInput(snap, in.ID)
 	iv := inputViewFor(in.ID, st)
 	v := iv.volts
+	sliderActive := false
 	Container(Attrs(Gap(2), Pad(3), Corners(4), Background(220, 10, 20, 1),
 		BorderWidth(1), BorderColor(220, 8, 30, 1)), func() {
 		Container(Attrs(Row, CrossMid, Gap(6)), func() {
@@ -991,6 +1038,7 @@ func inputADC(in InputDef, snap MachineState) {
 				Min: float32(in.Min), Max: float32(in.Max),
 				Step: float32(in.Step), Width: 220, HandleInset: 7,
 			})
+			sliderActive = sl.Active
 			Container(Attrs(Float(0, 6), FixSize(sl.Width, 6), Corners(3),
 				Background(220, 8, 28, 1)), func() {})
 			Container(Attrs(Float(0, 6), FixSize(max(sl.T*sl.Width, 2), 6), Corners(3),
@@ -1003,6 +1051,21 @@ func inputADC(in InputDef, snap MachineState) {
 	if math.Abs(float64(v-st.Volts)) > 1e-4 {
 		emu.SetInput(in.ID, InputValue{Volts: v})
 		RequestNextFrame()
+	}
+	// Record one adc step when the drag ends, so a slow slider sweep does not
+	// become hundreds of frames in the script.
+	switch {
+	case !recorder.on:
+		iv.wasActive = false
+		iv.recordedSet = false
+	case sliderActive:
+		iv.wasActive = true
+	case iv.wasActive:
+		iv.wasActive = false
+		if !iv.recordedSet || math.Abs(float64(v-iv.recorded)) > 1e-3 {
+			recordInput(automation.Step{Kind: automation.KindADC, Input: in.ID, Volts: float64(v)})
+			iv.recorded, iv.recordedSet = v, true
+		}
 	}
 }
 
@@ -1062,6 +1125,10 @@ func inputEncoder(in InputDef, snap MachineState) {
 	})
 	if delta != 0 {
 		emu.StepEncoder(in.ID, delta)
+		recordInput(automation.Step{
+			Kind: automation.KindEncoder, Input: in.ID,
+			Steps: delta, Interval: 20 * time.Millisecond,
+		})
 		RequestNextFrame()
 	}
 }
@@ -1380,45 +1447,71 @@ func lcdPanel(snap MachineState) {
 					d.Width, d.Height, d.SPI, d.CS, d.DC, d.RST), FontSize(12))
 			}
 			Filler(1)
-			if snap.LCD == nil {
+			if line := hoverLine(); line != "" {
+				Label(line, Fonts(Monospace...), FontSize(11), TextColor(140, 50, 70, 1))
+			} else if snap.LCD == nil {
 				Label("no frame yet", FontSize(12))
 			}
 		})
-		Container(Attrs(Grow(1), Expand, Center), func() {
-			size := lcdViewSize(snap)
-			Container(Attrs(FixSizeVec(size), Corners(6), Clip, Background(0, 0, 0, 1),
-				BorderWidth(1), BorderColor(220, 8, 30, 1)), func() {
-				st := ProcessButtonEvents(false)
-				if snap.LCD != nil {
-					id := UseImage("lcd", snap.LCD)
-					ImageViewAt(id, size)
-				} else {
-					Container(Attrs(FixSizeVec(size), Center), func() {
-						Label("LCD idle", FontSize(14), TextColor(220, 5, 55, 1))
-					})
-				}
-				// A press or drag on the panel is a finger on the capacitive
-				// controller. The image is in driver order; convert back to
-				// the panel's native coordinates.
-				if snap.LCD != nil && snap.Touch != nil {
-					down := Use[bool]("lcd-touch-down")
-					if st.Active {
-						b := snap.LCD.Bounds()
-						lx := clampFloat(st.Local[0]/size[0], 0, 1)
-						ly := clampFloat(st.Local[1]/size[1], 0, 1)
-						nx, ny := touchPoint(selectedBoard, lx, ly, b.Dx(), b.Dy())
-						emu.SetTouch(nx, ny, true)
-						*down = true
-						RequestNextFrame()
-					} else if *down {
-						emu.SetTouch(0, 0, false)
-						*down = false
+		Container(Attrs(Grow(1), Expand, Gap(6)), func() {
+			Container(Attrs(Grow(1), Expand, Center), func() {
+				size := lcdViewSize(snap)
+				Container(Attrs(FixSizeVec(size), Corners(6), Clip, Background(0, 0, 0, 1),
+					BorderWidth(1), BorderColor(220, 8, 30, 1)), func() {
+					st := ProcessButtonEvents(false)
+					img := snap.LCD
+					if img != nil && (lcdShowTargets || (snap.Touch != nil && snap.Touch.Pressed)) {
+						img = lcdOverlay(img, snap)
 					}
+					if img != nil {
+						id := UseImage("lcd", img)
+						ImageViewAt(id, size)
+					} else {
+						Container(Attrs(FixSizeVec(size), Center), func() {
+							Label("LCD idle", FontSize(14), TextColor(220, 5, 55, 1))
+						})
+					}
+					recordTouchPoint(st, size, snap)
+					// A press or drag on the panel is a finger on the capacitive
+					// controller. The image is in driver order; convert back to
+					// the panel's native coordinates.
+					if snap.LCD != nil && snap.Touch != nil {
+						down := Use[bool]("lcd-touch-down")
+						pos := Use[lcdTouchPos]("lcd-touch-pos")
+						if st.Active {
+							b := snap.LCD.Bounds()
+							lx := clampFloat(st.Local[0]/size[0], 0, 1)
+							ly := clampFloat(st.Local[1]/size[1], 0, 1)
+							nx, ny := touchPoint(selectedBoard, lx, ly, b.Dx(), b.Dy())
+							emu.SetTouch(nx, ny, true)
+							dx, dy := displayPixel(st.Local, size, b.Dx(), b.Dy())
+							if !*down && recorder.on {
+								recorder.touchStart(dx, dy)
+							}
+							if recorder.on {
+								recorder.touchMove(dx, dy)
+							}
+							pos.x, pos.y = dx, dy
+							*down = true
+							RequestNextFrame()
+						} else if *down {
+							emu.SetTouch(0, 0, false)
+							*down = false
+							if recorder.on {
+								recorder.touchEnd(pos.x, pos.y)
+							}
+						}
+					}
+				})
+				if snap.Touch != nil {
+					Label("Click or drag the panel to inject touch", FontSize(12),
+						TextColor(220, 6, 70, 1))
 				}
 			})
-			if snap.Touch != nil {
-				Label("Click or drag the panel to inject touch", FontSize(12),
-					TextColor(220, 6, 70, 1))
+			if snap.Touch != nil || (selectedBoard != nil && len(selectedBoard.Inputs) > 0) {
+				Container(Attrs(Center), func() {
+					touchTools(snap)
+				})
 			}
 		})
 	})
@@ -3876,6 +3969,13 @@ func main() {
 	flag.Var(busAnswerFlags(busAnswers), "bus-answer", "queue Bus Pirate answers for a bridge: i2c=TOKENS or spi=TOKENS (repeatable)")
 	touchAt := flag.String("touch", "", "inject a held touch at native panel coordinates: x,y")
 	touchDemoFlag := flag.Bool("touch-demo", false, "move a synthetic touch around the panel while the UI runs")
+	flag.Func("do", "run one scripted action (tap:e2, swipe:..., wait:100ms; repeatable)", func(v string) error {
+		doArgs = append(doArgs, v)
+		return nil
+	})
+	scenarioFlag := flag.String("scenario", "", "run a named scenario from boards.yaml at startup")
+	listScenariosFlag := flag.Bool("list-scenarios", false, "list scripted scenarios and exit")
+	lcdTargetsFlag := flag.Bool("lcd-targets", false, "draw the board's named touch targets on the LCD")
 	listBoards := flag.Bool("list-boards", false, "list board definitions and exit")
 	newBoard := flag.Bool("new-board", false, "open the board editor with a new template at startup")
 	editBoard := flag.String("edit-board", "", "open the board editor for this board id at startup")
@@ -3923,6 +4023,10 @@ func main() {
 		for _, b := range boards {
 			fmt.Printf("%-14s %-28s %s\n", b.ID, b.Name, strings.Join(boardBadges(&b), " · "))
 		}
+		return
+	}
+	if *listScenariosFlag {
+		printScenarioList(*boardID)
 		return
 	}
 	if *newBoard {
@@ -4043,6 +4147,7 @@ func main() {
 		pendingTouch, pendingTouchX, pendingTouchY = true, x, y
 	}
 	touchDemo = *touchDemoFlag
+	lcdShowTargets = *lcdTargetsFlag
 	setTab(*tabName)
 	// A headless warm-up runs before the first frame, so apply the capture
 	// demand now instead of waiting for RootView.
@@ -4072,9 +4177,57 @@ func main() {
 		emu.SetLogicTrigger(LogicTrigger{Kind: triggerKind, Pause: triggerPause})
 	}
 
+	if *scenarioFlag != "" || len(doArgs) > 0 {
+		if selectedBoard == nil {
+			fmt.Fprintln(os.Stderr, "--scenario/--do need --board")
+			os.Exit(2)
+		}
+		var steps []automation.Step
+		name := ""
+		if *scenarioFlag != "" {
+			sc, err := automation.FindScenario(selectedBoard.Scenarios, *scenarioFlag)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			steps = append(steps, sc.Steps...)
+			name = sc.Name
+		}
+		if len(doArgs) > 0 {
+			extra, err := automation.ParseDSL(doArgs)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(2)
+			}
+			steps = append(steps, extra...)
+			if name == "" {
+				name = "inline"
+			}
+		}
+		if err := emu.ScriptStart(name, steps); err != nil {
+			fmt.Fprintln(os.Stderr, "scenario:", err)
+			os.Exit(2)
+		}
+	}
+
 	if *runTo > 0 {
 		emu.SetRunning(false)
 		emu.RunFor(uint64(*runTo * 150_000_000))
+		// A headless scenario must finish and pass; a live window keeps running
+		// and reports on its own tab.
+		if *png != "" {
+			if name, st, ok := emu.ScriptState(); ok {
+				if st.Failed != "" {
+					fmt.Fprintf(os.Stderr, "scenario %s failed: %s\n", name, st.Failed)
+					os.Exit(6)
+				}
+				if !st.Done {
+					fmt.Fprintf(os.Stderr, "scenario %s incomplete: step %d/%d\n",
+						name, st.Position, st.Steps)
+					os.Exit(6)
+				}
+			}
+		}
 		// A self-update during the warm-up has already produced a new flash
 		// image; persist it before the live window starts.
 		emu.SaveFlash()

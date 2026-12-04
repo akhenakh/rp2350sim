@@ -15,6 +15,7 @@ import (
 
 	"image/color"
 
+	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/coverage"
 	"github.com/akhenakh/rp2350sim/internal/debug"
 	"github.com/akhenakh/rp2350sim/internal/deviceplugin"
@@ -265,6 +266,17 @@ type Emu struct {
 	// firmware can sample the quadrature transitions after boot.
 	encQueue     map[string]int
 	encNextCycle uint64
+	// script is the running boards.yaml scenario or recorded UI sequence. The
+	// host adapts Emu's locked internals because the runner ticks with e.mu
+	// held.
+	script      *automation.Runner
+	scriptHost  *uiScriptHost
+	scriptName  string
+	scriptGeom  automation.Geometry
+	scriptSteps []automation.Step
+	// quick runs one-shot taps/swipes from the LCD chips without disturbing
+	// the main scenario's progress.
+	quick *automation.Runner
 
 	ws      *devices.WS2812B
 	touch   *devices.CST816D
@@ -464,6 +476,7 @@ func (e *Emu) SetOTPOverride(rows []otpfile.SeedRow, source string) {
 func (e *Emu) SetBoard(b *BoardDef) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.clearScriptLocked()
 	// Delivers queued Note-Off/All-Notes-Off messages to the old transport
 	// before resetChip drops its endpoints.
 	e.flushMIDILocked()
@@ -600,16 +613,21 @@ func (e *Emu) inputDefLocked(id string) *InputDef {
 func (e *Emu) SetInput(id string, v InputValue) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.setInputLocked(id, v)
+}
+
+// setInputLocked is SetInput for callers that already hold e.mu.
+func (e *Emu) setInputLocked(id string, v InputValue) bool {
 	in := e.inputDefLocked(id)
 	if in == nil {
-		return
+		return false
 	}
 	switch in.Kind {
 	case "adc":
 		v.Volts = min(max(v.Volts, float32(in.Min)), float32(in.Max))
 		v.On, v.Phase = false, 0
 	case "encoder":
-		return
+		return false
 	case "bootsel":
 		e.bootselHeld = v.On
 	default:
@@ -617,6 +635,7 @@ func (e *Emu) SetInput(id string, v InputValue) {
 	}
 	e.inputs[id] = v
 	e.applyInputsLocked()
+	return true
 }
 
 // StepEncoder advances a rotary encoder by one quadrature phase (+1 clockwise,
@@ -1729,11 +1748,17 @@ func (e *Emu) resetChip() {
 		e.console = append(e.console, b...)
 		e.consolePos += int64(len(b))
 		trimConsole()
+		if e.script != nil {
+			e.script.FeedConsole(b)
+		}
 	}
 	appendConsoleByte := func(b byte) {
 		e.console = append(e.console, b)
 		e.consolePos++
 		trimConsole()
+		if e.script != nil {
+			e.script.FeedConsole([]byte{b})
+		}
 	}
 	c.OnUART0 = func(b byte) {
 		appendConsoleByte(b)
@@ -1792,6 +1817,9 @@ func (e *Emu) resetChip() {
 	// Start the trigger scan at the new ring's baseline. Without this the
 	// first chunk after Reset() arms on its last sample and is never scanned.
 	e.armScopeScanLocked()
+	// A chip reset restarts the virtual clock at zero; replay the scenario so
+	// Reset from the toolbar (or a reload) starts it from the first step.
+	e.restartScriptLocked()
 }
 
 // PluginInfo is the UI view of one loaded Lua/WASM device model.
@@ -2954,6 +2982,7 @@ func (e *Emu) RunFor(cycles uint64) {
 		n := min(uint64(chunk), cycles)
 		e.chip.Run(n)
 		e.advanceScheduledInputsLocked()
+		e.advanceScriptLocked()
 		e.flushMIDILocked()
 		e.flushUSBInputLocked()
 		e.flushHIDLocked()
@@ -3036,6 +3065,7 @@ func (e *Emu) loop() {
 		if running {
 			done := e.chip.Run(chunk)
 			e.advanceScheduledInputsLocked()
+			e.advanceScriptLocked()
 			e.flushMIDILocked()
 			e.flushUSBInputLocked()
 			e.flushHIDLocked()
@@ -3536,6 +3566,14 @@ func (e *Emu) SendInput(data []byte) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.sendInputLocked(data)
+}
+
+// sendInputLocked is SendInput for callers that already hold e.mu.
+func (e *Emu) sendInputLocked(data []byte) {
+	if len(data) == 0 {
+		return
+	}
 	const maxQueued = 64 * 1024
 	if len(data) > maxQueued {
 		data = data[len(data)-maxQueued:]

@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/coverage"
 	"github.com/akhenakh/rp2350sim/internal/debug"
 	"github.com/akhenakh/rp2350sim/internal/deviceplugin"
@@ -329,10 +330,14 @@ func main() {
 		showVer      = flag.Bool("version", false, "print the version and exit")
 	)
 	var expectFlag stringList
+	var doFlag stringList
 	var i2cTCPFlag, spiTCPFlag stringList
 	var i2cPresetFlag, spiPresetFlag stringList
 	var i2cPluginFlag, spiPluginFlag, uartPluginFlag stringList
 	flag.Var(&expectFlag, "expect", "fail unless this console output appears (repeatable)")
+	flag.Var(&doFlag, "do", "run one scripted action, e.g. tap:e2 or swipe:240,120->40,120 (repeatable)")
+	scenarioName := flag.String("scenario", "", "run a named scenario from boards.yaml")
+	listScenarios := flag.Bool("list-scenarios", false, "list scripted scenarios and exit")
 	flag.Var(&i2cTCPFlag, "i2c-tcp", "I2C target over TCP: bus:addr[,addr][@listen|=connect] (repeatable)")
 	flag.Var(&spiTCPFlag, "spi-tcp", "SPI device over TCP: bus:cs[@listen|=connect] (repeatable)")
 	flag.Var(&i2cPresetFlag, "i2c-preset", "built-in I2C device: bus:name[@addr] (repeatable)")
@@ -417,6 +422,10 @@ func main() {
 	}
 	if *listBoards {
 		printBoards(*boardsPath)
+		return
+	}
+	if *listScenarios {
+		printScenarios(*boardsPath, *boardName)
 		return
 	}
 	if *snapshotAt < 0 {
@@ -1422,9 +1431,23 @@ func main() {
 				slog.String("addr", fmt.Sprintf("%02x", addr)), slog.String("data", fmt.Sprintf("%02x", data)), slog.Bool("ack", ack))
 		}
 	}
-	c.OnUART0 = func(b byte) { expects.console([]byte{b}) }
-	c.OnUART1 = func(b byte) { expects.console([]byte{b}) }
-	c.SetUSBCDC(expects.console)
+	// scriptRunner is installed after the console queues exist; the taps must
+	// feed it from the start so wait_console can match early banner output.
+	var scriptRunner *automation.Runner
+	consoleByte := func(b byte) {
+		expects.console([]byte{b})
+		if scriptRunner != nil {
+			scriptRunner.FeedConsole([]byte{b})
+		}
+	}
+	c.OnUART0 = func(b byte) { consoleByte(b) }
+	c.OnUART1 = func(b byte) { consoleByte(b) }
+	c.SetUSBCDC(func(b []byte) {
+		expects.console(b)
+		if scriptRunner != nil {
+			scriptRunner.FeedConsole(b)
+		}
+	})
 
 	if *touchStr != "" {
 		if touch == nil {
@@ -1792,6 +1815,48 @@ func main() {
 		flushUSBLocked()
 	}
 
+	// Scripted interactions: a named boards.yaml scenario plus repeatable -do
+	// actions. The runner ticks on a 1 ms virtual grid; the hook is only
+	// registered when requested, so a normal run keeps its idle fast-forward.
+	scriptName := ""
+	if len(doFlag) > 0 || *scenarioName != "" {
+		var controls *boardControls
+		var geom automation.Geometry
+		var inputs map[string]string
+		switch {
+		case boardMode:
+			controls = newBoardControls(c, boardDef, *bootsel)
+			geom = boardDef.TouchGeometry()
+			inputs = inputKinds(boardDef)
+		case touch != nil:
+			geom = automation.Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90}
+		}
+		steps, name, err := compileScript(boardDef, *scenarioName, doFlag, geom, inputs)
+		if err != nil {
+			log.Error("scenario", slog.Any("err", err))
+			exit(2)
+		}
+		if len(steps) > 0 {
+			host := &cliScriptHost{
+				chip: c, lcd: lcd, touch: touch, controls: controls,
+				console: func(data []byte) {
+					c.SendUART(0, data)
+					usbPending = append(usbPending, data...)
+					if len(usbPending) > 8192 {
+						usbPending = append([]byte(nil), usbPending[len(usbPending)-4096:]...)
+					}
+				},
+				logf: func(line string) {
+					log.Info("script", slog.String("name", name), slog.String("line", line))
+				},
+			}
+			scriptRunner = automation.New(host, geom, steps)
+			scriptName = name
+			c.AddPeriodicHook(automation.CyclesPerMillisecond, scriptRunner.Tick)
+			log.Info("scenario started", slog.String("name", name), slog.Int("steps", len(steps)))
+		}
+	}
+
 	var stdinMu sync.Mutex
 	var stdinBuf []byte
 	if *stdinFlag {
@@ -2122,6 +2187,15 @@ func main() {
 	wall := time.Since(start)
 	halted := c.CPU0.Halted || c.CPU1.Halted || c.Halted
 	missing := expects.missing()
+	scriptFailed := ""
+	scriptDone := true
+	scriptPos, scriptSteps := 0, 0
+	if scriptRunner != nil {
+		st := scriptRunner.State()
+		scriptPos, scriptSteps = st.Position, st.Steps
+		scriptFailed = st.Failed
+		scriptDone = st.Done
+	}
 
 	exitCode := 0
 	switch {
@@ -2129,8 +2203,28 @@ func main() {
 		exitCode = 5
 	case len(missing) > 0:
 		exitCode = 4
+	case scriptFailed != "":
+		exitCode = 6
+	case scriptRunner != nil && !scriptDone:
+		exitCode = 6
 	case halted && !*allowHalt:
 		exitCode = 3
+	}
+	if scriptFailed != "" {
+		log.Error("scenario failed",
+			slog.String("name", scriptName),
+			slog.String("detail", scriptFailed),
+			slog.Int("step", scriptPos),
+			slog.Int("steps", scriptSteps))
+	} else if scriptRunner != nil && !scriptDone {
+		log.Error("scenario incomplete",
+			slog.String("name", scriptName),
+			slog.Int("step", scriptPos),
+			slog.Int("steps", scriptSteps))
+	} else if scriptRunner != nil && !*quiet {
+		log.Info("scenario complete",
+			slog.String("name", scriptName),
+			slog.Int("steps", scriptSteps))
 	}
 	if timedOut {
 		log.Error("wall timeout", slog.Duration("after", *wallLimit))
@@ -2301,6 +2395,11 @@ func main() {
 			Core1Launches  uint64                `json:"core1_launches"`
 			ExpectMatched  bool                  `json:"expectations_matched"`
 			ExpectMissing  []string              `json:"missing_expectations,omitempty"`
+			Scenario       string                `json:"scenario,omitempty"`
+			ScenarioSteps  int                   `json:"scenario_steps,omitempty"`
+			ScenarioStep   int                   `json:"scenario_position,omitempty"`
+			ScenarioDone   bool                  `json:"scenario_done,omitempty"`
+			ScenarioFailed string                `json:"scenario_failed,omitempty"`
 			TimedOut       bool                  `json:"wall_timed_out"`
 			ExitCode       int                   `json:"exit_code"`
 			Network        []devices.NetworkInfo `json:"network,omitempty"`
@@ -2328,6 +2427,11 @@ func main() {
 			Core1Launches:  c.Core1Launches(),
 			ExpectMatched:  len(missing) == 0 && len(expects.wants) > 0,
 			ExpectMissing:  missing,
+			Scenario:       scriptName,
+			ScenarioSteps:  scriptSteps,
+			ScenarioStep:   scriptPos,
+			ScenarioDone:   scriptDone && scriptRunner != nil,
+			ScenarioFailed: scriptFailed,
 			TimedOut:       timedOut,
 			ExitCode:       exitCode,
 			Network:        netLog.infos(w5500, w6300, ch9120, cyw),
