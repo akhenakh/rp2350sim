@@ -7,6 +7,13 @@ vars:
   EMU: '{{.BUILD}}/rp2350sim'
   BLINKY: '{{.BUILD}}/blinky.elf'
 
+env:
+  # The root go.work is a developer convenience for `go run ./cmd/simui`.
+  # Task targets run inside individual modules (the drivers and the firmware
+  # examples) that are not members of that workspace. Keep each module's own
+  # go.mod so `go vet ./...` and TinyGo builds stay valid there.
+  GOWORK: "off"
+
 tasks:
   default:
     desc: Build the emulator and the blinky firmware

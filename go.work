@@ -1,6 +1,8 @@
 // The desktop UI is its own module so GUI dependencies never enter the root
 // build. This workspace joins the two modules, keeping `go run ./cmd/simui`
-// and `go build ./cmd/simui` working from the repository root.
+// and `go build ./cmd/simui` working from the repository root. Taskfile
+// targets set GOWORK=off so the standalone driver and firmware modules keep
+// building against their own go.mod.
 go 1.27.3
 
 use (
