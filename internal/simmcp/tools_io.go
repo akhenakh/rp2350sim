@@ -295,25 +295,74 @@ func (c *Controller) readGPIO(ctx context.Context, req mcp.CallToolRequest) (*mc
 	return jsonText(paginateForward(all, getLimit(req), getOffset(req)))
 }
 
+type traceLine struct {
+	Cycle uint64 `json:"cycle"`
+	Port  int    `json:"port,omitempty"`
+	Kind  string `json:"kind,omitempty"`
+	Text  string `json:"text,omitempty"`
+	PC    uint32 `json:"pc,omitempty"`
+}
+
 func (c *Controller) readTraces(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	port := req.GetInt("port", -1)
 	ev := c.Mach.TraceEvents()
-	type line struct {
+	if req.GetBool("clear", false) {
+		c.Mach.ClearTrace()
+	}
+	if req.GetBool("grouped", true) {
+		return jsonText(paginateRecent(traceLines(ev, port), getLimit(req), getOffset(req)))
+	}
+	type event struct {
 		Cycle uint64 `json:"cycle"`
 		Port  int    `json:"port"`
 		Value uint32 `json:"value"`
+		Kind  string `json:"kind,omitempty"`
+		Text  string `json:"text,omitempty"`
+		PC    uint32 `json:"pc,omitempty"`
 	}
-	all := make([]line, 0, len(ev))
+	all := make([]event, 0, len(ev))
 	for _, e := range ev {
 		if port >= 0 && e.Port != port {
 			continue
 		}
-		all = append(all, line{Cycle: e.Cycle, Port: e.Port, Value: e.Data})
-	}
-	if req.GetBool("clear", false) {
-		c.Mach.ClearTrace()
+		all = append(all, event{Cycle: e.Cycle, Port: e.Port, Value: e.Data,
+			Kind: e.Kind, Text: e.Text, PC: e.PC})
 	}
 	return jsonText(paginateRecent(all, getLimit(req), getOffset(req)))
+}
+
+// traceLines groups ITM character writes into lines, matching the Trace tab.
+// Non-ITM events flush the current line and stand alone.
+func traceLines(ev []rp2350.TraceEvent, port int) []traceLine {
+	var out []traceLine
+	var cur *traceLine
+	flush := func() {
+		if cur != nil && (cur.Text != "" || cur.Kind != "") {
+			out = append(out, *cur)
+		}
+		cur = nil
+	}
+	for _, e := range ev {
+		if port >= 0 && e.Port != port {
+			continue
+		}
+		if e.Kind == "itm" {
+			if cur == nil {
+				cur = &traceLine{Cycle: e.Cycle, Port: e.Port}
+			}
+			cur.Text += e.Text
+			if strings.HasSuffix(cur.Text, "\n") {
+				cur.Text = strings.TrimRight(cur.Text, "\r\n")
+				flush()
+			}
+			continue
+		}
+		flush()
+		out = append(out, traceLine{Cycle: e.Cycle, Port: e.Port, Kind: e.Kind,
+			Text: e.Text, PC: e.PC})
+	}
+	flush()
+	return out
 }
 
 func (c *Controller) readUnhandled(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

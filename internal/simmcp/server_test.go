@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/board"
+	"github.com/akhenakh/rp2350sim/internal/rp2350"
 	"github.com/akhenakh/rp2350sim/internal/sim"
 
 	"github.com/mark3labs/mcp-go/client"
@@ -287,6 +288,25 @@ func TestStartHTTPAutoIncrementsBusyPort(t *testing.T) {
 	}
 	if got <= port || got > port+HTTPPortAttempts {
 		t.Fatalf("chosen port %d is outside (%d, %d]", got, port, port+HTTPPortAttempts)
+	}
+}
+
+func TestTraceGrouping(t *testing.T) {
+	ev := []rp2350.TraceEvent{
+		{Cycle: 1, Kind: "itm", Port: 0, Text: "h"},
+		{Cycle: 2, Kind: "itm", Port: 0, Text: "i\n"},
+		{Cycle: 3, Kind: "itm", Port: 1, Text: "x\n"},
+		{Cycle: 4, Kind: "dwt", PC: 0x1000},
+	}
+	lines := traceLines(ev, -1)
+	if len(lines) != 3 {
+		t.Fatalf("lines = %+v", lines)
+	}
+	if lines[0].Text != "hi" || lines[1].Text != "x" || lines[2].Kind != "dwt" {
+		t.Fatalf("lines = %+v", lines)
+	}
+	if got := traceLines(ev, 1); len(got) != 1 || got[0].Text != "x" {
+		t.Fatalf("port filter = %+v", got)
 	}
 }
 
