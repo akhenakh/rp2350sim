@@ -8,6 +8,7 @@ import (
 func TestStackLimitRaisesUsageFault(t *testing.T) {
 	c := New()
 	c.CPU1.Parked = true
+	c.ppb[0].shcsr |= 1 << 18 // USGFAULTENA
 	// Vector table at 0x20000100; UsageFault (6) -> handler.
 	binary.LittleEndian.PutUint32(c.SRAM[0x100+4*6:], 0x20000201)
 	binary.LittleEndian.PutUint16(c.SRAM[0x200:], 0xE7FE) // b .
@@ -30,6 +31,28 @@ func TestStackLimitRaisesUsageFault(t *testing.T) {
 	}
 }
 
+func TestStackLimitEscalatesWhenDisabled(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	// UsageFault disabled, HardFault vector present.
+	binary.LittleEndian.PutUint32(c.SRAM[0x100+4*3:], 0x20000201) // HardFault
+	binary.LittleEndian.PutUint16(c.SRAM[0x200:], 0xE7FE)         // b .
+	c.CPU0.VTOR = 0x20000100
+	c.CPU0.SetStackLimits(0x20001000, c.CPU0.PSPLIM)
+	c.CPU0.MSP = 0x20001020
+	c.CPU0.R[13] = 0x20001020
+	c.CPU0.R[15] = 0x20000000
+	binary.LittleEndian.PutUint16(c.SRAM[0:], 0xB5FF)
+
+	c.Step()
+	if c.CPU0.IPSR != 3 {
+		t.Fatalf("IPSR = %d, want HardFault (3) with UsageFault disabled", c.CPU0.IPSR)
+	}
+	if c.ppb[0].hfsr&(1<<30) == 0 {
+		t.Fatalf("HFSR = %#x, want FORCED", c.ppb[0].hfsr)
+	}
+}
+
 func TestStackLimitHFNMIgnore(t *testing.T) {
 	c := New()
 	c.core = 0
@@ -48,6 +71,7 @@ func TestStackLimitHFNMIgnore(t *testing.T) {
 func TestStackLimitMSRExempt(t *testing.T) {
 	c := New()
 	c.CPU1.Parked = true
+	c.ppb[0].shcsr |= 1 << 18                                     // USGFAULTENA
 	binary.LittleEndian.PutUint32(c.SRAM[0x100+4*6:], 0x20000201) // UsageFault
 	binary.LittleEndian.PutUint16(c.SRAM[0x200:], 0xE7FE)         // b .
 	c.CPU0.VTOR = 0x20000100
@@ -74,6 +98,7 @@ func TestStackLimitMSRExempt(t *testing.T) {
 func TestStackLimitExceptionEntry(t *testing.T) {
 	c := New()
 	c.CPU1.Parked = true
+	c.ppb[0].shcsr |= 1 << 18                                      // USGFAULTENA
 	binary.LittleEndian.PutUint32(c.SRAM[0x100+4*6:], 0x20000201)  // UsageFault
 	binary.LittleEndian.PutUint16(c.SRAM[0x200:], 0xE7FE)          // handler
 	binary.LittleEndian.PutUint32(c.SRAM[0x100+4*15:], 0x20000301) // SysTick

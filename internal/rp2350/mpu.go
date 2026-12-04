@@ -203,6 +203,11 @@ func (c *Chip) raisePendingMPU(cpu *m33.CPU) {
 	c.inMPUFault = true
 	cpu.R[15] = c.execPC
 	if !cpu.Interrupts.CanTakeSync(cpu, 4) {
+		// A disabled or preempted MemManage escalates to HardFault and marks
+		// HFSR.FORCED.
+		if n := c.ppbForCore(); n != nil {
+			n.hfsr |= 1 << 30
+		}
 		if cpu.IPSR == 3 { // already in HardFault: lockup
 			cpu.Halt("MPU fault escalated to lockup")
 		} else {

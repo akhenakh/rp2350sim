@@ -22,6 +22,9 @@ func (c *Chip) stackLimitFault(cpu *m33.CPU) bool {
 		return true
 	}
 	if cpu.Interrupts == nil || !cpu.Interrupts.CanTakeSync(cpu, 6) {
+		// A disabled or preempted UsageFault escalates to HardFault and marks
+		// HFSR.FORCED.
+		n.hfsr |= 1 << 30
 		if cpu.IPSR == 3 {
 			cpu.Halt("stack limit fault escalated to lockup")
 		} else {

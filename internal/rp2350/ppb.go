@@ -420,8 +420,23 @@ func (n *NVIC) ReturnException(exc uint32) {
 }
 
 // CanTakeSync reports whether the synchronous exception exc may be taken at
-// cpu's effective priority.
+// cpu's effective priority. The configurable faults are only taken when their
+// SHCSR enable bit is set; otherwise they escalate to HardFault.
 func (n *NVIC) CanTakeSync(cpu *m33.CPU, exc uint32) bool {
+	switch exc {
+	case 4: // MemManage
+		if n.shcsr&(1<<16) == 0 {
+			return false
+		}
+	case 5: // BusFault
+		if n.shcsr&(1<<17) == 0 {
+			return false
+		}
+	case 6: // UsageFault
+		if n.shcsr&(1<<18) == 0 {
+			return false
+		}
+	}
 	return n.groupPriority(n.exceptionPriority(exc)) < n.executionPriority(cpu)
 }
 

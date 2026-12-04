@@ -12,7 +12,8 @@ func mpuTestChip(t *testing.T, ap uint32, xn uint32, privdef bool) *Chip {
 	t.Helper()
 	c := New()
 	n := c.ppb[0]
-	n.write(0xD98, 0) // MPU_RNR
+	n.shcsr |= 1 << 16 // MEMFAULTENA
+	n.write(0xD98, 0)  // MPU_RNR
 	n.write(0xD9C, 0x20000000|(ap<<1)|xn)
 	n.write(0xDA0, (0x2003FFFF&^0x1F)|1)
 	ctrl := uint32(1)
@@ -62,6 +63,23 @@ func TestMPUDataFaultStacksFaultingPC(t *testing.T) {
 	}
 	if n.cfsr&0x80 == 0 || n.cfsr&2 == 0 {
 		t.Fatalf("CFSR = %#x, want DACCVIOL+MMARVALID", n.cfsr)
+	}
+}
+
+func TestMPUFaultEscalatesWhenDisabled(t *testing.T) {
+	c := mpuTestChip(t, 1, 0, false)
+	c.ppb[0].shcsr &^= 1 << 16 // MEMFAULTENA off
+	binary.LittleEndian.PutUint16(c.SRAM[0:], 0x6808)
+	binary.LittleEndian.PutUint16(c.SRAM[2:], 0xE7FE)
+	c.CPU0.R[15] = 0x20000000
+	c.CPU0.R[1] = 0x20040000 // uncovered
+
+	c.Step()
+	if c.CPU0.IPSR != 3 {
+		t.Fatalf("IPSR = %d, want HardFault (3) with MemManage disabled", c.CPU0.IPSR)
+	}
+	if c.ppb[0].hfsr&(1<<30) == 0 {
+		t.Fatalf("HFSR = %#x, want FORCED", c.ppb[0].hfsr)
 	}
 }
 
@@ -149,6 +167,7 @@ func TestMPU32BitFetchAcrossXNRegion(t *testing.T) {
 	c := New()
 	c.CPU1.Parked = true
 	n := c.ppb[0]
+	n.shcsr |= 1 << 16 // MEMFAULTENA
 	// Region 0: 0x20000000-0x2000001F executable. Region 1: 0x20-0x3F XN.
 	n.write(0xD98, 0)
 	n.write(0xD9C, 0x20000000|(1<<1))
@@ -309,6 +328,7 @@ func TestMPU32BitFetchAcrossUnreadableRegion(t *testing.T) {
 	c := New()
 	c.CPU1.Parked = true
 	n := c.ppb[0]
+	n.shcsr |= 1 << 16 // MEMFAULTENA
 	// Region 0: 0x20000000-0x2000001F, RW any, executable.
 	n.write(0xD98, 0)
 	n.write(0xD9C, 0x20000000|(1<<1))
