@@ -154,6 +154,42 @@ func (e *Machine) ClearConsole() {
 	e.consolePos = 0
 }
 
+// ConsolePos returns the total number of console bytes ever appended. It is
+// the absolute cursor used with ConsoleSince.
+func (e *Machine) ConsolePos() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.consolePos
+}
+
+// ConsoleSince returns the console bytes appended after the absolute position
+// pos and the current position. A position older than the retained buffer is
+// clamped to the oldest byte still held.
+func (e *Machine) ConsoleSince(pos int64) (string, int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	start := e.consolePos - int64(len(e.console))
+	if pos < start {
+		pos = start
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	return string(e.console[int(pos-start):]), e.consolePos
+}
+
+// RunState reports the execution state without building a full Snapshot.
+func (e *Machine) RunState() (cycles uint64, running, halted, stopped bool, hang string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return 0, false, false, false, ""
+	}
+	stopped = e.chip.Debug != nil && e.chip.Debug.Stopped
+	running = e.running && e.runnableLocked() && e.chip.Hang == nil && !stopped
+	return e.chip.Cycles, running, e.chip.Halted, stopped, e.hangText
+}
+
 // PinVoltage returns the analog voltage the ADC/scope sees on one GPIO.
 func (e *Machine) PinVoltage(pin int) float32 {
 	e.mu.Lock()

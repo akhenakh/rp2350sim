@@ -1849,6 +1849,10 @@ func (e *Machine) resetChip() {
 
 	c.OnTrace = e.recordTrace
 	e.chip = c
+	// Drive scripted steps on the same 1 ms virtual grid as the CLI runner.
+	// A chunk-end tick would tie step timing to the host chunk size, which
+	// differs between the desktop UI, the browser and RunFor.
+	c.AddPeriodicHook(automation.CyclesPerMillisecond, e.advanceScriptLocked)
 	// A watchdog or rom_reboot reset clears the pin model without rebuilding
 	// the machine; put the board controls and battery back on the pads.
 	c.AddResetHook(e.applyInputsLocked)
@@ -3040,7 +3044,6 @@ func (e *Machine) RunFor(cycles uint64) {
 		n := min(uint64(chunk), cycles)
 		e.chip.Run(n)
 		e.advanceScheduledInputsLocked()
-		e.advanceScriptLocked()
 		e.flushMIDILocked()
 		e.flushUSBInputLocked()
 		e.flushHIDLocked()
@@ -3072,7 +3075,11 @@ func (e *Machine) SetRunning(run bool) {
 		}
 		e.debugger.Resume()
 	} else if e.chip != nil {
-		e.debugger.Pause(0, e.chip.CPU0.R[15], e.chip.Cycles)
+		// Keep a breakpoint/watchpoint stop intact; a plain pause must not
+		// rewrite the reason and address the debugger recorded.
+		if !e.debugger.Stopped {
+			e.debugger.Pause(0, e.chip.CPU0.R[15], e.chip.Cycles)
+		}
 		e.slow = false
 	}
 	e.mu.Unlock()
@@ -3123,7 +3130,6 @@ func (e *Machine) loop() {
 		if running {
 			done := e.chip.Run(chunk)
 			e.advanceScheduledInputsLocked()
-			e.advanceScriptLocked()
 			e.flushMIDILocked()
 			e.flushUSBInputLocked()
 			e.flushHIDLocked()
