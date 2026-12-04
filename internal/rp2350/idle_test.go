@@ -17,6 +17,19 @@ func TestIdleSkipAdvancesExactCycles(t *testing.T) {
 	}
 }
 
+// TestPausedStepAdvancesOneCycle guards against the duplicate increment that
+// made a hung (paused) machine run at twice the clock.
+func TestPausedStepAdvancesOneCycle(t *testing.T) {
+	c := New()
+	c.Paused = true
+	for i := range 10 {
+		c.Step()
+		if c.Cycles != uint64(i+1) {
+			t.Fatalf("step %d advanced to %d cycles", i, c.Cycles)
+		}
+	}
+}
+
 // TestPeriodicHookPauseReleasesIdleSkip checks that a paused sampler neither
 // runs nor caps the idle jump, and that resuming restarts its grid.
 func TestPeriodicHookPauseReleasesIdleSkip(t *testing.T) {
