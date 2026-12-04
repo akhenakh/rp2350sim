@@ -644,7 +644,7 @@
         }
       },
       "additionalProperties": false,
-      "required": "Logic-analyzer decoders"
+      "description": "Logic-analyzer decoders"
     },
     "logic_uart": {
       "type": "object",
@@ -675,7 +675,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "bus",
         "tx",
         "rx"
       ]
@@ -704,7 +703,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "bus",
         "sda",
         "scl"
       ]
@@ -745,7 +743,6 @@
       },
       "additionalProperties": false,
       "required": [
-        "bus",
         "sck",
         "mosi"
       ]
