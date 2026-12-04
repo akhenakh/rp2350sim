@@ -24,8 +24,10 @@ PAGES = [
     ("install.md", "Installation", 2),
     ("videos.md", "Videos", 5),
     ("workflow_guide.md", "Developer workflow", 8),
-    ("FAQ.md", "FAQ", 9),
-    ("cli.md", "Command-line reference", 10),
+    ("automation.md", "Scripted automation", 9),
+    ("mcp.md", "MCP server", 10),
+    ("FAQ.md", "FAQ", 11),
+    ("cli.md", "Command-line reference", 12),
     ("peripherals.md", "Peripherals from CLI and UI", 20),
     ("bus-pirate.md", "Bus Pirate targets", 25),
     ("ui.md", "Desktop UI", 30),
@@ -35,6 +37,8 @@ PAGES = [
     ("profiler.md", "Profiler and coverage", 41),
     ("hid.md", "USB HID", 42),
     ("plugins.md", "Device plugins", 43),
+    ("mpu.md", "Memory Protection Unit", 44),
+    ("snapshot.md", "Save and restore snapshots", 45),
     ("boards.md", "Boards and peripherals", 50),
     ("tinygo.md", "TinyGo", 60),
     ("c.md", "Pico SDK C", 70),
@@ -77,6 +81,14 @@ def rewrite_links(text: str, index: bool) -> str:
 def main() -> None:
     if not DOCS.is_dir():
         raise SystemExit(f"{DOCS} does not exist")
+    # Keep the sidebar in step with the user guide: every docs page must have a
+    # title and weight, and every listed page must exist.
+    doc_names = {p.name for p in DOCS.glob("*.md")}
+    page_names = {name for name, _, _ in PAGES}
+    if missing := sorted(doc_names - page_names):
+        raise SystemExit(f"docs not in PAGES: {missing}")
+    if extra := sorted(page_names - doc_names):
+        raise SystemExit(f"PAGES entries without a docs file: {extra}")
     if CONTENT.exists():
         shutil.rmtree(CONTENT)
     CONTENT.mkdir(parents=True)
