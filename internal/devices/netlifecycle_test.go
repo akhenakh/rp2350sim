@@ -276,10 +276,20 @@ func TestBusBridgeStartAcceptCloseRace(t *testing.T) {
 		wg.Wait()
 		b.Close()
 		if client != nil {
-			_ = client.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+			// A connection accepted just before Close can still have the
+			// hello line buffered. Drain it and require an EOF (or reset),
+			// not a read timeout, to prove the bridge disconnected.
+			_ = client.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 			var one [1]byte
-			if _, err := client.Read(one[:]); err == nil {
-				t.Fatal("late bus bridge client stayed connected")
+			for {
+				_, err := client.Read(one[:])
+				if err == nil {
+					continue
+				}
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					t.Fatal("late bus bridge client stayed connected")
+				}
+				break
 			}
 			_ = client.Close()
 		}
