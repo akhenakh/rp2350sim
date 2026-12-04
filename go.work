@@ -1,0 +1,9 @@
+// The desktop UI is its own module so GUI dependencies never enter the root
+// build. This workspace joins the two modules, keeping `go run ./cmd/simui`
+// and `go build ./cmd/simui` working from the repository root.
+go 1.27.3
+
+use (
+	.
+	./cmd/simui
+)

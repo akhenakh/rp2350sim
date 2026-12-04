@@ -9,8 +9,10 @@ profile and the firmware console. Live reload
 (`--watch`) restarts the machine when the firmware file changes on disk.
 
 The UI is a separate Go module (`cmd/simui/`) so GUI dependencies never enter
-the emulator build. Download `rp2350sim-ui` from
-[GitHub Releases](https://github.com/akhenakh/rp2350sim/releases) and run it:
+the emulator build. The root `go.work` joins the modules, so it can also be run
+from the repository root with `go run ./cmd/simui`. Download `rp2350sim-ui`
+from [GitHub Releases](https://github.com/akhenakh/rp2350sim/releases) and run
+it:
 
 ```sh
 rp2350sim-ui --board geek build/lcd.elf

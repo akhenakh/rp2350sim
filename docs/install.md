@@ -44,15 +44,19 @@ graphics and keyboard libraries and, on Linux, may use Mesa and ALSA.
 
 ## Build from source
 
-Requires Go 1.27 or newer and Git. The desktop UI is a separate Go module, so
-build it explicitly:
+Requires Go 1.27 or newer and Git. The desktop UI is a separate Go module so
+its GUI dependencies stay out of the emulator build. The root `go.work`
+joins the modules, so both build from the repository root:
 
 ```sh
 git clone https://github.com/akhenakh/rp2350sim.git
 cd rp2350sim
 go build -o build/rp2350sim ./cmd/rp2350sim
-(cd cmd/simui && go build -o ../../build/rp2350sim-ui .)
+go build -o build/rp2350sim-ui ./cmd/simui
 ```
+
+The same workspace makes `go run ./cmd/simui` work from the root; running the
+command from `cmd/simui` also still works.
 
 The headless runner can also be installed into `GOBIN`:
 

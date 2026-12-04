@@ -32,8 +32,12 @@ From source (Go 1.27.3+, no CGO):
 git clone https://github.com/akhenakh/rp2350sim
 cd rp2350sim
 go build -o rp2350sim ./cmd/rp2350sim
-(cd cmd/simui && go build -o rp2350sim-ui .)
+go build -o rp2350sim-ui ./cmd/simui
 ```
+
+The desktop UI is a separate module so its GUI dependencies stay out of the
+emulator build; the root `go.work` joins the two, so both commands (and
+`go run ./cmd/simui`) work from the repository root.
 
 ## Logic analyzer
 
