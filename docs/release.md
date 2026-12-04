@@ -46,6 +46,15 @@ release page consistent without retroactively editing the tagged commit.
 
 ## Next release (unreleased)
 
+Work that lands after `v0.8`.
+
+## v0.8 highlights
+
+v0.8 makes the emulator scriptable end to end: board scenarios drive touch,
+inputs and console assertions on the virtual clock, and the same GUI-free
+machine is served over MCP to CLI and UI clients. See the
+[What's New #8](videos.md#whats-new-8) tour.
+
 - **Automation:** `scenarios:` and `touch.targets` in `boards.yaml` script
   touch, swipes, buttons, switches, encoders, ADC, console I/O and waits/
   assertions on the virtual clock; `-scenario`/`-do`/`-list-scenarios` run them
@@ -57,6 +66,9 @@ release page consistent without retroactively editing the tagged commit.
   See [mcp.md](mcp.md).
 - **Shared machine:** the GUI-free `sim.Machine` serves the CLI, the UI and the
   MCP server; the Wasm build keeps the MCP transport out.
+- **Fixes:** anchor-aware board validation, MPU/FAULTMASK escalation, SHCSR
+  fault-active bits, load-to-SP stack limits, delayed-reset fast-forward, MCP
+  wait/console fixes, and wasm icon arrows.
 
 ### Automation
 
@@ -120,6 +132,24 @@ release page consistent without retroactively editing the tagged commit.
 - `internal/simmcp` tests use mcp-go's in-process client and a real Streamable
   HTTP round trip; they cover board lifecycle/pagination, GPIO, LCD/scope
   screenshots, debugger/GDB and the default limits.
+
+### Fixes
+
+- `-check-boards` resolves YAML aliases and `<<` merge keys, including a
+  top-level `templates:` block, so the documented anchored scenario files
+  validate and a merged template's unknown fields are still reported.
+- The M33 checks MSPLIM/PSPLIM on loads that write SP, stacks the faulting
+  instruction for a synchronous STKOF, and the MPU escalation honours an active
+  NMI or FAULTMASK. SHCSR reports MEMFAULTACT, BUSFAULTACT and USGFAULTACT.
+- A delayed bootrom `rom_reboot` uses the idle fast-forward and lands on the
+  reset deadline; `Restore` clears the per-core hang tracking so a restored
+  machine cannot suppress a new hang report.
+- MCP encoder and touch waits follow virtual progress instead of assuming 1×
+  wall pacing, `read_console` reads the full 64 KiB buffer without a machine
+  snapshot, and `screenshot_logic` can select `uart`, `i2c`, `spi` or `pins`.
+- The wasm UI uses the bundled Microns icon font for arrows because the browser
+  text face has no arrow glyphs; the Windows MCP listener also recognises
+  `WSAEADDRINUSE` when auto-incrementing the port.
 
 ## v0.7 highlights
 

@@ -73,3 +73,13 @@ low-battery and missing-gauge fixtures with YAML anchors and run them as a CI
 matrix. Real TinyGo firmware drives the LCD, I2C fuel gauge, microSD and
 CYW43439, and the same image runs in flag mode, board mode and the UI. The
 written guide is [workflow_guide.md](workflow_guide.md).
+
+## What's New #8
+
+[![rp2350sim what's new #8](https://img.youtube.com/vi/2P8viVVBcyw/hqdefault.jpg)](https://youtu.be/2P8viVVBcyw)
+
+[Watch on YouTube](https://youtu.be/2P8viVVBcyw) — the eighth feature tour:
+scripted automation in `boards.yaml`, the virtual-time scenario runner and the
+UI recorder, the shared CLI/UI/MCP machine, the 49-tool MCP server over stdio
+and HTTP, an rp9ux touch tutorial driven by a scenario, and a real LLM agent
+debugging firmware through MCP.
