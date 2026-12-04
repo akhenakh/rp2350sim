@@ -1529,6 +1529,9 @@ func main() {
 				usbBridge = br
 				c.SetUSBCDC(func(b []byte) {
 					expects.console(b)
+					if scriptRunner != nil {
+						scriptRunner.FeedConsole(b)
+					}
 					br.Write(b)
 				})
 				continue
