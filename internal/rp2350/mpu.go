@@ -208,7 +208,10 @@ func (c *Chip) raisePendingMPU(cpu *m33.CPU) {
 		if n := c.ppbForCore(); n != nil {
 			n.hfsr |= 1 << 30
 		}
-		if cpu.IPSR == 3 { // already in HardFault: lockup
+		// HardFault itself cannot preempt NMI or FAULTMASK (execution
+		// priority < -1); entering it anyway would violate the escalation
+		// rules. That case is lockup.
+		if cpu.IPSR == 3 || !cpu.Interrupts.CanTakeSync(cpu, 3) {
 			cpu.Halt("MPU fault escalated to lockup")
 		} else {
 			cpu.Exception(3)

@@ -352,6 +352,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.execPC = 0
 	c.usbPoll = 0
 	c.pioLogN = 0
+	c.hang = [2]hangTrack{}
 	c.Hang = nil
 	c.Paused = false
 	c.Halted = c.CPU0.Halted || c.CPU1.Halted

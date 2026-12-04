@@ -4,11 +4,14 @@ import "github.com/akhenakh/rp2350sim/internal/m33"
 
 // Exception numbers of the Armv8-M system exceptions modelled here.
 const (
-	excNMI       = 2
-	excHardFault = 3
-	excSVCall    = 11
-	excPendSV    = 14
-	excSysTick   = 15
+	excNMI        = 2
+	excHardFault  = 3
+	excMemManage  = 4
+	excBusFault   = 5
+	excUsageFault = 6
+	excSVCall     = 11
+	excPendSV     = 14
+	excSysTick    = 15
 
 	// mpuRegions is the Cortex-M33 MPU region count reported through MPU_TYPE
 	// (the RP2350 exposes eight regions).
@@ -547,6 +550,15 @@ func (n *NVIC) read(off uint32) uint32 {
 		}
 		if n.activeSys&(1<<excHardFault) != 0 {
 			v |= 1 << 2 // HARDFAULTACT
+		}
+		if n.activeSys&(1<<excMemManage) != 0 {
+			v |= 1 << 0 // MEMFAULTACT
+		}
+		if n.activeSys&(1<<excBusFault) != 0 {
+			v |= 1 << 1 // BUSFAULTACT
+		}
+		if n.activeSys&(1<<excUsageFault) != 0 {
+			v |= 1 << 3 // USGFAULTACT
 		}
 		if n.activeSys&(1<<excSVCall) != 0 {
 			v |= 1 << 7 // SVCALLACT

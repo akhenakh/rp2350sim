@@ -678,6 +678,12 @@ func (c *Chip) Run(n uint64) uint64 {
 		if c.Debug != nil && c.Debug.Stopped {
 			return done
 		}
+		if c.pendingReset && c.Cycles >= c.pendingResetAt {
+			// The bootrom parked the cores for a delayed reboot. Apply it now
+			// instead of stepping through an idle gap.
+			c.Step()
+			continue
+		}
 		// With both cores asleep and nothing that needs per-cycle attention,
 		// only timers can make progress; jump to the next microsecond tick
 		// instead of executing 150 empty cycles.
@@ -689,6 +695,10 @@ func (c *Chip) Run(n uint64) uint64 {
 			// microsecond boundary.
 			skip = min(skip, c.ppb[0].cyclesUntilSysTick(c.Cycles))
 			skip = min(skip, c.ppb[1].cyclesUntilSysTick(c.Cycles))
+			// A delayed rom_reboot must land exactly on its reset deadline.
+			if c.pendingReset {
+				skip = min(skip, c.pendingResetAt-c.Cycles)
+			}
 			// Interval samplers and one-shot deadlines must be called on
 			// their grid, so the jump cannot pass the earliest one. A hook
 			// that is already due gets a single cycle so tickPeripherals
@@ -835,7 +845,7 @@ func (c *Chip) hangSample(core int, pc uint32) {
 // one-shot deadlines do not forbid the jump: Run bounds it by their next
 // deadline and tickPeripherals fires them on arrival.
 func (c *Chip) canIdleSkip() bool {
-	if c.Paused || c.pendingReset || !coreIdle(c.CPU0) || !coreIdle(c.CPU1) {
+	if c.Paused || !coreIdle(c.CPU0) || !coreIdle(c.CPU1) {
 		return false
 	}
 	if c.dma != nil && c.dma.busy() {
@@ -1632,11 +1642,6 @@ func (c *Chip) Read8(addr uint32) uint8 {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
-	if addr >= itmBase {
-		if v, ok := c.traceReadN(addr, 1); ok {
-			return uint8(v)
-		}
-	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize {
 		return c.SRAM[addr-SRAMBase]
 	}
@@ -1645,6 +1650,11 @@ func (c *Chip) Read8(addr uint32) uint8 {
 	}
 	if o, ok := c.flashAliasIndex(addr, 1); ok {
 		return c.Flash[o]
+	}
+	if addr >= itmBase {
+		if v, ok := c.traceReadN(addr, 1); ok {
+			return uint8(v)
+		}
 	}
 	if _, ok := flashAlias(addr); ok {
 		return c.unhandledRead8(addr)
@@ -1676,11 +1686,6 @@ func (c *Chip) Read16(addr uint32) uint16 {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
-	if addr >= itmBase {
-		if v, ok := c.traceReadN(addr, 2); ok {
-			return uint16(v)
-		}
-	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize-1 {
 		o := addr - SRAMBase
 		return binary.LittleEndian.Uint16(c.SRAM[o:])
@@ -1695,6 +1700,11 @@ func (c *Chip) Read16(addr uint32) uint16 {
 	}
 	if o, ok := c.flashAliasIndex(addr, 2); ok {
 		return binary.LittleEndian.Uint16(c.Flash[o:])
+	}
+	if addr >= itmBase {
+		if v, ok := c.traceReadN(addr, 2); ok {
+			return uint16(v)
+		}
 	}
 	if _, ok := flashAlias(addr); ok {
 		return c.unhandledRead16(addr)
@@ -1727,11 +1737,6 @@ func (c *Chip) Read32(addr uint32) uint32 {
 		c.mpuFault(addr, false, false)
 		return 0
 	}
-	if addr >= itmBase {
-		if v, ok := c.traceRead32Core(c.core, addr); ok {
-			return v
-		}
-	}
 	if addr >= SRAMBase && addr < SRAMBase+SRAMSize-3 {
 		o := addr - SRAMBase
 		return binary.LittleEndian.Uint32(c.SRAM[o:])
@@ -1746,6 +1751,11 @@ func (c *Chip) Read32(addr uint32) uint32 {
 	}
 	if o, ok := c.flashAliasIndex(addr, 4); ok {
 		return binary.LittleEndian.Uint32(c.Flash[o:])
+	}
+	if addr >= itmBase {
+		if v, ok := c.traceRead32Core(c.core, addr); ok {
+			return v
+		}
 	}
 	if _, ok := flashAlias(addr); ok {
 		return c.unhandledRead32(addr)

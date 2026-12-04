@@ -687,6 +687,9 @@ func TestSHCSRActiveStates(t *testing.T) {
 	}{
 		{excNMI, 5, "NMIACT"},
 		{excHardFault, 2, "HARDFAULTACT"},
+		{excMemManage, 0, "MEMFAULTACT"},
+		{excBusFault, 1, "BUSFAULTACT"},
+		{excUsageFault, 3, "USGFAULTACT"},
 		{excSVCall, 7, "SVCALLACT"},
 		{excPendSV, 10, "PENDSVACT"},
 		{excSysTick, 11, "SYSTICKACT"},

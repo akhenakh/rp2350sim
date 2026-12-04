@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestRestoreClearsHangTracking(t *testing.T) {
+	c := New()
+	snap := c.Snapshot()
+	c.hang[0].reported = true
+	c.Hang = &HangInfo{Core: 0}
+	c.Restore(snap)
+	if c.hang[0].reported {
+		t.Fatal("hang reported flag survived restore")
+	}
+	if c.Hang != nil {
+		t.Fatalf("Hang survived restore: %+v", c.Hang)
+	}
+}
+
 // TestSnapshotResumeSysTick takes a snapshot while a SysTick-driven handler is
 // running, restores it into a fresh machine and checks that the restored
 // interrupt controller and timer keep firing.
