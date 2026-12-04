@@ -70,6 +70,7 @@ func newDataPath(d *Device) (dataPath, error) {
 		clk:    &vclock{},
 		conns:  map[net.Conn]struct{}{},
 	}
+	n.clk.done = n.isDone
 	s := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
@@ -619,6 +620,9 @@ type vclock struct {
 	mu     sync.Mutex
 	now    time.Duration
 	timers []*vtimer
+	// done lets a closed network drop timers that were due on the tick that
+	// closed it instead of spawning a goroutine against a dead stack.
+	done func() bool
 }
 
 type vtimer struct {
@@ -700,6 +704,9 @@ func (c *vclock) advance(to time.Duration) {
 	c.timers = live
 	c.mu.Unlock()
 	for _, f := range due {
+		if c.done != nil && c.done() {
+			return
+		}
 		go f()
 	}
 }
