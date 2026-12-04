@@ -145,7 +145,14 @@ func (r *Runner) Failed() string { return r.failed }
 func (r *Runner) FeedConsole(b []byte) {
 	r.console = append(r.console, b...)
 	if len(r.console) > 1<<20 {
-		r.console = append([]byte(nil), r.console[len(r.console)-(512<<10):]...)
+		const keep = 512 << 10
+		drop := len(r.console) - keep
+		r.console = append(r.console[:0], r.console[drop:]...)
+		// A pending wait_console gate indexes into the buffer. Move its start
+		// back by the dropped prefix so unsearched bytes are not skipped.
+		if r.gate != nil && r.gate.from > 0 {
+			r.gate.from = max(r.gate.from-drop, 0)
+		}
 	}
 }
 
@@ -244,6 +251,7 @@ func (r *Runner) runStep(now uint64) bool {
 		r.pc++
 		r.act = &activeState{
 			kind: activeDrag, start: now, end: now + durationCycles(s.Duration),
+			dur:  durationCycles(s.Duration),
 			next: now, fromX: fx, fromY: fy, toX: tx, toY: ty,
 			interval: max(uint64(1), durationCycles(s.Interval)),
 		}

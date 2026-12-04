@@ -136,7 +136,7 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 				return nil, fmt.Errorf("step %d: %w", i+1, err)
 			}
 		case KindWaitPixel, KindAssertPixel:
-			if !geom.Valid() {
+			if !geom.HasDisplay() {
 				return nil, fmt.Errorf("step %d: %s needs an LCD", i+1, s.Kind)
 			}
 			if s.Pixel.X < 0 || s.Pixel.Y < 0 || s.Pixel.X >= geom.DisplayW || s.Pixel.Y >= geom.DisplayH {
@@ -144,7 +144,7 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 					i+1, s.Pixel.X, s.Pixel.Y, geom.DisplayW, geom.DisplayH)
 			}
 		case KindWaitFrame, KindWaitPixels:
-			if !geom.Valid() {
+			if !geom.HasDisplay() {
 				return nil, fmt.Errorf("step %d: %s needs an LCD", i+1, s.Kind)
 			}
 			if s.Count == 0 {
@@ -159,6 +159,9 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 				return nil, fmt.Errorf("step %d: wait must not be negative", i+1)
 			}
 		case KindScreenshot:
+			if !geom.HasDisplay() {
+				return nil, fmt.Errorf("step %d: screenshot needs an LCD", i+1)
+			}
 			if s.Path == "" {
 				return nil, fmt.Errorf("step %d: screenshot needs a path", i+1)
 			}

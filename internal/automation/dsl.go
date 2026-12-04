@@ -154,6 +154,11 @@ func decodeDSLTap(s *Step, arg string) error {
 		return err
 	}
 	s.Point = p
+	if v, ok := opts["native"]; ok {
+		if s.Point.Native, err = parseOnOff(v); err != nil {
+			return err
+		}
+	}
 	if v := opts["hold"]; v != "" {
 		if s.Hold, err = ParseDuration(v); err != nil {
 			return err
@@ -181,6 +186,13 @@ func decodeDSLDrag(s *Step, arg string) error {
 	}
 	if s.To, err = ParsePoint(toStr); err != nil {
 		return err
+	}
+	if v, ok := opts["native"]; ok {
+		native, err := parseOnOff(v)
+		if err != nil {
+			return err
+		}
+		s.Point.Native, s.To.Native = native, native
 	}
 	if v := opts["dur"]; v != "" {
 		if s.Duration, err = ParseDuration(v); err != nil {
@@ -305,16 +317,20 @@ func parseDSLPin(arg string) (int, bool, error) {
 }
 
 // splitArgs separates comma tokens of the form key=value from positional
-// tokens. A bare "native" token is treated as native=true.
+// tokens. A bare "native" token after a position is treated as native=true.
 func splitArgs(arg string) (pos []string, opts map[string]string) {
 	opts = map[string]string{}
-	for _, tok := range strings.Split(arg, ",") {
+	for tok := range strings.SplitSeq(arg, ",") {
 		tok = strings.TrimSpace(tok)
 		if tok == "" {
 			continue
 		}
 		if k, v, ok := strings.Cut(tok, "="); ok {
 			opts[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+			continue
+		}
+		if len(pos) > 0 && strings.EqualFold(tok, "native") {
+			opts["native"] = "true"
 			continue
 		}
 		pos = append(pos, tok)
@@ -478,7 +494,7 @@ func renderInline(v any) string {
 	switch x := v.(type) {
 	case *yaml.Node:
 		if x.Kind != yaml.MappingNode {
-			return strconv.Quote(x.Value)
+			return renderScalar(x)
 		}
 		parts := make([]string, 0, len(x.Content)/2)
 		for i := 0; i+1 < len(x.Content); i += 2 {
@@ -492,4 +508,14 @@ func renderInline(v any) string {
 	default:
 		return fmt.Sprint(x)
 	}
+}
+
+// renderScalar writes a tagged scalar plain so numbers and booleans keep their
+// YAML type. Untagged (string) scalars are quoted.
+func renderScalar(n *yaml.Node) string {
+	switch n.Tag {
+	case "!!int", "!!float", "!!bool", "!!null":
+		return n.Value
+	}
+	return strconv.Quote(n.Value)
 }

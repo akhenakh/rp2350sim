@@ -73,7 +73,7 @@ func (h *fakeHost) Logf(format string, args ...any) {
 }
 
 func testGeometry() Geometry {
-	return Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90}
+	return Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90, HasLCD: true}
 }
 
 func testInputs() map[string]string {
@@ -258,6 +258,35 @@ func TestRunnerWaitConsole(t *testing.T) {
 	}
 }
 
+func TestRunnerDragInterpolates(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - swipe: { from: \"0,0\", to: \"0,200\", duration: 100ms, interval: 10ms }\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	for i := range 131 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if !r.Done() {
+		t.Fatalf("runner not done: %+v", r.State())
+	}
+	seen := map[[2]int]bool{}
+	for _, ev := range h.events {
+		var ms, x, y int
+		var pressed bool
+		if _, err := fmt.Sscanf(ev, "%dms touch %d,%d %t", &ms, &x, &y, &pressed); err != nil || !pressed {
+			continue
+		}
+		seen[[2]int{x, y}] = true
+	}
+	if len(seen) < 3 {
+		t.Fatalf("drag committed %d distinct contacts, want an interpolated path: %v", len(seen), h.events)
+	}
+}
+
 func TestRunnerEncoderSpacing(t *testing.T) {
 	steps := parseStepsYAML(t, "steps:\n  - encoder: { id: enc1, steps: 2, interval: 5ms }\n")
 	steps, err := Compile(steps, nil, testGeometry(), testInputs())
@@ -330,5 +359,46 @@ func TestFormatYAMLSteps(t *testing.T) {
 	}
 	if doc.Scenarios[0].Steps[2].Text != "hi\n" {
 		t.Fatalf("console text = %q", doc.Scenarios[0].Steps[2].Text)
+	}
+}
+
+func TestFormatYAMLStepsKeepsScalarTypes(t *testing.T) {
+	steps, err := ParseDSL([]string{"tap:10,20", "switch:sw1=on", "adc:pot1=2.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := FormatYAMLSteps(steps, "  ")
+	for _, want := range []string{`x: 10, y: 20`, `on: true`, `volts: 2.5`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("FormatYAMLSteps missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, `x: "10"`) || strings.Contains(got, `on: "true"`) {
+		t.Fatalf("scalars were quoted:\n%s", got)
+	}
+}
+
+func TestParseDSLNativeToken(t *testing.T) {
+	steps, err := ParseDSL([]string{"tap:10,20,native", "swipe:10,20->30,40,native"})
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if !steps[0].Point.Native {
+		t.Fatalf("bare native tap = %+v", steps[0].Point)
+	}
+	if !steps[1].Point.Native || !steps[1].To.Native {
+		t.Fatalf("bare native swipe = %+v -> %+v", steps[1].Point, steps[1].To)
+	}
+}
+
+func TestCompileFrameNeedsLCD(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - wait_frame: 1\n")
+	lcdOnly := Geometry{DisplayW: 240, DisplayH: 320, HasLCD: true}
+	if _, err := Compile(steps, nil, lcdOnly, testInputs()); err != nil {
+		t.Fatalf("LCD-only board rejected wait_frame: %v", err)
+	}
+	touchOnly := Geometry{DisplayW: 240, DisplayH: 320, PanelW: 240, PanelH: 320}
+	if _, err := Compile(steps, nil, touchOnly, testInputs()); err == nil {
+		t.Fatal("touch-only geometry accepted wait_frame")
 	}
 }

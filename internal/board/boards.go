@@ -359,6 +359,7 @@ func (b *BoardDef) TouchGeometry() automation.Geometry {
 	if b.LCD != nil {
 		g.DisplayW, g.DisplayH = b.LCD.Width, b.LCD.Height
 		g.Rotation = b.LCD.Rotation
+		g.HasLCD = true
 	}
 	if b.Touch != nil {
 		g.PanelW, g.PanelH = b.Touch.Width, b.Touch.Height

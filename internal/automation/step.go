@@ -906,7 +906,20 @@ func mappingNode(kv ...any) *yaml.Node {
 		case bool:
 			value.Tag = "!!bool"
 			value.Value = strconv.FormatBool(v)
+		case int:
+			value.Tag = "!!int"
+			value.Value = strconv.Itoa(v)
+		case int64:
+			value.Tag = "!!int"
+			value.Value = strconv.FormatInt(v, 10)
+		case uint64:
+			value.Tag = "!!int"
+			value.Value = strconv.FormatUint(v, 10)
+		case float64:
+			value.Tag = "!!float"
+			value.Value = strconv.FormatFloat(v, 'g', -1, 64)
 		default:
+			value.Tag = "!!str"
 			value.Value = fmt.Sprint(v)
 		}
 		node.Content = append(node.Content, key, value)

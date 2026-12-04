@@ -28,11 +28,20 @@ type Geometry struct {
 	DisplayW, DisplayH int
 	PanelW, PanelH     int
 	Rotation           int
+	// HasLCD reports that DisplayW/DisplayH come from a declared lcd block
+	// rather than the touch panel fallback. Steps that read pixels or draw
+	// counters need a real display; taps only need the touch panel.
+	HasLCD bool
 }
 
 // Valid reports whether both frames are usable.
 func (g Geometry) Valid() bool {
 	return g.DisplayW > 0 && g.DisplayH > 0 && g.PanelW > 0 && g.PanelH > 0
+}
+
+// HasDisplay reports whether the board has an LCD to sample.
+func (g Geometry) HasDisplay() bool {
+	return g.HasLCD && g.DisplayW > 0 && g.DisplayH > 0
 }
 
 // Native converts a display pixel to the controller's native coordinates using

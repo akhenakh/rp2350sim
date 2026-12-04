@@ -1,5 +1,7 @@
 package automation
 
+import "strings"
+
 // Scenario is a named step list defined in boards.yaml.
 type Scenario struct {
 	Name        string `yaml:"name"`
@@ -33,12 +35,12 @@ func (e *ScenarioNotFound) Error() string {
 }
 
 func joinNames(names []string) string {
-	out := ""
+	var out strings.Builder
 	for i, n := range names {
 		if i > 0 {
-			out += ", "
+			out.WriteString(", ")
 		}
-		out += n
+		out.WriteString(n)
 	}
-	return out
+	return out.String()
 }
