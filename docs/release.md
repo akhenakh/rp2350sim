@@ -79,6 +79,10 @@ release page consistent without retroactively editing the tagged commit.
   `--lcd-targets` cover headless UI captures.
 - The CST816D model now re-reports a finger that is still down when firmware
   pulses the shared panel reset.
+- `pico2-lcd-lab` now attaches the CST816D with the standard targets, so
+  `task ui:lab` exposes working target chips, gestures and recording. A board
+  with no touch hides the gesture row; gesture and target buttons report what
+  they sent and surface compile errors instead of failing silently.
 - Bundled scenarios: `pico2-inputs/demo` (button, switch, two encoder steps,
   pot and `enc=2`) and `touch-lcd2/tap-centre` + `swipe`. Smoke asserts both.
 - The step engine is `internal/automation`; see

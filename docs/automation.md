@@ -151,29 +151,64 @@ quantisation and backlight scaling. Colours are `#rgb`, `#rrggbb` or `0xRRGGBB`.
 
 ## UI automation
 
-The LCD tab shows the display pixel, its native touch coordinate and the
-rendered `#rrggbb` under the pointer. Boards with `touch.targets` get:
+The LCD tab turns the panel into a live touch surface and adds the automation
+controls under it.
 
-- **Targets** — draw the boxes over the panel.
-- One chip per target — tap its centre with a 150 ms hold.
-- `← → ↑ ↓` — directional swipes with the matching gesture code.
-- **Double** / **Long** — gesture taps at the panel centre.
+![LCD automation controls: targets, gesture buttons and the recorder](images/ui-automation.png)
 
-The recorder is on the LCD tab and the Board tab:
+- **Hover readout** — the LCD header shows the display pixel, its native touch
+  coordinate and the rendered `#rrggbb` under the pointer.
+- **Targets / Hide targets** — toggle the target boxes over the panel. Boards
+  with `touch.targets` get one chip per target; a click taps its centre with a
+  150 ms hold.
+- **`← → ↑ ↓`** — swipe across the panel with the matching CST816D gesture
+  code (left, right, up, down).
+- **Double** — two 60 ms taps 80 ms apart at the panel centre; the second
+  carries the `double` gesture.
+- **Long** — a 700 ms hold at the panel centre with the `long` gesture.
+- **Record / Stop recording** — arm or disarm the recorder.
+- **Play** — run the recorded steps on the current machine.
+- **Reset & Play** — reset the machine, then run the recording from step one.
+- **Copy CLI** — copy the recording as repeatable `-do` flags.
+- **Copy YAML** — copy the recording as a `scenarios:` block ready to paste
+  into a board file.
+- **Clear** — drop the recorded steps.
+- **Stop** — cancel a running scenario (shown while it is playing).
+- **Status** — the scenario name, current step, failure reason and the last log
+  lines appear under the chips.
+- **Contact ring** — the live finger position is drawn on the panel, and the
+  target boxes are coloured.
 
-- **Record** captures LCD taps/drags and board buttons, switches, encoder clicks
-  and ADC releases, with the virtual-time gaps between them.
-- **Play** runs the recording on the current machine; **Reset & Play** resets
-  first.
-- **Copy CLI** emits `-do` flags; **Copy YAML** emits a `scenarios:` block ready
-  to paste into a board file.
+Each target chip and gesture button reports what it sent (`tapped Centre`,
+`sent right swipe`, `sent double tap`, `sent long press`). A board that cannot
+accept the action shows the compile error in the same line, for example
+`drag needs an LCD and touch controller on the board`.
+
+The recorder is shared by the LCD and Board tabs:
+
+- **Record** captures LCD taps and drags plus board buttons, switches, encoder
+  clicks and ADC releases, with the virtual-time gaps between them.
 - A tap is recorded as one `tap` with its measured hold; a drag as one `drag`
   with its duration; an encoder click as one phase; a slider records one `adc`
   step when the drag ends.
+- While recording the row shows `recording · N steps`; after stopping it shows
+  `recorded · N steps`.
+- **Play** compiles the steps against the selected board, so an unknown target,
+  an out-of-range point or a missing input is reported under the controls
+  instead of failing silently.
+- Pressing **Play** before anything was recorded reports `nothing recorded —
+  record a touch or board input first`.
 
-The scenario name, current step, failure reason and last log lines are shown
-under the chips. **Stop** cancels a running scenario. Starting a board or
-resetting the machine replays the current scenario from step one.
+The gesture row only appears on boards with a touch controller. A board with
+no touch shows the recorder with a note to record board controls from the Board
+tab; use a touch board (for example `touch-lcd2` or `pico2-lcd-lab`) to
+exercise the target and gesture buttons. The sensor-lab firmware does not read
+the touch controller, so on `pico2-lcd-lab` the visible effects are the contact
+ring and the recorded steps; `firmware/touchlcd` prints the touch report.
+
+Starting a board or resetting the machine replays the current scenario from
+step one. `--lcd-targets` shows the target overlay in headless screenshots,
+and `--scenario` / `--do` run the same steps without the window.
 
 ## Pitfalls
 

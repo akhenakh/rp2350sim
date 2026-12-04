@@ -328,9 +328,13 @@ its native touch coordinate and the rendered `#rrggbb` colour in the header.
 Boards with `touch.targets` get one chip per named target (a click taps its
 centre), **Targets** toggles the box overlay, and the arrow/Double/Long buttons
 inject CST816D gestures (a directional swipe, a double click or a long press).
-Under the chips are the recorder controls described in the Board tab, plus the
-running scenario's step count, failure reason and log tail. `--lcd-targets`
-shows the overlay in headless screenshots.
+Under the chips are the recorder controls described in the Board tab — Record /
+Stop recording, Play, Reset & Play, Copy CLI, Copy YAML, Clear and Stop — plus
+the running scenario's step count, failure reason and log tail. A board with no
+touch controller hides the gesture row and keeps only the recorder. The
+complete control reference and a screenshot are in
+[automation.md](automation.md#ui-automation). `--lcd-targets` shows the overlay
+in headless screenshots.
 
 ![LCD tab](images/lcd.png)
 
@@ -362,7 +366,9 @@ duty and card size. The card state is read-only.
 
 The `pico2-lcd-lab` board puts every timed device on one Touch-LCD-2; the LCD
 tab shows the `firmware/lab` dashboard with 1-Wire, DHT, ultrasonic, GPS and CAN
-readings at once. `task ui:lab` opens it; `ui:lab:png` renders it.
+readings at once. The same board attaches the CST816D, so the target chips,
+gesture buttons and recorder under the panel work there too. `task ui:lab`
+opens it; `ui:lab:png` renders it.
 
 ![LCD sensor lab](images/lab.png)
 

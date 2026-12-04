@@ -903,7 +903,9 @@ a separate follow-up.
 `pico2-lcd-lab` combines every timed device on one RP2350-Touch-LCD-2:
 DS18B20 on GP2, DHT22 on GP3, HC-SR04 trigger/echo on GP5/GP6, GPS on UART1
 GP8/GP9 and an MCP2515 on SPI0 CS GP13. The ST7789 stays on SPI0 CS GP17, so
-the CAN controller shares the bus with the panel.
+the CAN controller shares the bus with the panel. The board also attaches the
+CST816D touch controller on I2C0 (0x15, INT GP29, shared RST GP20) with the
+standard targets, so `ui:lab` exposes the LCD automation controls.
 
 `firmware/lab` paints the readings on the LCD and mirrors them on UART0. It
 also writes ITM stimulus lines, so the same run feeds the Trace tab. Each
