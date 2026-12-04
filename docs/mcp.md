@@ -40,8 +40,11 @@ is independent and keeps sharing the same tool server.
 
 `-board`/`-boards` and `-fw` seed the machine. Without a board the CLI starts
 on `pico2` (switch with `load_board`); without firmware the machine is paused
-until `load_firmware`/`load_flash` runs. `-mcp-stdio` cannot be combined with
-`-stdin` or `-mcp-http`.
+until `load_firmware`/`load_flash` runs. The standalone CLI MCP machine runs in
+turbo mode by default, so `sim_run_for` advances as fast as the host allows;
+`sim_control set_turbo false` restores real-time pacing. The UI-hosted server
+keeps the UI's pacing. `-mcp-stdio` cannot be combined with `-stdin` or
+`-mcp-http`.
 
 ### Client configuration
 
@@ -108,10 +111,12 @@ when older data exists. Higher limits can return a lot of data.
 `screenshot_lcd` (optionally with target boxes and the contact ring),
 `screenshot_dvi`, `screenshot_scope` and `screenshot_logic` return an MCP image
 content (`image/png`) plus a JSON metadata block (dimensions, lanes, pins,
-measurements, trigger state). `save_path` also writes the PNG. The rendering
-code lives in `internal/devices/plot.go`, so headless and UI captures use the
-same rasteriser. `configure_logic` can also export the current capture as VCD
-or the portable text trace.
+measurements, trigger state). `save_path` also writes the PNG. When a board
+declares several tapped buses, pass `protocol: uart|i2c|spi|pins` to
+`screenshot_logic`; the default `auto` renders the first protocol with traffic.
+The rendering code lives in `internal/devices/plot.go`, so headless and UI
+captures use the same rasteriser. `configure_logic` can also export the current
+capture as VCD or the portable text trace.
 
 ### I/O and buses
 

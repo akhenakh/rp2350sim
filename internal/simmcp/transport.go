@@ -2,12 +2,10 @@ package simmcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/mark3labs/mcp-go/server"
@@ -84,7 +82,7 @@ func startHTTPRange(s *server.MCPServer, addr string, attempts int) (*HTTPServer
 			return h, nil
 		}
 		lastErr = err
-		if !errors.Is(err, syscall.EADDRINUSE) {
+		if !isAddrInUse(err) {
 			return nil, err
 		}
 	}

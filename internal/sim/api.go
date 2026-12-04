@@ -175,7 +175,29 @@ func (e *Machine) ConsoleSince(pos int64) (string, int64) {
 	if pos < 0 {
 		pos = 0
 	}
+	if pos > e.consolePos {
+		// A cursor past the end (cleared or reloaded console) returns the
+		// whole retained buffer instead of slicing out of range.
+		pos = start
+	}
 	return string(e.console[int(pos-start):]), e.consolePos
+}
+
+// PendingEncoderSteps reports the quadrature phases still queued for an
+// encoder, so a client can wait for the whole detent instead of comparing the
+// modulo-4 phase (a multiple of 4 leaves it unchanged).
+func (e *Machine) PendingEncoderSteps(id string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.encQueue[id]
+}
+
+// QuickRunning reports whether a one-shot tap/swipe from the LCD chips is
+// still playing on the automation clock.
+func (e *Machine) QuickRunning() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.quick != nil
 }
 
 // RunState reports the execution state without building a full Snapshot.

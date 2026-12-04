@@ -208,8 +208,8 @@ func (c *Controller) createBoard(ctx context.Context, req mcp.CallToolRequest) (
 	if err != nil {
 		return failf("%v", err), nil
 	}
-	if len(parsed) == 0 {
-		return failf("no board in yaml"), nil
+	if len(parsed) != 1 {
+		return failf("yaml must contain exactly one board (got %d)", len(parsed)), nil
 	}
 	b := parsed[0]
 	savePath := req.GetString("save_path", "")

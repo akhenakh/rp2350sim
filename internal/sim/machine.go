@@ -231,6 +231,10 @@ type Machine struct {
 	atPicker     bool
 	console      []byte
 	consolePos   int64
+	// consoleStr caches the tail exposed in Snapshot, keyed by consolePos, so
+	// a 60 Hz UI frame does not allocate a 16 KiB string when nothing changed.
+	consoleStr string
+	consoleGen int64
 	// usbInput holds host console bytes until the emulated CDC host is ready.
 	// UART input is delivered immediately; USB input is drained on run chunks.
 	usbInput []byte
@@ -372,6 +376,13 @@ type Machine struct {
 	busErrors []string
 	presetErr []string
 	busSig    string
+
+	// stop/done retire the background stepping goroutine. Close is optional
+	// for long-lived hosts but lets short-lived MCP servers and tests release
+	// the loop and the board's host sockets deterministically.
+	stop      chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 // UARTEvent is one byte written to (or received from) a hardware UART.
@@ -499,12 +510,27 @@ func (o *Options) defaults() {
 
 func New(opts Options) *Machine {
 	opts.defaults()
-	e := &Machine{debugger: rp2350.NewDebugger(), otpSeedPage: -1, opts: opts, turbo: opts.Turbo}
+	e := &Machine{
+		debugger: rp2350.NewDebugger(), otpSeedPage: -1, opts: opts, turbo: opts.Turbo,
+		stop: make(chan struct{}), done: make(chan struct{}),
+	}
 	e.mu.Lock()
 	e.resetChip()
 	e.mu.Unlock()
 	go e.loop()
 	return e
+}
+
+// Close stops the background loop and releases the board's host resources.
+// It is safe to call more than once; later calls are no-ops.
+func (e *Machine) Close() {
+	e.closeOnce.Do(func() {
+		close(e.stop)
+		<-e.done
+		e.mu.Lock()
+		e.stopLocked()
+		e.mu.Unlock()
+	})
 }
 
 // SetOTPOverride replaces the selected board's otp.file for this session.
@@ -3101,6 +3127,7 @@ func (e *Machine) runnableLocked() bool {
 }
 
 func (e *Machine) loop() {
+	defer close(e.done)
 	// Small chunks keep the mutex hold time low enough for a smooth UI while
 	// still running the firmware as fast as the interpreter allows.
 	chunk := e.opts.Chunk()
@@ -3111,6 +3138,11 @@ func (e *Machine) loop() {
 	var frameAt time.Time
 	var lastYield time.Time
 	for {
+		select {
+		case <-e.stop:
+			return
+		default:
+		}
 		started := time.Now()
 		if e.opts.Headless() {
 			// Keep snapshots deterministic without spinning.
@@ -3499,10 +3531,16 @@ func (e *Machine) Snapshot() MachineState {
 			})
 		}
 	}
-	if len(e.console) > 0 {
-		start := max(len(e.console)-16*1024, 0)
-		s.Console = string(e.console[start:])
+	if e.consoleGen != e.consolePos {
+		e.consoleGen = e.consolePos
+		if len(e.console) > 0 {
+			start := max(len(e.console)-16*1024, 0)
+			e.consoleStr = string(e.console[start:])
+		} else {
+			e.consoleStr = ""
+		}
 	}
+	s.Console = e.consoleStr
 	s.ConsolePos = e.consolePos
 	if e.ws != nil {
 		s.WSEnabled = true

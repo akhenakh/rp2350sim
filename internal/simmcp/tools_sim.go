@@ -226,6 +226,14 @@ func (c *Controller) simRunFor(ctx context.Context, req mcp.CallToolRequest) (*m
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+	// The chunk that reaches the target can also be the one that prints the
+	// expected text; check once more after the loop so it is not missed.
+	if expect != "" && !matched {
+		text, _ := c.Mach.ConsoleSince(startPos)
+		if strings.Contains(text, expect) {
+			matched = true
+		}
+	}
 	// sim_run_for is synchronous: leave the machine paused so the client can
 	// inspect memory, registers and screenshots without the loop moving on.
 	c.Mach.SetRunning(false)
@@ -344,18 +352,20 @@ func (c *Controller) driveInput(ctx context.Context, req mcp.CallToolRequest) (*
 		if steps != 0 {
 			// Quadrature decoding needs each phase transition, not a jump of
 			// N phases at once. Queue them at the scripted 20 ms spacing and
-			// let the machine run until the phase lands.
-			start := int(c.Mach.Snapshot().Inputs[id].Phase)
+			// wait until the queue drains: comparing the phase modulo 4 would
+			// return immediately for a whole detent.
 			c.Mach.QueueEncoder(id, steps)
 			c.Mach.SetRunning(true)
-			want := uint8((start + steps) & 3)
 			n := steps
 			if n < 0 {
 				n = -n
 			}
 			deadline := time.Now().Add(time.Duration(n)*20*time.Millisecond + 500*time.Millisecond)
 			for time.Now().Before(deadline) {
-				if c.Mach.Snapshot().Inputs[id].Phase == want {
+				if c.Mach.PendingEncoderSteps(id) == 0 {
+					break
+				}
+				if _, running, halted, stopped, hang := c.Mach.RunState(); !running || halted || stopped || hang != "" {
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
@@ -384,9 +394,11 @@ func (c *Controller) injectTouch(ctx context.Context, req mcp.CallToolRequest) (
 		return failf("%v", err), nil
 	}
 	hold := time.Duration(req.GetInt("hold_ms", 150)) * time.Millisecond
+	wait := hold
 	var steps []automation.Step
 	if _, ok := req.GetArguments()["to_x"]; ok {
 		dur := time.Duration(req.GetInt("duration_ms", 200)) * time.Millisecond
+		wait = dur
 		steps = []automation.Step{{
 			Kind:     automation.KindDrag,
 			Point:    automation.Point{X: req.GetInt("x", 0), Y: req.GetInt("y", 0), Native: native, Target: target},
@@ -406,15 +418,20 @@ func (c *Controller) injectTouch(ctx context.Context, req mcp.CallToolRequest) (
 	if err := c.Mach.RunSteps(steps); err != nil {
 		return failf("inject touch: %v", err), nil
 	}
-	time.Sleep(minDuration(hold+50*time.Millisecond, 2*time.Second))
-	return jsonText(map[string]any{"status": c.status()})
-}
-
-func minDuration(a, b time.Duration) time.Duration {
-	if a < b {
-		return a
+	// Wait on the virtual clock: a fixed wall sleep wastes time in turbo and
+	// can return before the release on slow firmware. Scale the wall bound so
+	// a machine running well below 1x still completes the tap.
+	deadline := time.Now().Add(wait*10 + 2*time.Second)
+	for time.Now().Before(deadline) {
+		if !c.Mach.QuickRunning() {
+			break
+		}
+		if _, running, halted, stopped, hang := c.Mach.RunState(); !running || halted || stopped || hang != "" {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
-	return b
+	return jsonText(map[string]any{"status": c.status()})
 }
 
 func (c *Controller) runScenario(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

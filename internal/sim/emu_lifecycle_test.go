@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/midi"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
@@ -22,6 +23,21 @@ func writeLoopFirmware(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestCloseStopsBackgroundLoop(t *testing.T) {
+	m := New(Options{})
+	done := make(chan struct{})
+	go func() {
+		m.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not stop the background loop")
+	}
+	m.Close() // later calls are no-ops
 }
 
 func TestReloadPreservesPauseAndFailureState(t *testing.T) {

@@ -35,10 +35,11 @@ func (c *Controller) addScreenshotTools(s *server.MCPServer) {
 	), c.screenshotScope)
 
 	s.AddTool(mcp.NewTool("screenshot_logic",
-		mcp.WithDescription("Render the logic-analyzer lanes (synthesized from tapped protocols or raw pin samples) to a PNG image."),
+		mcp.WithDescription("Render the logic-analyzer lanes (synthesized from tapped protocols or raw pin samples) to a PNG image. protocol selects one tapped bus when several have traffic."),
 		mcp.WithNumber("width", mcp.DefaultNumber(1000), mcp.Min(64), mcp.Max(4096)),
 		mcp.WithNumber("height", mcp.DefaultNumber(320), mcp.Min(64), mcp.Max(4096)),
 		mcp.WithString("source", mcp.Enum("auto", "taps", "pins"), mcp.DefaultString("auto")),
+		mcp.WithString("protocol", mcp.Enum("auto", "uart", "i2c", "spi", "pins"), mcp.DefaultString("auto"), mcp.Description("Tapped protocol to render; auto picks the first with traffic.")),
 		mcp.WithString("save_path"),
 	), c.screenshotLogic)
 }
@@ -122,14 +123,18 @@ func (c *Controller) screenshotScope(ctx context.Context, req mcp.CallToolReques
 func (c *Controller) screenshotLogic(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	pins, samples, interval := c.Mach.LogicData()
 	source := req.GetString("source", "auto")
+	protocol := req.GetString("protocol", "auto")
 	width, height := req.GetInt("width", 1000), req.GetInt("height", 320)
 	lines := c.logicLines(source)
 	var wavePins []int
 	var waveSamples []devices.TraceSample
 	if source != "pins" {
-		wavePins, waveSamples = c.tappedWave()
+		wavePins, waveSamples = c.tappedWaveFor(protocol)
 	}
 	if len(waveSamples) == 0 {
+		if protocol != "auto" && protocol != "pins" && source != "pins" {
+			return failf("no %s traffic captured (enable configure_logic and let the firmware run)", protocol), nil
+		}
 		wavePins, waveSamples = pins, samples
 	}
 	if len(wavePins) == 0 || len(waveSamples) == 0 {
@@ -189,13 +194,16 @@ func (c *Controller) logicLines(source string) []devices.LogicLine {
 	return out
 }
 
-// tappedWave prefers synthesized protocol traffic over raw pin samples.
-func (c *Controller) tappedWave() ([]int, []devices.TraceSample) {
+// tappedWaveFor returns the synthesized wave for one protocol. "auto" keeps
+// the historical order (UART, I2C, SPI); an explicit protocol lets a board
+// with several buses ask for the one it wants instead of losing the others.
+func (c *Controller) tappedWaveFor(protocol string) ([]int, []devices.TraceSample) {
 	b := c.Mach.Board()
 	if b == nil || b.Logic == nil {
 		return nil, nil
 	}
-	if d := b.Logic.UART; d != nil {
+	want := func(name string) bool { return protocol == "auto" || protocol == name }
+	if d := b.Logic.UART; d != nil && want("uart") {
 		var data []byte
 		for _, ev := range c.Mach.UARTEvents() {
 			if ev.Bus == d.Bus && !ev.In {
@@ -206,7 +214,7 @@ func (c *Controller) tappedWave() ([]int, []devices.TraceSample) {
 			return devices.SynthesizeUARTWave(data, d.Baud, d.TX)
 		}
 	}
-	if d := b.Logic.I2C; d != nil {
+	if d := b.Logic.I2C; d != nil && want("i2c") {
 		ev := c.Mach.I2CEvents()
 		if len(ev) > 0 {
 			phases := make([]devices.I2CPhase, 0, len(ev))
@@ -220,7 +228,7 @@ func (c *Controller) tappedWave() ([]int, []devices.TraceSample) {
 			return devices.SynthesizeI2CWave(phases, d.Bus, lines)
 		}
 	}
-	if d := b.Logic.SPI; d != nil {
+	if d := b.Logic.SPI; d != nil && want("spi") {
 		ev := c.Mach.SPIEvents()
 		if len(ev) > 0 {
 			lines := []devices.LogicLine{

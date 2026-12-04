@@ -71,22 +71,9 @@ func (c *Controller) addIOTools(s *server.MCPServer) {
 }
 
 func (c *Controller) readConsole(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	s := c.Mach.Snapshot()
-	con := s.Console
-	pos := s.ConsolePos
-	start := 0
-	if since := int64(req.GetInt("since_pos", 0)); since > 0 {
-		switch {
-		case since > pos:
-			// The console was cleared or reloaded after the cursor was taken;
-			// return the whole retained buffer.
-			start = 0
-		default:
-			start = max(len(con)-int(pos-since), 0)
-		}
-	}
-	start = min(start, len(con))
-	text := con[start:]
+	// ConsoleSince uses the full 64 KiB retained buffer and avoids cloning the
+	// whole machine state for a console poll.
+	text, pos := c.Mach.ConsoleSince(int64(req.GetInt("since_pos", 0)))
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -334,6 +321,7 @@ func (c *Controller) readTraces(ctx context.Context, req mcp.CallToolRequest) (*
 // traceLines groups ITM character writes into lines, matching the Trace tab.
 // Non-ITM events flush the current line and stand alone.
 func traceLines(ev []rp2350.TraceEvent, port int) []traceLine {
+	const maxTraceLine = 4096
 	var out []traceLine
 	var cur *traceLine
 	flush := func() {
@@ -353,6 +341,10 @@ func traceLines(ev []rp2350.TraceEvent, port int) []traceLine {
 			cur.Text += e.Text
 			if strings.HasSuffix(cur.Text, "\n") {
 				cur.Text = strings.TrimRight(cur.Text, "\r\n")
+				flush()
+			} else if len(cur.Text) >= maxTraceLine {
+				// A firmware that streams without a newline must not grow a
+				// single line without bound; split it like the Trace tab.
 				flush()
 			}
 			continue

@@ -28,7 +28,11 @@ type mcpConfig struct {
 // loop. The normal CLI path is untouched when neither flag is set.
 func runMCP(cfg mcpConfig) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	m := sim.New(sim.Options{})
+	// The MCP machine has no display to pace for: an agent's sim_run_for should
+	// advance as fast as the host allows. sim_control set_turbo can still turn
+	// real-time pacing back on.
+	m := sim.New(sim.Options{Turbo: true})
+	defer m.Close()
 	defer m.SaveFlash()
 	defer m.SaveOTP()
 	defer m.SyncSD()
