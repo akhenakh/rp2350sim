@@ -135,7 +135,7 @@ func recordInput(step automation.Step) {
 func replayRecording(reset bool) {
 	steps := append([]automation.Step(nil), recorder.steps...)
 	if len(steps) == 0 {
-		clipMsg = "nothing recorded"
+		clipMsg = "nothing recorded — record a touch or board input first"
 		return
 	}
 	recorder.on = false
@@ -145,12 +145,15 @@ func replayRecording(reset bool) {
 	emu.SetRunning(true)
 	if err := emu.ScriptStart("recording", steps); err != nil {
 		clipMsg = err.Error()
+	} else {
+		clipMsg = fmt.Sprintf("playing %d recorded steps", len(steps))
 	}
+	RequestNextFrame()
 }
 
 func copyRecordingCLI() {
 	if len(recorder.steps) == 0 {
-		clipMsg = "nothing recorded"
+		clipMsg = "nothing recorded — record a touch or board input first"
 		return
 	}
 	board := "board"
@@ -170,7 +173,7 @@ func copyRecordingCLI() {
 
 func copyRecordingYAML() {
 	if len(recorder.steps) == 0 {
-		clipMsg = "nothing recorded"
+		clipMsg = "nothing recorded — record a touch or board input first"
 		return
 	}
 	var b strings.Builder
@@ -196,6 +199,16 @@ func boardDisplaySize() (int, int) {
 	return 320, 240
 }
 
+func runSteps(steps []automation.Step) bool {
+	if err := emu.RunSteps(steps); err != nil {
+		clipMsg = err.Error()
+		RequestNextFrame()
+		return false
+	}
+	RequestNextFrame()
+	return true
+}
+
 func runGesture(name string, gesture byte) {
 	w, h := boardDisplaySize()
 	x0, x1 := w/5, w*4/5
@@ -212,41 +225,49 @@ func runGesture(name string, gesture byte) {
 		from, to = automation.Point{X: w / 2, Y: y0}, automation.Point{X: w / 2, Y: y1}
 	}
 	emu.SetRunning(true)
-	emu.RunSteps([]automation.Step{{
+	if runSteps([]automation.Step{{
 		Kind: automation.KindDrag, Point: from, To: to,
 		Duration: 150 * time.Millisecond, Gesture: gesture,
-	}})
+	}}) {
+		clipMsg = "sent " + name + " swipe"
+	}
 }
 
 func runDoubleTap() {
 	w, h := boardDisplaySize()
 	p := automation.Point{X: w / 2, Y: h / 2}
 	emu.SetRunning(true)
-	emu.RunSteps([]automation.Step{
+	if runSteps([]automation.Step{
 		{Kind: automation.KindTap, Point: p, Hold: 60 * time.Millisecond},
 		{Kind: automation.KindWait, Wait: 80 * time.Millisecond},
 		{Kind: automation.KindTap, Point: p, Hold: 60 * time.Millisecond, Gesture: automation.GestureDouble},
-	})
+	}) {
+		clipMsg = "sent double tap"
+	}
 }
 
 func runLongPress() {
 	w, h := boardDisplaySize()
 	emu.SetRunning(true)
-	emu.RunSteps([]automation.Step{{
+	if runSteps([]automation.Step{{
 		Kind:  automation.KindTap,
 		Point: automation.Point{X: w / 2, Y: h / 2},
 		Hold:  700 * time.Millisecond, Gesture: automation.GestureLong,
-	}})
+	}}) {
+		clipMsg = "sent long press"
+	}
 }
 
 func runTargetTap(t automation.Target) {
 	cx, cy := t.Centre()
 	emu.SetRunning(true)
-	emu.RunSteps([]automation.Step{{
+	if runSteps([]automation.Step{{
 		Kind:  automation.KindTap,
 		Point: automation.Point{X: cx, Y: cy, Target: t.ID},
 		Hold:  150 * time.Millisecond,
-	}})
+	}}) {
+		clipMsg = "tapped " + t.Label
+	}
 }
 
 // lcdOverlay copies the framebuffer and draws target boxes and the live touch
@@ -327,47 +348,52 @@ func drawRing(img *image.RGBA, cx, cy, r int, c rgba) {
 // touchTools renders the taps, gestures and recorder under the LCD image.
 func touchTools(snap MachineState) {
 	Container(Attrs(Gap(5), Pad(8), Corners(6), Background(220, 10, 16, 1)), func() {
-		var targets []automation.Target
-		if selectedBoard != nil && selectedBoard.Touch != nil {
-			targets = selectedBoard.Touch.Targets
-		}
-		Container(Attrs(Row, Gap(5), Wrap, CrossMid), func() {
-			if len(targets) > 0 {
-				label := "Targets"
-				if lcdShowTargets {
-					label = "Hide targets"
-				}
-				if Button(NoIcon, label) {
-					lcdShowTargets = !lcdShowTargets
-					RequestNextFrame()
-				}
-				for _, t := range targets {
-					if Button(NoIcon, t.Label) {
-						runTargetTap(t)
+		if snap.Touch == nil {
+			Label("This board has no touch controller — record board controls from the Board tab.",
+				FontSize(11), TextColor(140, 45, 65, 1))
+		} else {
+			var targets []automation.Target
+			if selectedBoard != nil && selectedBoard.Touch != nil {
+				targets = selectedBoard.Touch.Targets
+			}
+			Container(Attrs(Row, Gap(5), Wrap, CrossMid), func() {
+				if len(targets) > 0 {
+					label := "Targets"
+					if lcdShowTargets {
+						label = "Hide targets"
+					}
+					if Button(NoIcon, label) {
+						lcdShowTargets = !lcdShowTargets
+						RequestNextFrame()
+					}
+					for _, t := range targets {
+						if Button(NoIcon, t.Label) {
+							runTargetTap(t)
+						}
 					}
 				}
-			}
-			for _, g := range []struct {
-				label string
-				name  string
-				code  byte
-			}{
-				{"←", "left", automation.GestureLeft},
-				{"→", "right", automation.GestureRight},
-				{"↑", "up", automation.GestureUp},
-				{"↓", "down", automation.GestureDown},
-			} {
-				if Button(NoIcon, g.label) {
-					runGesture(g.name, g.code)
+				for _, g := range []struct {
+					label string
+					name  string
+					code  byte
+				}{
+					{"←", "left", automation.GestureLeft},
+					{"→", "right", automation.GestureRight},
+					{"↑", "up", automation.GestureUp},
+					{"↓", "down", automation.GestureDown},
+				} {
+					if Button(NoIcon, g.label) {
+						runGesture(g.name, g.code)
+					}
 				}
-			}
-			if Button(NoIcon, "Double") {
-				runDoubleTap()
-			}
-			if Button(NoIcon, "Long") {
-				runLongPress()
-			}
-		})
+				if Button(NoIcon, "Double") {
+					runDoubleTap()
+				}
+				if Button(NoIcon, "Long") {
+					runLongPress()
+				}
+			})
+		}
 		recorderControls(snap)
 	})
 }
@@ -403,6 +429,7 @@ func recorderControls(snap MachineState) {
 			}
 			if Button(NoIcon, "Clear") {
 				recorder.clear()
+				clipMsg = ""
 				RequestNextFrame()
 			}
 			Filler(1)

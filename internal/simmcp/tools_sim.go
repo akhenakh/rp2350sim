@@ -380,7 +380,9 @@ func (c *Controller) injectTouch(ctx context.Context, req mcp.CallToolRequest) (
 			Hold:  hold, Gesture: gesture,
 		}}
 	}
-	c.Mach.RunSteps(steps)
+	if err := c.Mach.RunSteps(steps); err != nil {
+		return failf("inject touch: %v", err), nil
+	}
 	time.Sleep(minDuration(hold+50*time.Millisecond, 2*time.Second))
 	return jsonText(map[string]any{"status": c.status()})
 }

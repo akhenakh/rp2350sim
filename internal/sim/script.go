@@ -119,21 +119,26 @@ func (e *Machine) startScriptLocked(name string, steps []automation.Step) error 
 }
 
 // RunSteps compiles and runs a short one-shot sequence (a target chip, a
-// gesture button) without touching the current scenario.
-func (e *Machine) RunSteps(steps []automation.Step) {
+// gesture button) without touching the current scenario. It returns the
+// compile error so the caller can show why the board rejected the action.
+func (e *Machine) RunSteps(steps []automation.Step) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.board == nil || len(steps) == 0 {
-		return
+	if len(steps) == 0 {
+		return nil
+	}
+	if e.board == nil {
+		return fmt.Errorf("no board selected")
 	}
 	compiled, geom, err := e.compileForBoardLocked(steps)
 	if err != nil {
-		return
+		return err
 	}
 	if e.scriptHost == nil {
 		e.scriptHost = &uiScriptHost{e: e}
 	}
 	e.quick = automation.New(e.scriptHost, geom, compiled)
+	return nil
 }
 
 func (e *Machine) compileForBoardLocked(steps []automation.Step) ([]automation.Step, automation.Geometry, error) {
