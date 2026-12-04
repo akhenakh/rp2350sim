@@ -85,6 +85,38 @@ func runStackWrite(t *testing.T, hw1, hw2 uint16, sp, limit uint32) {
 	}
 }
 
+func TestStackLimitLoadToSP(t *testing.T) {
+	b := newTestBusAt(0x20000000, 1<<16)
+	c := New(b)
+	const limit = 0x20008000
+	c.SetStackLimits(limit, 0)
+	c.R[13] = limit
+	c.MSP = limit
+	c.R[0] = 0x20000000 // ldr.w sp, [r0]
+	b.Write32(0x20000000, limit-16)
+	b.Write16(0x20000010, 0xF8D0)
+	b.Write16(0x20000012, 0xD000)
+	c.R[15] = 0x20000010
+	calls := 0
+	c.StackFault = func(*CPU) bool { calls++; return true }
+	c.Step()
+	if calls != 1 {
+		t.Fatalf("StackFault calls = %d, want 1", calls)
+	}
+	if c.R[13] != limit {
+		t.Fatalf("SP = %#x, want unchanged %#x", c.R[13], limit)
+	}
+
+	// A load at or above the limit commits.
+	b.Write32(0x20000000, limit+16)
+	calls = 0
+	c.R[15] = 0x20000010
+	c.Step()
+	if calls != 0 || c.R[13] != limit+16 {
+		t.Fatalf("valid load: calls=%d SP=%#x", calls, c.R[13])
+	}
+}
+
 func TestStackLimitPrechecksDescendingWrites(t *testing.T) {
 	const limit = 0x20008000
 	// strd r0, r1, [sp, #-8]!

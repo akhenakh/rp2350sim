@@ -580,7 +580,29 @@ func (c *CPU) stackOK(newSP uint32) bool {
 	if limit == 0 || newSP >= limit {
 		return true
 	}
-	return c.StackFault == nil || !c.StackFault(c)
+	if c.StackFault == nil {
+		return true
+	}
+	// The stacked return address of a synchronous STKOF fault is the
+	// faulting instruction, not the one after it, so the handler can retry
+	// or terminate at the right PC.
+	saved := c.R[15]
+	c.R[15] = c.curPC
+	if c.StackFault(c) {
+		return false
+	}
+	c.R[15] = saved
+	return true
+}
+
+// writeLoadResult stores a load into Rt, applying the stack limit when the
+// destination is SP (LDR/LDRB/LDRH/LDRD SP, ...).
+func (c *CPU) writeLoadResult(rt, v uint32) bool {
+	if rt == 13 && c.stackLimitSet && !c.stackOK(v) {
+		return false
+	}
+	c.R[rt] = v
+	return true
 }
 
 func (c *CPU) advanceIT() {

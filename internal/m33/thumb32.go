@@ -168,6 +168,9 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 					havePC = true
 					continue
 				}
+				if i == 13 && c.stackLimitSet && !c.stackOK(v) {
+					return
+				}
 				c.R[i] = v
 			}
 		}
@@ -202,6 +205,9 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 					pcVal = v
 					havePC = true
 					continue
+				}
+				if i == 13 && c.stackLimitSet && !c.stackOK(v) {
+					return
 				}
 				c.R[i] = v
 			}
@@ -317,8 +323,10 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 			}
 		}
 		if load {
-			c.R[rt] = c.Bus.Read32(addr)
-			c.R[rt2] = c.Bus.Read32(addr + 4)
+			if !c.writeLoadResult(rt, c.Bus.Read32(addr)) {
+				return
+			}
+			c.writeLoadResult(rt2, c.Bus.Read32(addr+4))
 		} else {
 			c.Bus.Write32(addr, c.R[rt])
 			c.Bus.Write32(addr+4, c.R[rt2])
@@ -346,13 +354,19 @@ func (c *CPU) undecoded(hw1, hw2 uint16) {
 // loadExclusive performs the load half of LDREX/LDREXB/LDREXH and the acquire
 // variants: the value is loaded and the exclusive monitor armed.
 func (c *CPU) loadExclusive(addr, rt uint32, size int) {
+	var v uint32
 	switch size {
 	case 1:
-		c.R[rt] = uint32(c.Bus.Read8(addr))
+		v = uint32(c.Bus.Read8(addr))
 	case 2:
-		c.R[rt] = uint32(c.Bus.Read16(addr))
+		v = uint32(c.Bus.Read16(addr))
 	default:
-		c.R[rt] = c.Bus.Read32(addr)
+		v = c.Bus.Read32(addr)
+	}
+	if !c.writeLoadResult(rt, v) {
+		// A violated SP stack limit abandons the instruction; do not arm the
+		// exclusive monitor for a load that did not complete.
+		return
 	}
 	c.monitor = addr
 	c.monitorValid = true
@@ -741,22 +755,22 @@ func (c *CPU) exec32LoadStore(hw1, hw2 uint16) {
 			if rt == 15 {
 				c.branchTo(c.Bus.Read32(addr))
 			} else {
-				c.R[rt] = c.Bus.Read32(addr)
+				c.writeLoadResult(rt, c.Bus.Read32(addr))
 			}
 		case 1:
 			if rt != 15 {
 				if signed {
-					c.R[rt] = uint32(int32(int8(c.Bus.Read8(addr))))
+					c.writeLoadResult(rt, uint32(int32(int8(c.Bus.Read8(addr)))))
 				} else {
-					c.R[rt] = uint32(c.Bus.Read8(addr))
+					c.writeLoadResult(rt, uint32(c.Bus.Read8(addr)))
 				}
 			}
 		case 3:
 			if rt != 15 {
 				if signed {
-					c.R[rt] = uint32(int32(int16(c.Bus.Read16(addr))))
+					c.writeLoadResult(rt, uint32(int32(int16(c.Bus.Read16(addr)))))
 				} else {
-					c.R[rt] = uint32(c.Bus.Read16(addr))
+					c.writeLoadResult(rt, uint32(c.Bus.Read16(addr)))
 				}
 			}
 		}
@@ -845,9 +859,9 @@ func (c *CPU) doLoadStore(op uint32, signed bool, addr, rt uint32) {
 	if signed {
 		switch op & 3 {
 		case 1: // LDRSB
-			c.R[rt] = uint32(int32(int8(c.Bus.Read8(addr))))
+			c.writeLoadResult(rt, uint32(int32(int8(c.Bus.Read8(addr)))))
 		case 3: // LDRSH
-			c.R[rt] = uint32(int32(int16(c.Bus.Read16(addr))))
+			c.writeLoadResult(rt, uint32(int32(int16(c.Bus.Read16(addr)))))
 		}
 		return
 	}
@@ -855,11 +869,11 @@ func (c *CPU) doLoadStore(op uint32, signed bool, addr, rt uint32) {
 	case 0:
 		c.Bus.Write8(addr, uint8(c.R[rt]))
 	case 1:
-		c.R[rt] = uint32(c.Bus.Read8(addr))
+		c.writeLoadResult(rt, uint32(c.Bus.Read8(addr)))
 	case 2:
 		c.Bus.Write16(addr, uint16(c.R[rt]))
 	case 3:
-		c.R[rt] = uint32(c.Bus.Read16(addr))
+		c.writeLoadResult(rt, uint32(c.Bus.Read16(addr)))
 	case 4:
 		c.Bus.Write32(addr, c.R[rt])
 	case 5:
@@ -867,7 +881,7 @@ func (c *CPU) doLoadStore(op uint32, signed bool, addr, rt uint32) {
 			c.branchTo(c.Bus.Read32(addr))
 			return
 		}
-		c.R[rt] = c.Bus.Read32(addr)
+		c.writeLoadResult(rt, c.Bus.Read32(addr))
 	}
 }
 
