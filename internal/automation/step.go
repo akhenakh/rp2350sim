@@ -2,6 +2,7 @@ package automation
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -180,6 +181,9 @@ func ParseDuration(s string) (time.Duration, error) {
 		return time.Duration(n) * time.Millisecond, nil
 	}
 	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
 		return time.Duration(f * float64(time.Millisecond)), nil
 	}
 	d, err := time.ParseDuration(s)
@@ -198,6 +202,16 @@ func FormatDuration(d time.Duration) string {
 		return fmt.Sprintf("%dms", d/time.Millisecond)
 	}
 	return d.String()
+}
+
+// parseFiniteFloat parses a scripted number and rejects NaN/Inf, which
+// strconv accepts but which cannot be clamped or scheduled meaningfully.
+func parseFiniteFloat(s string) (float64, error) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("not a finite number")
+	}
+	return v, nil
 }
 
 // UnmarshalYAML decodes one step mapping. A step contains exactly one action
@@ -516,9 +530,9 @@ func (s *Step) decodeADC(node *yaml.Node) error {
 		if !ok {
 			return fmt.Errorf("expected id=volts")
 		}
-		v, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+		v, err := parseFiniteFloat(val)
 		if err != nil {
-			return fmt.Errorf("volts must be a number")
+			return fmt.Errorf("volts must be a finite number")
 		}
 		s.Input, s.Volts = strings.TrimSpace(id), v
 		return requireInput(s.Input)
@@ -535,9 +549,9 @@ func (s *Step) decodeADC(node *yaml.Node) error {
 	if n := firstField(fields, "volts", "voltage", "value"); n == nil {
 		return fmt.Errorf("missing volts")
 	} else {
-		v, convErr := strconv.ParseFloat(strings.TrimSpace(n.Value), 64)
+		v, convErr := parseFiniteFloat(n.Value)
 		if convErr != nil {
-			return fmt.Errorf("volts must be a number")
+			return fmt.Errorf("volts must be a finite number")
 		}
 		s.Volts = v
 	}

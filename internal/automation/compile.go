@@ -61,6 +61,16 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 		}
 		return nil
 	}
+	// The bootsel input may carry a custom id; the bootsel: shorthand is
+	// spelled without one, so resolve it to whatever the board declares.
+	bootselID := func() (string, bool) {
+		for id, kind := range inputs {
+			if kind == "bootsel" {
+				return id, true
+			}
+		}
+		return "", false
+	}
 
 	for i := range out {
 		s := &out[i]
@@ -103,6 +113,13 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 				s.Interval = 10 * time.Millisecond
 			}
 		case KindPress, KindRelease, KindButton:
+			if s.Input == "bootsel" {
+				if _, ok := inputs[s.Input]; !ok {
+					if id, ok := bootselID(); ok {
+						s.Input = id
+					}
+				}
+			}
 			kind, ok := inputs[s.Input]
 			if !ok {
 				return nil, fmt.Errorf("step %d: %s: board has no input %q", i+1, s.Kind, s.Input)
@@ -132,8 +149,12 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 				return nil, fmt.Errorf("step %d: %w", i+1, err)
 			}
 		case KindBootsel:
-			if err := needInput(s, "bootsel"); err != nil {
-				return nil, fmt.Errorf("step %d: %w", i+1, err)
+			if s.Input == "" || inputs[s.Input] != "bootsel" {
+				id, ok := bootselID()
+				if !ok {
+					return nil, fmt.Errorf("step %d: bootsel: board has no bootsel input", i+1)
+				}
+				s.Input = id
 			}
 		case KindWaitPixel, KindAssertPixel:
 			if !geom.HasDisplay() {

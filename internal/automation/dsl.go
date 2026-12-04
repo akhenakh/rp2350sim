@@ -95,7 +95,10 @@ func parseDSLStep(spec string) (Step, error) {
 			return s, fmt.Errorf("expected id=volts")
 		}
 		s.Input = strings.TrimSpace(id)
-		s.Volts, err = strconv.ParseFloat(strings.TrimSpace(val), 64)
+		s.Volts, err = parseFiniteFloat(val)
+		if err != nil {
+			err = fmt.Errorf("volts must be a finite number")
+		}
 	case "bootsel", "boot":
 		s.Kind = KindBootsel
 		s.Input = "bootsel"

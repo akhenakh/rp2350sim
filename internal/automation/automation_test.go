@@ -205,6 +205,49 @@ func TestCompileResolvesTargets(t *testing.T) {
 	}
 }
 
+func TestGeometryRoundTrip(t *testing.T) {
+	cases := []Geometry{
+		{DisplayW: 240, DisplayH: 320, PanelW: 240, PanelH: 320, Rotation: 0, HasLCD: true},
+		{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90, HasLCD: true},
+		{DisplayW: 320, DisplayH: 240, PanelW: 320, PanelH: 240, Rotation: 180, HasLCD: true},
+		{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 270, HasLCD: true},
+	}
+	for _, g := range cases {
+		points := [][2]int{
+			{0, 0}, {g.DisplayW - 1, 0}, {0, g.DisplayH - 1},
+			{g.DisplayW - 1, g.DisplayH - 1}, {g.DisplayW / 2, g.DisplayH / 2},
+		}
+		for _, p := range points {
+			nx, ny := g.Native(p[0], p[1])
+			x, y := g.Display(nx, ny)
+			if x != p[0] || y != p[1] {
+				t.Errorf("rotation %d: %d,%d -> native %d,%d -> %d,%d",
+					g.Rotation, p[0], p[1], nx, ny, x, y)
+			}
+		}
+	}
+}
+
+func TestCompileCustomBootselID(t *testing.T) {
+	inputs := map[string]string{"my_boot": "bootsel"}
+	steps := parseStepsYAML(t, "steps:\n  - bootsel: on\n")
+	got, err := Compile(steps, nil, testGeometry(), inputs)
+	if err != nil {
+		t.Fatalf("bootsel with custom id: %v", err)
+	}
+	if got[0].Input != "my_boot" {
+		t.Fatalf("bootsel input = %q, want my_boot", got[0].Input)
+	}
+	press := parseStepsYAML(t, "steps:\n  - press: bootsel\n")
+	got, err = Compile(press, nil, testGeometry(), inputs)
+	if err != nil {
+		t.Fatalf("press bootsel with custom id: %v", err)
+	}
+	if got[0].Input != "my_boot" {
+		t.Fatalf("press input = %q, want my_boot", got[0].Input)
+	}
+}
+
 func TestRunnerTapAndHold(t *testing.T) {
 	steps := parseStepsYAML(t, "steps:\n  - tap: { x: 160, y: 120, hold: 100ms }\n  - press: btn1\n")
 	steps, err := Compile(steps, nil, testGeometry(), testInputs())

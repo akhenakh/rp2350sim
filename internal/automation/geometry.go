@@ -77,19 +77,23 @@ func (g Geometry) Display(nx, ny int) (int, int) {
 		return nx, ny
 	}
 	var fx, fy float64
+	// Invert Native from the native pixel centre, so a display coordinate
+	// maps back to the same pixel on flipped axes instead of shifting by one.
+	nfx := (float64(nx) + 0.5) / float64(g.PanelW)
+	nfy := (float64(ny) + 0.5) / float64(g.PanelH)
 	switch g.Rotation {
 	case 90:
-		fx = float64(ny) / float64(g.PanelH)
-		fy = 1 - float64(nx)/float64(g.PanelW)
+		fx = nfy
+		fy = 1 - nfx
 	case 180:
-		fx = 1 - float64(nx)/float64(g.PanelW)
-		fy = 1 - float64(ny)/float64(g.PanelH)
+		fx = 1 - nfx
+		fy = 1 - nfy
 	case 270:
-		fx = 1 - float64(ny)/float64(g.PanelH)
-		fy = float64(nx) / float64(g.PanelW)
+		fx = 1 - nfy
+		fy = nfx
 	default:
-		fx = float64(nx) / float64(g.PanelW)
-		fy = float64(ny) / float64(g.PanelH)
+		fx = nfx
+		fy = nfy
 	}
 	x := int(fx * float64(g.DisplayW))
 	y := int(fy * float64(g.DisplayH))

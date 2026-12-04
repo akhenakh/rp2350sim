@@ -1017,6 +1017,9 @@ Rules to remember:
 - **Every variant needs a unique `id`.** The base entry is a real board (here
   the healthy scenario) unless you put the anchor under a top-level
   `templates:` mapping, which the loader ignores.
+- **`-check-boards` follows merge keys and aliases.** A merged base is checked
+  against the board schema, so an unknown field in a template is still
+  reported at the template's line.
 - **The UI lists every variant.** Point `RP2350SIM_BOARDS` at the scenario file
   to reproduce a CI failure interactively; the CLI selects one with `-board`.
 

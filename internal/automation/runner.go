@@ -1,8 +1,8 @@
 package automation
 
 import (
+	"bytes"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -349,7 +349,7 @@ func (r *Runner) runStep(now uint64) bool {
 		return true
 
 	case KindAssertConsole:
-		if !strings.Contains(string(r.console), s.Text) {
+		if !bytes.Contains(r.console, []byte(s.Text)) {
 			return stepErr("console does not contain %q", s.Text)
 		}
 		r.pc++
@@ -455,8 +455,15 @@ func (r *Runner) checkGate(now uint64) bool {
 	switch g.kind {
 	case KindWaitConsole:
 		from := min(g.from, len(r.console))
-		if strings.Contains(string(r.console[from:]), g.text) {
+		needle := []byte(g.text)
+		if bytes.Contains(r.console[from:], needle) {
 			return true
+		}
+		// Nothing matched after from. The next byte that can start a match is
+		// one after the current tail minus the needle, so every byte is
+		// scanned at most once while the gate stays open.
+		if len(needle) > 0 && len(r.console)-len(needle)+1 > g.from {
+			r.gate.from = len(r.console) - len(needle) + 1
 		}
 	case KindWaitFrame:
 		if n, ok := r.host.Draws(); ok && n >= g.frameBase+uint64(r.steps[r.pc].Count) {

@@ -42,8 +42,24 @@ func schemaDocument() map[string]any {
 }
 
 func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
+	checkSchemaNodeSeen(node, schema, out, nil)
+}
+
+// checkSchemaNodeSeen is checkSchemaNode with a visited set for merge-key
+// expansion. Aliases are resolved before the shape check so `sd: *sd` and
+// `- *gauge` are validated against the type their target defines.
+func checkSchemaNodeSeen(node *yaml.Node, schema map[string]any, out *[]Issue, seen map[*yaml.Node]bool) {
 	if node == nil || schema == nil {
 		return
+	}
+	for node.Kind == yaml.AliasNode {
+		if node.Alias == nil {
+			return
+		}
+		if seen != nil && seen[node.Alias] {
+			return
+		}
+		node = node.Alias
 	}
 	schema = resolveSchema(schema)
 	if schema == nil {
@@ -51,13 +67,13 @@ func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
 	}
 	if branches, ok := schema["oneOf"].([]any); ok {
 		if branch := matchingBranch(node, branches); branch != nil {
-			checkSchemaNode(node, branch, out)
+			checkSchemaNodeSeen(node, branch, out, seen)
 		}
 		return
 	}
 	if branches, ok := schema["anyOf"].([]any); ok {
 		if branch := matchingBranch(node, branches); branch != nil {
-			checkSchemaNode(node, branch, out)
+			checkSchemaNodeSeen(node, branch, out, seen)
 		}
 		return
 	}
@@ -73,10 +89,17 @@ func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i]
 			value := node.Content[i+1]
+			if key.Value == "<<" {
+				// YAML merge keys contribute the aliased mapping(s) to this
+				// object. Validate them against the same schema; the loader
+				// resolves the merge itself before decoding.
+				checkMergeValue(value, schema, out, seen)
+				continue
+			}
 			prop, known := props[key.Value]
 			if known {
 				if child, ok := prop.(map[string]any); ok {
-					checkSchemaNode(value, child, out)
+					checkSchemaNodeSeen(value, child, out, seen)
 				}
 				continue
 			}
@@ -88,7 +111,7 @@ func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
 						"remove it or check the spelling"))
 				}
 			case map[string]any:
-				checkSchemaNode(value, extra, out)
+				checkSchemaNodeSeen(value, extra, out, seen)
 			}
 		}
 	case "array":
@@ -98,7 +121,7 @@ func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
 		}
 		item, _ := schema["items"].(map[string]any)
 		for _, child := range node.Content {
-			checkSchemaNode(child, item, out)
+			checkSchemaNodeSeen(child, item, out, seen)
 		}
 	case "string":
 		if node.Kind != yaml.ScalarNode {
@@ -111,6 +134,33 @@ func checkSchemaNode(node *yaml.Node, schema map[string]any, out *[]Issue) {
 	case "boolean":
 		if node.Kind != yaml.ScalarNode {
 			*out = append(*out, schemaIssue(node, "expected true or false", ""))
+		}
+	}
+}
+
+// checkMergeValue validates a YAML merge key value: one aliased mapping or a
+// sequence of aliased mappings. The merged object is checked against the
+// enclosing schema, and the visited set stops a cyclic anchor from recursing.
+func checkMergeValue(node *yaml.Node, schema map[string]any, out *[]Issue, seen map[*yaml.Node]bool) {
+	for node != nil && node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if node == nil {
+		return
+	}
+	if seen == nil {
+		seen = map[*yaml.Node]bool{}
+	}
+	if seen[node] {
+		return
+	}
+	seen[node] = true
+	switch node.Kind {
+	case yaml.MappingNode:
+		checkSchemaNodeSeen(node, schema, out, seen)
+	case yaml.SequenceNode:
+		for _, child := range node.Content {
+			checkMergeValue(child, schema, out, seen)
 		}
 	}
 }

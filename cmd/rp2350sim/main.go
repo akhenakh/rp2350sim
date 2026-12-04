@@ -1850,7 +1850,14 @@ func main() {
 			geom = boardDef.TouchGeometry()
 			inputs = inputKinds(boardDef)
 		case touch != nil:
-			geom = automation.Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90}
+			geom = automation.Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90, HasLCD: true}
+		case lcd != nil:
+			// -lcd without touch is unrotated; its panel is the display.
+			geom = automation.Geometry{
+				DisplayW: lcd.Width, DisplayH: lcd.Height,
+				PanelW: lcd.Width, PanelH: lcd.Height,
+				HasLCD: true,
+			}
 		}
 		steps, name, err := compileScript(boardDef, *scenarioName, doFlag, geom, inputs)
 		if err != nil {
@@ -2226,7 +2233,9 @@ func main() {
 		exitCode = 4
 	case scriptFailed != "":
 		exitCode = 6
-	case scriptRunner != nil && !scriptDone:
+	case scriptRunner != nil && !scriptDone && (!*stopExpect || !expects.all):
+		// -stop-on-expect intentionally ends the run early; an unfinished
+		// scenario is not a failure in that case.
 		exitCode = 6
 	case halted && !*allowHalt:
 		exitCode = 3
@@ -2237,7 +2246,7 @@ func main() {
 			slog.String("detail", scriptFailed),
 			slog.Int("step", scriptPos),
 			slog.Int("steps", scriptSteps))
-	} else if scriptRunner != nil && !scriptDone {
+	} else if scriptRunner != nil && !scriptDone && (!*stopExpect || !expects.all) {
 		log.Error("scenario incomplete",
 			slog.String("name", scriptName),
 			slog.Int("step", scriptPos),

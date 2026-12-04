@@ -18,6 +18,54 @@ func TestCheckEmbedded(t *testing.T) {
 	}
 }
 
+func TestCheckYAMLAnchorsAndMergeKeys(t *testing.T) {
+	data := []byte(`templates:
+  base: &base
+    package: qfn80
+    sd: &sd
+      spi: 0
+      cs: 23
+boards:
+  - <<: *base
+    id: node-ok
+    name: Healthy
+    sd: *sd
+  - <<: *base
+    id: node-low
+    name: Low
+    sd:
+      <<: *sd
+      cs: 24
+`)
+	res := Check(data, "")
+	if len(res.Issues) != 0 {
+		t.Fatalf("issues = %+v", res.Issues)
+	}
+	if res.Boards != 2 {
+		t.Fatalf("boards = %d, want 2", res.Boards)
+	}
+}
+
+func TestCheckMergeKeyInheritsValidation(t *testing.T) {
+	data := []byte(`templates:
+  base: &base
+    bogus: true
+boards:
+  - <<: *base
+    id: merged
+`)
+	res := Check(data, "")
+	var found bool
+	for _, issue := range res.Issues {
+		if strings.Contains(issue.Message, `unknown field "bogus"`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("merged unknown field not reported: %+v", res.Issues)
+	}
+}
+
 func TestCheckDuplicateIDLineAndFix(t *testing.T) {
 	data := []byte(`boards:
   - id: dup
