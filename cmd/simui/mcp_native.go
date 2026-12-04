@@ -36,6 +36,9 @@ func (uiMCPHost) BoardSelected(b *board.BoardDef) error {
 		return nil
 	}
 	ok := uiDo(func() {
+		// Mirror selectBoard: the old board owns MIDI notes and bus
+		// terminals, and the scope channels come from the new board.
+		releaseBoardResources()
 		found := false
 		for i := range boards {
 			if boards[i].ID == b.ID {
@@ -49,6 +52,11 @@ func (uiMCPHost) BoardSelected(b *board.BoardDef) error {
 		}
 		selectedBoard = findBoard(b.ID)
 		clearInputViews()
+		if selectedBoard != nil {
+			scopePins = selectedBoard.ScopePins()
+		} else {
+			scopePins = nil
+		}
 		activeTab = tabBoard
 		frameTab = -1
 	})
@@ -59,20 +67,25 @@ func (uiMCPHost) BoardSelected(b *board.BoardDef) error {
 }
 
 func (uiMCPHost) BusTerminal(listen, tokens string) error {
-	var err error
-	uiDo(func() {
-		t := busTerms[listen]
-		if t == nil {
-			t, err = NewBusTerminal(listen)
-			if err == nil {
-				busTerms[listen] = t
-			}
+	// NewBusTerminal retries the dial for up to 2 seconds. Dial on this
+	// goroutine and only touch busTerms on the UI thread.
+	t, err := NewBusTerminal(listen)
+	if err != nil {
+		return err
+	}
+	ok := uiDo(func() {
+		if cur := busTerms[listen]; cur != nil {
+			t.Close()
+			cur.Send(tokens)
+			return
 		}
-		if err == nil {
-			t.Send(tokens)
-		}
+		busTerms[listen] = t
+		t.Send(tokens)
 	})
-	return err
+	if !ok {
+		return fmt.Errorf("UI did not process the bus terminal")
+	}
+	return nil
 }
 
 // startMCPIfRequested starts the MCP transports after the board and firmware

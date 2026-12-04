@@ -203,6 +203,57 @@ func TestHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestRunForPausesMachine(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	out := textOf(call(t, c, "sim_run_for", map[string]any{"seconds": 0.01}))
+	if !strings.Contains(out, `"status"`) {
+		t.Fatalf("sim_run_for = %s", out)
+	}
+	if m.Snapshot().Running {
+		t.Fatal("sim_run_for left the machine running")
+	}
+}
+
+func TestReadConsoleCursorReset(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	// A cursor past ConsolePos (after a clear or reload) must clamp, not
+	// slice the retained buffer out of range.
+	out := textOf(call(t, c, "read_console", map[string]any{"since_pos": 999999}))
+	if !strings.Contains(out, `"pos"`) {
+		t.Fatalf("read_console = %s", out)
+	}
+}
+
+func TestLoadFirmwareSnapshot(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	path := filepath.Join(t.TempDir(), "state.gob")
+	call(t, c, "snapshot_save", map[string]any{"path": path})
+	out := textOf(call(t, c, "load_firmware", map[string]any{"path": path}))
+	if !strings.Contains(out, `"cycles"`) {
+		t.Fatalf("load_firmware snapshot = %s", out)
+	}
+	if !m.Snapshot().Running {
+		t.Fatal("load_firmware .gob did not start the machine")
+	}
+}
+
+func TestWriteMemoryZero(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	addr := "0x2007fff0"
+	out := textOf(call(t, c, "write_memory", map[string]any{"address": addr, "value": 0}))
+	if !strings.Contains(out, `"written": 4`) {
+		t.Fatalf("write_memory = %s", out)
+	}
+	read := textOf(call(t, c, "read_memory", map[string]any{"address": addr, "size": 4, "format": "words32"}))
+	if !strings.Contains(read, "0x00000000") {
+		t.Fatalf("read_memory = %s", read)
+	}
+}
+
 func TestPaginationCaps(t *testing.T) {
 	items := make([]int, 250)
 	for i := range items {

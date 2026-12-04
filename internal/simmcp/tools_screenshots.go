@@ -83,15 +83,21 @@ func (c *Controller) screenshotScope(ctx context.Context, req mcp.CallToolReques
 	width, height := req.GetInt("width", 800), req.GetInt("height", 320)
 	vmax := float32(req.GetFloat("vmax", 3.3))
 	zoom := req.GetFloat("zoom", 1.0)
+	start := 0
 	if zoom > 1 {
 		n := int(float64(len(samples)) / zoom)
 		if n >= 2 {
-			samples = samples[len(samples)-n:]
+			start = len(samples) - n
+			samples = samples[start:]
 		}
 	}
 	marker := -1
 	if ok, _ := c.Mach.ScopeTriggered(); ok {
-		marker = c.Mach.ScopeTriggerIndex()
+		// ScopeTriggerIndex is relative to the full ring; the zoomed window
+		// starts at start.
+		if idx := c.Mach.ScopeTriggerIndex() - start; idx >= 0 {
+			marker = idx
+		}
 	}
 	img := devices.RenderScopeImage(pins, samples, width, height, vmax, marker)
 	type channel struct {

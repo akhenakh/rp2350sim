@@ -76,8 +76,16 @@ func (c *Controller) readConsole(ctx context.Context, req mcp.CallToolRequest) (
 	pos := s.ConsolePos
 	start := 0
 	if since := int64(req.GetInt("since_pos", 0)); since > 0 {
-		start = max(len(con)-int(pos-since), 0)
+		switch {
+		case since > pos:
+			// The console was cleared or reloaded after the cursor was taken;
+			// return the whole retained buffer.
+			start = 0
+		default:
+			start = max(len(con)-int(pos-since), 0)
+		}
 	}
+	start = min(start, len(con))
 	text := con[start:]
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {

@@ -70,7 +70,7 @@ when older data exists. Higher limits can return a lot of data.
 |---|---|
 | `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash, PSRAM, BOOTSEL, GDB |
 | `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `stop_script` |
-| `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail |
+| `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail; leaves the machine paused and reports `stalled` on halt/breakpoint/hang |
 | `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing |
 | `load_flash` | boot a raw flash image |
 | `snapshot_save` / `snapshot_load` | full machine snapshots |

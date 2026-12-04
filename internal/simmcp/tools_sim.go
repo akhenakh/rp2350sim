@@ -180,47 +180,75 @@ func (c *Controller) simRunFor(ctx context.Context, req mcp.CallToolRequest) (*m
 	expect := req.GetString("expect", "")
 	stopOnExpect := req.GetBool("stop_on_expect", false)
 	startCycle := c.Mach.Cycles()
-	startConsole := c.Mach.Snapshot().Console
+	startPos := c.Mach.ConsolePos()
 	target := startCycle + cycles
 	c.Mach.SetRunning(true)
 	deadline := time.Now().Add(timeout)
-	matched := false
+	matched, cancelled, timedOut := false, false, false
+	stalled := ""
 	for c.Mach.Cycles() < target {
 		select {
 		case <-ctx.Done():
-			return jsonText(map[string]any{"timed_out": true, "cancelled": true, "status": c.status()})
+			cancelled = true
 		default:
 		}
+		if cancelled {
+			break
+		}
 		if time.Now().After(deadline) {
-			return jsonText(map[string]any{"timed_out": true, "status": c.status()})
+			timedOut = true
+			break
 		}
 		if expect != "" {
-			con := c.Mach.Snapshot().Console
-			if len(con) > len(startConsole) && strings.Contains(con[len(startConsole):], expect) {
+			text, _ := c.Mach.ConsoleSince(startPos)
+			if strings.Contains(text, expect) {
 				matched = true
 				if stopOnExpect {
 					break
 				}
 			}
 		}
+		// A halted core, a debugger stop or a detected hang freezes the
+		// virtual clock; waiting for the wall deadline would hide it. A
+		// machine with no runnable image must fail fast instead of sleeping.
+		if _, running, halted, stopped, hang := c.Mach.RunState(); !running || halted || stopped || hang != "" {
+			switch {
+			case hang != "":
+				stalled = "hang"
+			case halted:
+				stalled = "halted"
+			case stopped:
+				stalled = "debugger"
+			default:
+				stalled = "not running"
+			}
+			break
+		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	full := c.Mach.Snapshot().Console
-	tail := full
-	if len(tail) > len(startConsole) {
-		tail = tail[len(startConsole):]
-	} else {
-		tail = ""
-	}
+	// sim_run_for is synchronous: leave the machine paused so the client can
+	// inspect memory, registers and screenshots without the loop moving on.
+	c.Mach.SetRunning(false)
+	tail, _ := c.Mach.ConsoleSince(startPos)
 	if len(tail) > 4096 {
 		tail = tail[len(tail)-4096:]
 	}
-	return jsonText(map[string]any{
+	out := map[string]any{
 		"status":              c.status(),
 		"expectation_matched": matched,
 		"console_tail":        tail,
 		"target_cycles":       target,
-	})
+	}
+	if cancelled {
+		out["cancelled"] = true
+	}
+	if timedOut {
+		out["timed_out"] = true
+	}
+	if stalled != "" {
+		out["stalled"] = stalled
+	}
+	return jsonText(out)
 }
 
 func (c *Controller) loadFirmware(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -232,7 +260,12 @@ func (c *Controller) loadFirmware(ctx context.Context, req mcp.CallToolRequest) 
 		c.Mach.SetFlashPath(fp)
 	}
 	paused := req.GetBool("paused", false)
-	if paused {
+	if strings.HasSuffix(strings.ToLower(path), ".gob") {
+		err = c.Mach.LoadSnapshot(path)
+		if err == nil && !paused {
+			c.Mach.SetRunning(true)
+		}
+	} else if paused {
 		err = c.Mach.LoadPaused(path)
 	} else {
 		err = c.Mach.Load(path)

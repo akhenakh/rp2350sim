@@ -29,7 +29,7 @@ func (c *Controller) addAnalyzerTools(s *server.MCPServer) {
 		mcp.WithDescription("Read decoded logic events and optionally raw samples."),
 		mcp.WithString("protocol", mcp.Enum("all", "uart", "i2c", "spi", "usb"), mcp.DefaultString("all")),
 		mcp.WithBoolean("include_samples", mcp.DefaultBool(false)),
-		mcp.WithBoolean("edges_only", mcp.DefaultBool(true)),
+		mcp.WithBoolean("clear", mcp.DefaultBool(false)),
 		mcp.WithNumber("sample_limit", mcp.Description("Most recent samples to return (default 100)."), mcp.DefaultNumber(100), mcp.Min(1), mcp.Max(10000)),
 		limitSchema("events"),
 	), c.readLogic)
@@ -258,10 +258,39 @@ func (c *Controller) getBusState(ctx context.Context, req mcp.CallToolRequest) (
 			add("MCP2515 CAN", fmt.Sprintf("SPI%d CS%d", d.Bus, d.CS))
 		}
 		if d := b.Ethernet; d != nil {
-			add(strings.ToUpper(d.Kind), fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+			if d.Kind == "ch9120" {
+				add("CH9120 Ethernet", fmt.Sprintf("UART%d CFG0 GP%d RST GP%d TCPCS GP%d", d.UART, d.CFG0, d.RST, d.TCPCS))
+			} else {
+				add(strings.ToUpper(d.Kind), fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+			}
 		}
 		if d := b.Wifi; d != nil {
-			add("wifi "+d.Kind, "attached")
+			if d.Kind == "cyw43439" {
+				add("CYW43439 Wi-Fi", fmt.Sprintf("gSPI clk GP%d cs GP%d data GP%d", d.CLK, d.CS, d.Data))
+			} else {
+				add("CH9120 Wi-Fi", fmt.Sprintf("UART%d CFG0 GP%d RST GP%d TCPCS GP%d", d.UART, d.CFG0, d.RST, d.TCPCS))
+			}
+		}
+		if d := b.WS2812; d != nil {
+			add("WS2812B", fmt.Sprintf("GP%d", d.Pin))
+		}
+		if d := b.PSRAM; d != nil {
+			add("QSPI PSRAM", fmt.Sprintf("CS%d %d MiB", d.CS, d.SizeMB))
+		}
+		if d := b.GPS; d != nil {
+			add("GPS NMEA", fmt.Sprintf("UART%d", d.UART))
+		}
+		for _, d := range b.OneWire {
+			add("DS18B20", fmt.Sprintf("GP%d", d.Pin))
+		}
+		for _, d := range b.DHT {
+			add(strings.ToUpper(d.Kind), fmt.Sprintf("GP%d", d.Pin))
+		}
+		for _, d := range b.Ultrasonic {
+			add("HC-SR04", fmt.Sprintf("trig GP%d echo GP%d", d.Trig, d.Echo))
+		}
+		if d := b.BLE; d != nil {
+			add("CYW43439 BLE", fmt.Sprintf("host wake GP%d", d.HostWake))
 		}
 	}
 	plugins := c.Mach.Plugins()

@@ -282,7 +282,8 @@ func (c *Controller) writeMemory(ctx context.Context, req mcp.CallToolRequest) (
 		if err != nil {
 			return failf("hex_bytes: %v", err), nil
 		}
-	} else if v := req.GetInt("value", 0); v != 0 {
+	} else if _, ok := req.GetArguments()["value"]; ok {
+		v := req.GetInt("value", 0)
 		data = []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}
 	} else {
 		return failf("value or hex_bytes is required"), nil
