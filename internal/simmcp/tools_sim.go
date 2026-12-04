@@ -356,11 +356,12 @@ func (c *Controller) driveInput(ctx context.Context, req mcp.CallToolRequest) (*
 			// return immediately for a whole detent.
 			c.Mach.QueueEncoder(id, steps)
 			c.Mach.SetRunning(true)
-			n := steps
-			if n < 0 {
-				n = -n
-			}
-			deadline := time.Now().Add(time.Duration(n)*20*time.Millisecond + 500*time.Millisecond)
+			// The queue drains one step per 20 ms of virtual time. The
+			// interpreter runs well below the 150 MHz virtual rate (and a
+			// loaded CI runner can be much slower still), so bound the wait
+			// by the run state and a generous wall-clock safety net rather
+			// than assuming real-time pacing.
+			deadline := time.Now().Add(30 * time.Second)
 			for time.Now().Before(deadline) {
 				if c.Mach.PendingEncoderSteps(id) == 0 {
 					break

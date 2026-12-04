@@ -26,6 +26,7 @@ import (
 func testMachine(t *testing.T, boardID string) *sim.Machine {
 	t.Helper()
 	m := sim.New(sim.Options{})
+	t.Cleanup(func() { m.Close() })
 	t.Cleanup(func() { m.StopGDB() })
 	bs, err := board.Load()
 	if err != nil {
