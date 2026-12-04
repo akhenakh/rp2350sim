@@ -290,6 +290,16 @@ func TestStartHTTPAutoIncrementsBusyPort(t *testing.T) {
 	}
 }
 
+func TestDriveEncoderSteps(t *testing.T) {
+	m := testMachine(t, "pico2-inputs")
+	m.SetRunning(false)
+	c := mcpClient(t, m)
+	call(t, c, "drive_input", map[string]any{"id": "enc1", "steps": 2})
+	if got := m.Snapshot().Inputs["enc1"].Phase; got != 2 {
+		t.Fatalf("encoder phase = %d, want 2", got)
+	}
+}
+
 func TestInjectTouchRunsPausedMachine(t *testing.T) {
 	m := testMachine(t, "touch-lcd2")
 	m.SetRunning(false)

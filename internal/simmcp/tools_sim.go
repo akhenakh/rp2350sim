@@ -340,7 +340,27 @@ func (c *Controller) driveInput(ctx context.Context, req mcp.CallToolRequest) (*
 	case "adc":
 		c.Mach.SetInput(id, sim.InputValue{Volts: float32(req.GetFloat("volts", 0))})
 	case "encoder":
-		c.Mach.StepEncoder(id, req.GetInt("steps", 0))
+		steps := req.GetInt("steps", 0)
+		if steps != 0 {
+			// Quadrature decoding needs each phase transition, not a jump of
+			// N phases at once. Queue them at the scripted 20 ms spacing and
+			// let the machine run until the phase lands.
+			start := int(c.Mach.Snapshot().Inputs[id].Phase)
+			c.Mach.QueueEncoder(id, steps)
+			c.Mach.SetRunning(true)
+			want := uint8((start + steps) & 3)
+			n := steps
+			if n < 0 {
+				n = -n
+			}
+			deadline := time.Now().Add(time.Duration(n)*20*time.Millisecond + 500*time.Millisecond)
+			for time.Now().Before(deadline) {
+				if c.Mach.Snapshot().Inputs[id].Phase == want {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
 	default:
 		return failf("unsupported input kind %q", kind), nil
 	}
