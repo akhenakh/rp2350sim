@@ -921,9 +921,6 @@ func (c *Chip) Step() {
 				}
 			}
 		}
-	} else {
-		// Paused: still advance time so timers behave.
-		c.advanceSleep(1)
 	}
 
 	if c.CPU0.Halted {
@@ -1013,12 +1010,6 @@ func (c *Chip) SignalEvent() {
 			cpu.SleepOnEvent = false
 		}
 	}
-}
-
-// advanceSleep skips time forward when all cores are asleep.
-func (c *Chip) advanceSleep(max uint64) {
-	c.Cycles += max
-	c.tickPeripherals()
 }
 
 func (c *Chip) advancePIO(cycles uint64) {
