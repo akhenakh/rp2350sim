@@ -290,6 +290,22 @@ func TestStartHTTPAutoIncrementsBusyPort(t *testing.T) {
 	}
 }
 
+func TestInjectTouchRunsPausedMachine(t *testing.T) {
+	m := testMachine(t, "touch-lcd2")
+	m.SetRunning(false)
+	c := mcpClient(t, m)
+	call(t, c, "inject_touch", map[string]any{"target": "centre", "hold_ms": 120})
+	snap := m.Snapshot()
+	if snap.Touch == nil {
+		t.Fatal("no touch state after target tap")
+	}
+	b := m.Board()
+	wantX, wantY := b.TouchGeometry().Native(160, 120)
+	if snap.Touch.X != wantX || snap.Touch.Y != wantY {
+		t.Fatalf("target touch = %d,%d, want %d,%d", snap.Touch.X, snap.Touch.Y, wantX, wantY)
+	}
+}
+
 func TestPaginationCaps(t *testing.T) {
 	items := make([]int, 250)
 	for i := range items {

@@ -380,6 +380,9 @@ func (c *Controller) injectTouch(ctx context.Context, req mcp.CallToolRequest) (
 			Hold:  hold, Gesture: gesture,
 		}}
 	}
+	// A tap is driven by the 1 ms script hook, which only runs while the
+	// machine steps. Starting here matches the LCD target/gesture buttons.
+	c.Mach.SetRunning(true)
 	if err := c.Mach.RunSteps(steps); err != nil {
 		return failf("inject touch: %v", err), nil
 	}
