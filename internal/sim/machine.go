@@ -3610,7 +3610,7 @@ func (e *Machine) Snapshot() MachineState {
 	for _, br := range e.bridges {
 		listen, client, connected := br.Status()
 		if connected {
-			s.Serial = append(s.Serial, fmt.Sprintf("UART%d tcp %s ← %s", br.UART, listen, client))
+			s.Serial = append(s.Serial, fmt.Sprintf("UART%d tcp %s <- %s", br.UART, listen, client))
 		} else {
 			s.Serial = append(s.Serial, fmt.Sprintf("UART%d tcp %s · listening", br.UART, listen))
 		}
@@ -3632,7 +3632,7 @@ func (e *Machine) Snapshot() MachineState {
 			where = connect
 		}
 		if connected {
-			s.Buses = append(s.Buses, fmt.Sprintf("I2C%d tcp %s ← %s", br.Bus, where, client))
+			s.Buses = append(s.Buses, fmt.Sprintf("I2C%d tcp %s <- %s", br.Bus, where, client))
 		} else {
 			s.Buses = append(s.Buses, fmt.Sprintf("I2C%d tcp %s · listening", br.Bus, where))
 		}
@@ -3644,7 +3644,7 @@ func (e *Machine) Snapshot() MachineState {
 			where = connect
 		}
 		if connected {
-			s.Buses = append(s.Buses, fmt.Sprintf("SPI%d CS%d tcp %s ← %s", br.Bus, br.CS, where, client))
+			s.Buses = append(s.Buses, fmt.Sprintf("SPI%d CS%d tcp %s <- %s", br.Bus, br.CS, where, client))
 		} else {
 			s.Buses = append(s.Buses, fmt.Sprintf("SPI%d CS%d tcp %s · listening", br.Bus, br.CS, where))
 		}

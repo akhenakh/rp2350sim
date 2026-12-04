@@ -77,7 +77,7 @@ boards:
 
   - id: pico2-can
     name: RP2350 + MCP2515 CAN
-    description: MCP2515 on SPI0 CS GP17 · INT GP20 · simulated peer 0x123 → 0x124
+    description: MCP2515 on SPI0 CS GP17 · INT GP20 · simulated peer 0x123 -> 0x124
     scope: [17, 18, 19, 20]
     can:
       bus: 0

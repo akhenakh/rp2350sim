@@ -373,16 +373,20 @@ func touchTools(snap MachineState) {
 					}
 				}
 				for _, g := range []struct {
-					label string
-					name  string
-					code  byte
+					icon IconGlyph
+					name string
+					code byte
 				}{
-					{"←", "left", automation.GestureLeft},
-					{"→", "right", automation.GestureRight},
-					{"↑", "up", automation.GestureUp},
-					{"↓", "down", automation.GestureDown},
+					{SymArrowLeft, "left", automation.GestureLeft},
+					{SymArrowRight, "right", automation.GestureRight},
+					{SymArrowUp, "up", automation.GestureUp},
+					{SymArrowDown, "down", automation.GestureDown},
 				} {
-					if Button(NoIcon, g.label) {
+					// The wasm build's text font has no arrow glyphs; use the
+					// bundled Microns icon font and keep the name for access.
+					NextAccessName(g.name)
+					NextAccessLabel(g.name)
+					if Button(g.icon, "") {
 						runGesture(g.name, g.code)
 					}
 				}

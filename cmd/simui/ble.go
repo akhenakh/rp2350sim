@@ -59,7 +59,7 @@ func blePanel(snap MachineState) {
 			Corners(6), Clip, Viewport), func() {
 			ScrollOnInput()
 			Label("HCI packets", FontSize(12), FontWeight(700))
-			Label("host → controller is >, controller → host is <", FontSize(10),
+			Label("host -> controller is >, controller -> host is <", FontSize(10),
 				TextColor(220, 6, 68, 1))
 			if len(info.Events) == 0 {
 				Label("waiting for HCI traffic — run the stock Pico W BTstack firmware",

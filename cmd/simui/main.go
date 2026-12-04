@@ -290,7 +290,7 @@ func boardPicker() {
 						Label("Start from a YAML template and save it to a boards.yaml file.",
 							FontSize(12), TextColor(220, 6, 70, 1))
 					})
-					Label("→", FontSize(16))
+					Icon(SymRight, FontSize(16))
 				})
 				for i := range boards {
 					b := &boards[i]
@@ -315,7 +315,7 @@ func boardPicker() {
 								openBoardEditor(b)
 							}
 						}
-						Label("→", FontSize(16))
+						Icon(SymRight, FontSize(16))
 					})
 				}
 			})
@@ -1755,7 +1755,7 @@ func otpPanel(snap MachineState) {
 						Label(lockShort(level), FontSize(10), TextColor(h, s, l, 1))
 					}
 					Filler(1)
-					Label("locked → firmware reads return all-ones", FontSize(10),
+					Label("locked · firmware reads return all-ones", FontSize(10),
 						TextColor(220, 6, 62, 1))
 				})
 			})
