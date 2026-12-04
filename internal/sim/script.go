@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"fmt"
@@ -11,7 +11,7 @@ import (
 // runs on the emulator thread with e.mu held, so it calls the locked helpers
 // and never takes the mutex again.
 type uiScriptHost struct {
-	e *Emu
+	e *Machine
 }
 
 func (h *uiScriptHost) Cycles() uint64 { return h.e.chip.Cycles }
@@ -90,13 +90,13 @@ func (h *uiScriptHost) Logf(format string, args ...any) {
 
 // ScriptStart compiles and runs a step list against the selected board. It
 // replaces any running script. Recorded UI sequences use the same entry.
-func (e *Emu) ScriptStart(name string, steps []automation.Step) error {
+func (e *Machine) ScriptStart(name string, steps []automation.Step) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.startScriptLocked(name, steps)
 }
 
-func (e *Emu) startScriptLocked(name string, steps []automation.Step) error {
+func (e *Machine) startScriptLocked(name string, steps []automation.Step) error {
 	if e.board == nil || len(steps) == 0 {
 		e.clearScriptLocked()
 		return nil
@@ -120,7 +120,7 @@ func (e *Emu) startScriptLocked(name string, steps []automation.Step) error {
 
 // RunSteps compiles and runs a short one-shot sequence (a target chip, a
 // gesture button) without touching the current scenario.
-func (e *Emu) RunSteps(steps []automation.Step) {
+func (e *Machine) RunSteps(steps []automation.Step) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.board == nil || len(steps) == 0 {
@@ -136,7 +136,7 @@ func (e *Emu) RunSteps(steps []automation.Step) {
 	e.quick = automation.New(e.scriptHost, geom, compiled)
 }
 
-func (e *Emu) compileForBoardLocked(steps []automation.Step) ([]automation.Step, automation.Geometry, error) {
+func (e *Machine) compileForBoardLocked(steps []automation.Step) ([]automation.Step, automation.Geometry, error) {
 	geom := e.board.TouchGeometry()
 	inputs := make(map[string]string, len(e.board.Inputs))
 	for i := range e.board.Inputs {
@@ -151,14 +151,14 @@ func (e *Emu) compileForBoardLocked(steps []automation.Step) ([]automation.Step,
 }
 
 // ScriptStop cancels the running script.
-func (e *Emu) ScriptStop() {
+func (e *Machine) ScriptStop() {
 	e.mu.Lock()
 	e.clearScriptLocked()
 	e.mu.Unlock()
 }
 
 // ScriptState returns the script name and progress for the LCD tab.
-func (e *Emu) ScriptState() (string, automation.State, bool) {
+func (e *Machine) ScriptState() (string, automation.State, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.script == nil {
@@ -168,7 +168,7 @@ func (e *Emu) ScriptState() (string, automation.State, bool) {
 }
 
 // ScriptSteps returns the compiled program, for the recorder's Copy buttons.
-func (e *Emu) ScriptSteps() []automation.Step {
+func (e *Machine) ScriptSteps() []automation.Step {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]automation.Step(nil), e.scriptSteps...)
@@ -176,7 +176,7 @@ func (e *Emu) ScriptSteps() []automation.Step {
 
 // Cycles returns the current virtual cycle count. The UI recorder timestamps
 // manual actions with it.
-func (e *Emu) Cycles() uint64 {
+func (e *Machine) Cycles() uint64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.chip == nil {
@@ -185,7 +185,7 @@ func (e *Emu) Cycles() uint64 {
 	return e.chip.Cycles
 }
 
-func (e *Emu) advanceScriptLocked() {
+func (e *Machine) advanceScriptLocked() {
 	if e.script != nil {
 		e.script.Tick()
 	}
@@ -199,7 +199,7 @@ func (e *Emu) advanceScriptLocked() {
 
 // restartScriptLocked restarts the current program on the fresh virtual clock
 // after a chip reset, so a Reset replays the scenario.
-func (e *Emu) restartScriptLocked() {
+func (e *Machine) restartScriptLocked() {
 	if e.script == nil || len(e.scriptSteps) == 0 || e.scriptHost == nil {
 		return
 	}
@@ -207,7 +207,7 @@ func (e *Emu) restartScriptLocked() {
 	e.quick = nil
 }
 
-func (e *Emu) clearScriptLocked() {
+func (e *Machine) clearScriptLocked() {
 	e.script = nil
 	e.scriptName = ""
 	e.scriptSteps = nil

@@ -1,0 +1,219 @@
+package simmcp
+
+import (
+	"context"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/akhenakh/rp2350sim/internal/board"
+	"github.com/akhenakh/rp2350sim/internal/sim"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/mcp"
+)
+
+// testMachine selects a board and loads a tiny raw image whose reset vector
+// spins in place, so the machine is runnable without a toolchain.
+func testMachine(t *testing.T, boardID string) *sim.Machine {
+	t.Helper()
+	m := sim.New(sim.Options{})
+	t.Cleanup(func() { m.StopGDB() })
+	bs, err := board.Load()
+	if err != nil {
+		t.Fatalf("board.Load: %v", err)
+	}
+	b, err := board.Find(bs, boardID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetBoard(b)
+	path := filepath.Join(t.TempDir(), "spin.bin")
+	img := make([]byte, 16)
+	binary.LittleEndian.PutUint32(img[0:], 0x20080000) // SP
+	binary.LittleEndian.PutUint32(img[4:], 0x10000009) // reset vector, thumb
+	binary.LittleEndian.PutUint16(img[8:], 0xE7FE)     // b .
+	if err := os.WriteFile(path, img, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Load(path); err != nil {
+		t.Fatalf("load spin image: %v", err)
+	}
+	return m
+}
+
+func mcpClient(t *testing.T, m *sim.Machine) *client.Client {
+	t.Helper()
+	srv := NewServer(m, NoopHost{}, "test")
+	c, err := client.NewInProcessClient(srv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	req := mcp.InitializeRequest{}
+	req.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	req.Params.ClientInfo = mcp.Implementation{Name: "test", Version: "1"}
+	req.Params.Capabilities = mcp.ClientCapabilities{}
+	if _, err := c.Initialize(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func call(t *testing.T, c *client.Client, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	req := mcp.CallToolRequest{}
+	req.Params.Name = name
+	req.Params.Arguments = args
+	res, err := c.CallTool(context.Background(), req)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if res.IsError {
+		t.Fatalf("%s returned an error: %+v", name, res.Content)
+	}
+	return res
+}
+
+func textOf(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+func TestServerTools(t *testing.T) {
+	m := testMachine(t, "touch-lcd2")
+	c := mcpClient(t, m)
+
+	if out := textOf(call(t, c, "sim_status", map[string]any{})); !strings.Contains(out, `"board_id": "touch-lcd2"`) {
+		t.Fatalf("sim_status = %s", out)
+	}
+	out := textOf(call(t, c, "list_boards", map[string]any{"limit": 5}))
+	if !strings.Contains(out, `"returned": 5`) || !strings.Contains(out, `"truncated": true`) {
+		t.Fatalf("list_boards pagination = %s", out)
+	}
+	if out := textOf(call(t, c, "read_gpio", map[string]any{"limit": 4})); !strings.Contains(out, `"returned": 4`) {
+		t.Fatalf("read_gpio = %s", out)
+	}
+	res := call(t, c, "screenshot_lcd", map[string]any{})
+	found := false
+	for _, content := range res.Content {
+		if img, ok := content.(mcp.ImageContent); ok && img.MIMEType == "image/png" && len(img.Data) > 100 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("screenshot_lcd returned no PNG")
+	}
+	bad := textOf(call(t, c, "validate_board_yaml", map[string]any{"yaml": "boards:\n  - id: x\n    nope: 1\n"}))
+	if !strings.Contains(bad, `"valid": false`) {
+		t.Fatalf("validate_board_yaml = %s", bad)
+	}
+	yamlDoc := "boards:\n  - id: made\n    name: Made\n    description: test\n"
+	created := textOf(call(t, c, "create_board", map[string]any{"yaml": yamlDoc, "load": true}))
+	if !strings.Contains(created, `"id": "made"`) {
+		t.Fatalf("create_board = %s", created)
+	}
+	if m.Board().ID != "made" {
+		t.Fatalf("loaded board = %s", m.Board().ID)
+	}
+}
+
+func TestScreenshotsAndRun(t *testing.T) {
+	m := testMachine(t, "pico2-analog")
+	c := mcpClient(t, m)
+	call(t, c, "configure_scope", map[string]any{"pins": []any{26}, "signal_pin": 26, "signal_wave": "sine"})
+	run := textOf(call(t, c, "sim_run_for", map[string]any{"seconds": 0.02}))
+	if !strings.Contains(run, `"cycles"`) {
+		t.Fatalf("sim_run_for = %s", run)
+	}
+	res := call(t, c, "screenshot_scope", map[string]any{"width": 320, "height": 120})
+	found := false
+	for _, c := range res.Content {
+		if img, ok := c.(mcp.ImageContent); ok {
+			if img.MIMEType != "image/png" || len(img.Data) < 100 {
+				t.Fatalf("scope image = %d bytes %s", len(img.Data), img.MIMEType)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("screenshot_scope returned no image")
+	}
+}
+
+func TestDebuggerAndGDB(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	call(t, c, "debugger_control", map[string]any{"action": "pause"})
+	state := textOf(call(t, c, "debugger_state", map[string]any{}))
+	if !strings.Contains(state, `"pc"`) {
+		t.Fatalf("debugger_state = %s", state)
+	}
+	out := textOf(call(t, c, "gdb_server", map[string]any{"action": "start", "addr": "127.0.0.1:0"}))
+	if !strings.Contains(out, `"running": true`) {
+		t.Fatalf("gdb start = %s", out)
+	}
+	if !m.GDBRunning() {
+		t.Fatal("GDB server not running")
+	}
+	call(t, c, "gdb_server", map[string]any{"action": "stop"})
+	if m.GDBRunning() {
+		t.Fatal("GDB server still running")
+	}
+}
+
+func TestHTTPTransport(t *testing.T) {
+	m := sim.New(sim.Options{})
+	srv := NewServer(m, NoopHost{}, "test")
+	h, err := StartHTTP(srv, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	c, err := client.NewStreamableHttpClient(h.MCPURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	req := mcp.InitializeRequest{}
+	req.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	req.Params.ClientInfo = mcp.Implementation{Name: "test", Version: "1"}
+	if _, err := c.Initialize(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	out := textOf(call(t, c, "sim_status", map[string]any{}))
+	if !strings.Contains(out, `"cycles"`) {
+		t.Fatalf("http sim_status = %s", out)
+	}
+}
+
+func TestPaginationCaps(t *testing.T) {
+	items := make([]int, 250)
+	for i := range items {
+		items[i] = i
+	}
+	p := paginateRecent(items, 100, 0)
+	if p.Returned != 100 || p.Total != 250 || !p.Truncated || p.Items[0] != 150 || p.Items[99] != 249 {
+		t.Fatalf("page = %+v", p)
+	}
+	if got := getLimit(mcp.CallToolRequest{}); got != DefaultLimit {
+		t.Fatalf("default limit = %d", got)
+	}
+	_ = time.Second
+}

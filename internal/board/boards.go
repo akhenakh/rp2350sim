@@ -630,6 +630,12 @@ func Find(boards []BoardDef, id string) (*BoardDef, error) {
 	return nil, fmt.Errorf("boards: unknown board %q (have %s)", id, strings.Join(ids, ", "))
 }
 
+// ParseYAML validates and parses a boards.yaml document. It is the exported
+// form of the loader used by the MCP board tools.
+func ParseYAML(data []byte, baseDir string) ([]BoardDef, error) {
+	return parseBoards(data, baseDir)
+}
+
 func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 	var file boardFile
 	if err := yaml.Unmarshal(data, &file); err != nil {

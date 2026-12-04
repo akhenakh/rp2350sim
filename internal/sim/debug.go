@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"fmt"
@@ -55,7 +55,7 @@ type DebugSnapshot struct {
 
 // AddBreakpoint resolves a hex address or symbol and arms an execution
 // breakpoint.
-func (e *Emu) AddBreakpoint(spec string) (uint32, error) {
+func (e *Machine) AddBreakpoint(spec string) (uint32, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	addr, err := e.resolveLocked(spec)
@@ -66,7 +66,7 @@ func (e *Emu) AddBreakpoint(spec string) (uint32, error) {
 	return addr, nil
 }
 
-func (e *Emu) resolveLocked(spec string) (uint32, error) {
+func (e *Machine) resolveLocked(spec string) (uint32, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return 0, fmt.Errorf("empty address")
@@ -84,14 +84,14 @@ func (e *Emu) resolveLocked(spec string) (uint32, error) {
 }
 
 // RemoveBreakpoint removes an execution breakpoint.
-func (e *Emu) RemoveBreakpoint(addr uint32) {
+func (e *Machine) RemoveBreakpoint(addr uint32) {
 	e.mu.Lock()
 	e.debugger.RemoveBreakpoint(addr)
 	e.mu.Unlock()
 }
 
 // AddWatch resolves an address/symbol and adds a write watchpoint.
-func (e *Emu) AddWatch(spec string, size int) (uint32, error) {
+func (e *Machine) AddWatch(spec string, size int) (uint32, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	addr, err := e.resolveLocked(spec)
@@ -103,14 +103,14 @@ func (e *Emu) AddWatch(spec string, size int) (uint32, error) {
 }
 
 // RemoveWatch removes a write watchpoint.
-func (e *Emu) RemoveWatch(addr uint32) {
+func (e *Machine) RemoveWatch(addr uint32) {
 	e.mu.Lock()
 	e.debugger.RemoveWatch(addr)
 	e.mu.Unlock()
 }
 
 // StepDebug executes one instruction on core 0 or 1 and pauses.
-func (e *Emu) StepDebug(core int) {
+func (e *Machine) StepDebug(core int) {
 	e.mu.Lock()
 	e.running = false
 	e.chip.StepDebug(core)
@@ -119,7 +119,7 @@ func (e *Emu) StepDebug(core int) {
 
 // RunCycles executes up to n virtual cycles and then pauses, unless a
 // breakpoint/watchpoint stops earlier.
-func (e *Emu) RunCycles(n uint64) {
+func (e *Machine) RunCycles(n uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.running = false
@@ -131,7 +131,7 @@ func (e *Emu) RunCycles(n uint64) {
 }
 
 // RunToCycle advances to an absolute virtual cycle count.
-func (e *Emu) RunToCycle(target uint64) {
+func (e *Machine) RunToCycle(target uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if target <= e.chip.Cycles {
@@ -147,7 +147,7 @@ func (e *Emu) RunToCycle(target uint64) {
 
 // RunToAddress arms a temporary-looking breakpoint and resumes the machine.
 // The breakpoint stays in the list, so it can be removed like any other.
-func (e *Emu) RunToAddress(spec string) error {
+func (e *Machine) RunToAddress(spec string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	addr, err := e.resolveLocked(spec)
@@ -161,14 +161,14 @@ func (e *Emu) RunToAddress(spec string) error {
 }
 
 // ReadMemory returns a side-effect-free memory range for the hex viewer.
-func (e *Emu) ReadMemory(addr uint32, size int) ([]byte, bool) {
+func (e *Machine) ReadMemory(addr uint32, size int) ([]byte, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.chip.PeekBytes(addr, size)
 }
 
 // DebugFunctions returns the ELF function list, when symbols are loaded.
-func (e *Emu) DebugFunctions() []debug.Function {
+func (e *Machine) DebugFunctions() []debug.Function {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.debugInfo == nil {
@@ -179,7 +179,7 @@ func (e *Emu) DebugFunctions() []debug.Function {
 
 // DebugSnapshot builds the Debug tab frame. DWARF values are evaluated only
 // when the Debug tab asks for a frame.
-func (e *Emu) DebugSnapshot() DebugSnapshot {
+func (e *Machine) DebugSnapshot() DebugSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	cpu := e.chip.CPU0

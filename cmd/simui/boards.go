@@ -46,10 +46,6 @@ type (
 
 func LoadBoards() ([]BoardDef, error) { return board.Load() }
 
-func prepareOTP(o *OTPDevice, baseDir string) error { return board.PrepareOTP(o, baseDir) }
-
-func parseMAC(s string) ([6]byte, error) { return board.ParseMAC(s) }
-
 // customBoardsPath is set after saving a board to a file, so the running UI
 // switches to that file without restarting.
 var customBoardsPath string

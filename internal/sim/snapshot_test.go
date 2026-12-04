@@ -1,9 +1,9 @@
-package main
+package sim
 
 import "testing"
 
 func TestEmuSnapshotRoundTrip(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 
 	e.mu.Lock()
 	e.chip.Cycles = 12345

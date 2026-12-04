@@ -1,0 +1,200 @@
+package sim
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/akhenakh/rp2350sim/internal/coverage"
+	"github.com/akhenakh/rp2350sim/internal/rp2350"
+)
+
+// Board returns the selected board definition (nil before selection).
+func (e *Machine) Board() *BoardDef {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.board
+}
+
+// FirmwarePath returns the loaded firmware path.
+func (e *Machine) FirmwarePath() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.fwPath
+}
+
+// FlashPath returns the raw flash backing path.
+func (e *Machine) FlashPath() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.flashPath
+}
+
+// ErrText returns the last load/run error shown in the UI.
+func (e *Machine) ErrText() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.errText
+}
+
+// HangText returns the current hang explanation, or "".
+func (e *Machine) HangText() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.hangText
+}
+
+// Unhandled reports unmapped peripheral accesses collected by the chip.
+func (e *Machine) Unhandled() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return ""
+	}
+	return e.chip.DescribeUnhandled()
+}
+
+// LoadFlashImage installs a raw flash image without booting it. It is used by
+// the MCP board tooling before a firmware image is loaded.
+func (e *Machine) LoadFlashImage(data []byte) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip != nil {
+		e.chip.LoadFlashImage(data)
+	}
+}
+
+// SendUART delivers host bytes to a hardware UART.
+func (e *Machine) SendUART(bus int, data []byte) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return
+	}
+	e.chip.SendUART(bus, data)
+}
+
+// WriteMemory stores bytes through the live bus (MMIO side effects apply).
+func (e *Machine) WriteMemory(addr uint32, data []byte) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return fmt.Errorf("no machine")
+	}
+	for i, b := range data {
+		e.chip.Write8(addr+uint32(i), b)
+	}
+	return nil
+}
+
+// SetProfileConfig starts a profile with the given sampling period.
+func (e *Machine) SetProfileConfig(sampleCycles uint64, withCoverage bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.profWanted = true
+	e.profileCache = nil
+	e.profileCacheAt = 0
+	e.profileCacheEnd = false
+	if e.chip == nil {
+		return
+	}
+	e.chip.StartProfile(rp2350.ProfileConfig{SampleCycles: sampleCycles, Coverage: withCoverage})
+}
+
+// ExportProfile writes the current report as LCOV and/or JSON.
+func (e *Machine) ExportProfile(lcovPath, jsonPath string) error {
+	rep := e.ProfileReport()
+	if rep == nil {
+		return fmt.Errorf("no profile data")
+	}
+	if lcovPath != "" {
+		f, err := os.Create(lcovPath)
+		if err != nil {
+			return err
+		}
+		if err := coverage.WriteLCOV(f, rep); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	if jsonPath != "" {
+		data, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(jsonPath, append(data, '\n'), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClearProfile discards the collected profile.
+func (e *Machine) ClearProfile() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.profWanted = false
+	e.profileCache = nil
+	e.profileCacheAt = 0
+	e.profileCacheEnd = false
+	if e.chip != nil {
+		e.chip.StopProfile()
+	}
+}
+
+// ClearConsole drops the assembled console buffer and resets the UI's delta
+// cursor.
+func (e *Machine) ClearConsole() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.console = e.console[:0]
+	e.consolePos = 0
+}
+
+// PinVoltage returns the analog voltage the ADC/scope sees on one GPIO.
+func (e *Machine) PinVoltage(pin int) float32 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil || pin < 0 || pin >= e.chip.GPIOs() {
+		return 0
+	}
+	return e.chip.Pins.Voltage(pin)
+}
+
+// ClearI2CEvents drops the I2C tap ring.
+func (e *Machine) ClearI2CEvents() {
+	e.mu.Lock()
+	e.i2cEvents = e.i2cEvents[:0]
+	e.mu.Unlock()
+}
+
+// ClearSPIEvents drops the SPI tap ring.
+func (e *Machine) ClearSPIEvents() {
+	e.mu.Lock()
+	e.spiEvents = e.spiEvents[:0]
+	e.mu.Unlock()
+}
+
+// ClearUSBEvents drops the USB transfer ring.
+func (e *Machine) ClearUSBEvents() {
+	e.mu.Lock()
+	e.usbEvents = e.usbEvents[:0]
+	e.mu.Unlock()
+}
+
+// Resolve turns an ELF symbol or hex address into an address.
+func (e *Machine) Resolve(spec string) (uint32, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.resolveLocked(spec)
+}
+
+// DeviceLogs returns the timed-device transaction log.
+func (e *Machine) DeviceLogs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.deviceLog...)
+}

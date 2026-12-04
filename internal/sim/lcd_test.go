@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"image/color"
@@ -37,7 +37,7 @@ func lcdTestCommand(c *rp2350.Chip, d *devices.ST7789, cmd byte, params ...byte)
 func TestLCDSnapshotVisualGeneration(t *testing.T) {
 	c := rp2350.New()
 	d := devices.NewST7789(c, 9, 8, 12, 240, 320)
-	e := &Emu{chip: c, lcd: d, blPin: -1}
+	e := &Machine{chip: c, lcd: d, blPin: -1}
 
 	lcdTestCommand(c, d, 0x11) // SLPOUT
 	lcdTestCommand(c, d, 0x36, 0x00)

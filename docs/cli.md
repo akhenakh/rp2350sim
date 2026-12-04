@@ -70,6 +70,14 @@ traces, PIO state-machine steps, USB enumeration and network socket activity.
 Use `-allow-halt` to make code `3` exit `0` (useful while developing the CPU
 core).
 
+## MCP
+
+`-mcp-stdio` and `-mcp-http HOST:PORT` replace the one-shot run loop with an
+interactive MCP server over the shared machine (firmware load, run, memory,
+console, buses, screenshots, boards and controls). Firmware output stays in the
+MCP buffers instead of stdout. See [mcp.md](mcp.md) for the tool catalog and
+client configuration.
+
 ## Running and timing
 
 | flag | meaning |
@@ -82,6 +90,8 @@ core).
 | `-quiet` | suppress the informational header and final summary records |
 | `-allow-halt` | exit 0 even when a core halts |
 | `-summary-file PATH` | write a JSON run summary |
+| `-mcp-stdio` | serve the MCP server on stdin/stdout (firmware console stays in the MCP buffers) |
+| `-mcp-http HOST:PORT` | serve MCP over HTTP (Streamable at `/mcp`, SSE at `/sse`); `:0` picks a free port |
 
 The machine always starts at cycle 0 (or from the snapshot's saved cycle with
 `-snapshot-load`); `-seconds` is **virtual** time, not wall time. The emulator

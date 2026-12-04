@@ -55,6 +55,8 @@ Startup flags:
 | `--otp PATH` | seed OTP rows from a JSON file, overriding the board's `otp.file` |
 | `--width`, `--height` | window size in points |
 | `--run SECONDS` | advance virtual time at startup; a live window keeps running, `--png` snapshots stay frozen |
+| `--mcp-http HOST:PORT` | serve the MCP server over HTTP alongside the window; `:0` picks a free port |
+| `--mcp-stdio` | serve MCP over stdin/stdout alongside the window (diagnostics stay on stderr) |
 | `--turbo` | run as fast as the host allows instead of pacing virtual time to real time |
 | `--fps N` | UI rebuild rate in frames per second; `0` follows the active tab (e.g. `4` for a clock) |
 | `--paused` | load the firmware but do not execute until Run |
@@ -83,6 +85,10 @@ Startup flags:
 For headless use, `--run` executes synchronously before the frame is rendered
 (the UI does not step in the background), and the system font scan is awaited
 so labels are present.
+
+`--mcp-http HOST:PORT` and `--mcp-stdio` serve the MCP tool set from the same
+machine while the window runs. MCP board and tab changes are queued to the UI
+thread; see [mcp.md](mcp.md).
 
 ## Toolbar and machine lifecycle
 

@@ -37,6 +37,10 @@ The desktop UI also runs in the browser as a
   validation rule is documented in the [reference](boards-yaml.md). The UI can
   create and edit boards in a YAML linter, and `-check-boards` validates a file
   from CI; `-board-schema` prints the JSON Schema.
+- **MCP server**: `rp2350sim -mcp-stdio` or `-mcp-http` exposes the live
+  machine to an LLM/agent: load firmware and boards, run, inspect memory and
+  registers, read the console/buses, drive touch and controls, take screenshots.
+  The UI serves the same tools with `--mcp-http`. See [mcp.md](mcp.md).
 - **Scripted device plugins**: a BME280, SPI flash, modem or companion radio
   can be shipped as a `.lua` or `.wasm` file and loaded from a board or the
   Plugins tab. See [device plugins](plugins.md).
@@ -53,6 +57,7 @@ The desktop UI also runs in the browser as a
 | [install.md](install.md) | install the CLI and desktop UI on macOS, Arch, Linux or Windows |
 | [videos.md](videos.md) | AI-generated video tours of the simulator |
 | [workflow_guide.md](workflow_guide.md) | a guided journey: quick CLI flags, then one `boards.yaml` for the CLI and UI, then anchor-based scenario files and a CI matrix |
+| [mcp.md](mcp.md) | MCP server: stdio/HTTP setup, client config, stdout contract and the complete tool catalog |
 | [FAQ.md](FAQ.md) | why a dedicated RP2350 simulator instead of QEMU, and what QEMU is still used for |
 | [cli.md](cli.md) | every command-line flag, output contract, exit codes, examples |
 | [profiler.md](profiler.md) | Profile tab, exact coverage, LCOV/JSON, IRQ latency and stack watermarks |
@@ -148,7 +153,8 @@ See [ci.md](ci.md) for the full recipe.
 
 The [UI guide](ui.md) covers the board picker, every tab, the scope and logic
 analyzer, audio, MIDI, DVI and headless snapshots. The same UI also runs in a
-browser; see the [browser build](wasm.md).
+browser; see the [browser build](wasm.md). For programmatic control, the machine
+is also available over [MCP](mcp.md) from both the CLI and the UI.
 
 ## Design notes
 

@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"testing"
@@ -12,7 +12,7 @@ import (
 // TestResetChipClearsScopeAndTrace: a reset or reload replaces the chip, so a
 // frozen scope capture and the old ITM trace ring must not survive it.
 func TestResetChipClearsScopeAndTrace(t *testing.T) {
-	e := &Emu{debugger: rp2350.NewDebugger(), otpSeedPage: -1}
+	e := &Machine{debugger: rp2350.NewDebugger(), otpSeedPage: -1}
 	e.frozenScope.triggered = true
 	e.frozenScope.info = "stale"
 	e.traceEvents = append(e.traceEvents, rp2350.TraceEvent{})
@@ -32,7 +32,7 @@ func TestResetChipClearsScopeAndTrace(t *testing.T) {
 func TestScopeTriggerAddsPin(t *testing.T) {
 	c := rp2350.New()
 	tr := devices.NewTrace(c, []int{5}, devices.ScopeInterval, devices.ScopeDepth)
-	e := &Emu{scope: tr, scopePins: []int{5}}
+	e := &Machine{scope: tr, scopePins: []int{5}}
 	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: 7})
 	pins := tr.Pins()
 	if len(pins) != 2 || pins[0] != 5 || pins[1] != 7 {
@@ -47,7 +47,7 @@ func TestScopeTriggerSeesZeroBaseline(t *testing.T) {
 	bit := uint64(1) << pin
 	c := rp2350.New()
 	tr := devices.NewTrace(c, []int{pin}, devices.ScopeInterval, devices.ScopeDepth)
-	e := &Emu{scope: tr, scopePins: []int{pin}}
+	e := &Machine{scope: tr, scopePins: []int{pin}}
 	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: pin})
 	c.Pins.ExtValid |= bit
 	c.Pins.ExtLevel &^= bit
@@ -81,7 +81,7 @@ func TestScopeLevelTriggers(t *testing.T) {
 	for _, tc := range cases {
 		c := rp2350.New()
 		tr := devices.NewTrace(c, []int{pin}, devices.ScopeInterval, devices.ScopeDepth)
-		e := &Emu{scope: tr, scopePins: []int{pin}}
+		e := &Machine{scope: tr, scopePins: []int{pin}}
 		e.SetScopeTrigger(ScopeTriggerConfig{Mode: tc.mode, Pin: pin})
 		c.Pins.ExtValid |= bit
 		for i := range 9000 {
@@ -120,7 +120,7 @@ func TestScopeTriggerRise(t *testing.T) {
 	const pin = 5
 	c := rp2350.New()
 	tr := devices.NewTrace(c, []int{pin}, devices.ScopeInterval, devices.ScopeDepth)
-	e := &Emu{scope: tr, scopePins: []int{pin}}
+	e := &Machine{scope: tr, scopePins: []int{pin}}
 	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: pin})
 	bit := uint64(1) << pin
 	c.Pins.ExtValid |= bit
@@ -188,7 +188,7 @@ func TestScopeTriggerRise(t *testing.T) {
 // TestResetChipRearmsScopeTrigger checks a rebuilt machine starts scanning
 // from the new ring baseline instead of dropping the first chunk.
 func TestResetChipRearmsScopeTrigger(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(&BoardDef{ID: "scope-rearm", Scope: []int{5}})
 	e.SetScopeTrigger(ScopeTriggerConfig{Mode: "rise", Pin: 5})
 	e.mu.Lock()

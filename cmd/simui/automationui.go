@@ -106,10 +106,7 @@ func (r *uiRecorder) touchMove(x, y int) {
 func (r *uiRecorder) touchEnd(x, y int) {
 	now := r.now()
 	if r.drag {
-		dur := cyclesToDuration(now - r.pressC)
-		if dur < 20*time.Millisecond {
-			dur = 20 * time.Millisecond
-		}
+		dur := max(cyclesToDuration(now-r.pressC), 20*time.Millisecond)
 		r.appendAt(automation.Step{
 			Kind:     automation.KindDrag,
 			Point:    automation.Point{X: r.pressX, Y: r.pressY},
@@ -118,10 +115,7 @@ func (r *uiRecorder) touchEnd(x, y int) {
 		}, r.pressC, now)
 		return
 	}
-	hold := cyclesToDuration(now - r.pressC)
-	if hold < 20*time.Millisecond {
-		hold = 20 * time.Millisecond
-	}
+	hold := max(cyclesToDuration(now-r.pressC), 20*time.Millisecond)
 	r.appendAt(automation.Step{
 		Kind:  automation.KindTap,
 		Point: automation.Point{X: r.pressX, Y: r.pressY},
@@ -348,7 +342,6 @@ func touchTools(snap MachineState) {
 					RequestNextFrame()
 				}
 				for _, t := range targets {
-					t := t
 					if Button(NoIcon, t.Label) {
 						runTargetTap(t)
 					}

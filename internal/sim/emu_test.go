@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"debug/elf"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/board"
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
@@ -124,8 +125,8 @@ func TestEmuResetClosesEthernetListener(t *testing.T) {
 	_ = ln.Close()
 }
 
-func newTestEmu() *Emu {
-	e := &Emu{debugger: rp2350.NewDebugger()}
+func newTestEmu() *Machine {
+	e := &Machine{debugger: rp2350.NewDebugger()}
 	e.mu.Lock()
 	e.resetChip()
 	e.mu.Unlock()
@@ -217,7 +218,7 @@ func writeFlashELF(t *testing.T) string {
 // parked: an un-booted chip has PC 0 and would otherwise execute the empty
 // boot ROM and slide through unmapped memory at a fraction of real time.
 func TestBoardWithoutFirmwareStaysIdle(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	defer e.SetBoard(nil)
 	defer e.SetRunning(false)
 	e.SetBoard(&BoardDef{ID: "bare", Name: "Bare"})
@@ -263,7 +264,7 @@ func TestRealtimePacingAndTurbo(t *testing.T) {
 	if _, err := os.Stat(fw); err != nil {
 		t.Skip("build/blinky.elf is not built")
 	}
-	defs, err := LoadBoards()
+	defs, err := board.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestRealtimePacingAndTurbo(t *testing.T) {
 		t.Fatal("pico2 board is missing")
 	}
 
-	e := NewEmu()
+	e := New(Options{})
 	defer e.SetRunning(false)
 	e.SetBoard(board)
 	if err := e.Load(fw); err != nil {

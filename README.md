@@ -92,6 +92,9 @@ goes to stdout; emulator diagnostics stay on stderr.
   `scenarios:` in `boards.yaml` script touches, swipes, buttons, switches,
   encoders, console I/O and pixel/console assertions on the virtual clock; the
   UI can record the same steps and copy them back as `-do` flags or YAML.
+- **MCP server** — `-mcp-stdio`/`-mcp-http` (and `--mcp-*` in the UI) expose
+  firmware loading, execution, memory/registers, console/buses, touch/controls,
+  screenshots and board management to an MCP client.
 - **Cross-platform** — pure Go, no CGO and no external runtime; Linux, macOS and
   Windows binaries, with a browser build of the UI and emulator.
 

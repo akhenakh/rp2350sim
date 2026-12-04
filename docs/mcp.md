@@ -1,0 +1,146 @@
+# MCP server
+
+`rp2350sim` and `rp2350sim-ui` can expose the live machine over the
+[Model Context Protocol](https://modelcontextprotocol.io), so an LLM or agent
+can load firmware, run it, inspect registers and memory, read the console,
+drive touch and board controls, take screenshots and manage boards.
+
+Both binaries share the same tool implementation (`internal/simmcp`) and the
+same GUI-free machine (`internal/sim`). The CLI keeps its one-shot run loop
+when no MCP flag is set; the UI keeps its Shirei window and applies MCP board
+and tab changes on the UI thread.
+
+## Starting a server
+
+```sh
+# stdio: the MCP client owns the process (Claude Desktop, an editor, ...)
+rp2350sim -mcp-stdio
+
+# HTTP: Streamable HTTP at /mcp, legacy SSE at /sse and /message
+rp2350sim -mcp-http 127.0.0.1:8899
+rp2350sim-ui --board touch-lcd2 --mcp-http 127.0.0.1:8899 firmware.elf
+```
+
+`127.0.0.1:0` binds a free port; the resolved URLs are logged to stderr:
+
+```text
+MCP HTTP server ready streamable=http://127.0.0.1:33205/mcp sse=http://127.0.0.1:33205/sse
+```
+
+`-board`/`-boards` and `-fw` seed the machine. Without a board the CLI starts
+on `pico2` (switch with `load_board`); without firmware the machine is paused
+until `load_firmware`/`load_flash` runs. `-mcp-stdio` cannot be combined with
+`-stdin` or `-mcp-http`.
+
+### Client configuration
+
+A stdio client entry is just the command:
+
+```json
+{
+  "mcpServers": {
+    "rp2350sim": {
+      "command": "rp2350sim",
+      "args": ["-mcp-stdio"]
+    }
+  }
+}
+```
+
+For HTTP, point a Streamable HTTP client at `http://127.0.0.1:8899/mcp`.
+
+## Stdout contract
+
+The normal CLI writes firmware console bytes to stdout. In `-mcp-stdio` mode
+that path is disabled: firmware output stays in the machine's console/UART/trace
+buffers and is read with `read_console`, `read_uart` and `read_traces`. Only
+JSON-RPC frames go to stdout; `slog` diagnostics remain on stderr. The HTTP
+transport does not use stdout at all.
+
+## Tools
+
+Every list, log and ring tool returns the newest 100 entries by default and
+honours an explicit `limit` (and `offset` where it makes sense). The response
+envelope always includes `returned`, `total` and `truncated`, so a model knows
+when older data exists. Higher limits can return a lot of data.
+
+### Simulation
+
+| tool | purpose |
+|---|---|
+| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash, PSRAM, BOOTSEL, GDB |
+| `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `stop_script` |
+| `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail |
+| `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing |
+| `load_flash` | boot a raw flash image |
+| `snapshot_save` / `snapshot_load` | full machine snapshots |
+| `drive_input` | button/switch/ADC/encoder/BOOTSEL by board input id |
+| `inject_touch` | tap, hold, swipe, named target, gesture |
+| `run_scenario` | list/start/stop/status, `boards.yaml` scenario or inline DSL |
+| `ui_select_tab` | switch the desktop UI tab (CLI reports unsupported) |
+| `gdb_server` | start/stop/status the RSP listener |
+
+### Boards
+
+| tool | purpose |
+|---|---|
+| `list_boards` | ids, names, packages, scenario names |
+| `get_board_spec` | full definition plus the original YAML |
+| `get_board_schema` | the `boards.yaml` JSON Schema |
+| `list_presets` | built-in I2C/SPI device presets |
+| `validate_board_yaml` | line/column diagnostics and fixes |
+| `create_board` | validate, save and/or load a board (in-memory when no path) |
+| `load_board` | select and attach a board |
+
+### Screenshots
+
+`screenshot_lcd` (optionally with target boxes and the contact ring),
+`screenshot_dvi`, `screenshot_scope` and `screenshot_logic` return an MCP image
+content (`image/png`) plus a JSON metadata block (dimensions, lanes, pins,
+measurements, trigger state). `save_path` also writes the PNG. The rendering
+code lives in `internal/devices/plot.go`, so headless and UI captures use the
+same rasteriser. `configure_logic` can also export the current capture as VCD
+or the portable text trace.
+
+### I/O and buses
+
+`read_console` / `send_console`, `read_uart` / `send_uart`, `read_otp`,
+`read_gpio`, `get_bus_state`, `read_bus_events`, `bus_control`,
+`read_traces`, `read_unhandled_mmio`.
+
+### Analyzers
+
+`configure_logic`, `read_logic`, `configure_scope`, `read_scope_data`. Scope
+measurements use the same 10–90% rise/fall and duty code as the UI.
+
+### Debugger and profiler
+
+`debugger_state`, `debugger_control`, `debugger_breakpoints`,
+`debugger_variables`, `debugger_symbols`, `read_memory`, `write_memory`,
+`profiler_control`, `read_profiler`. Memory reads are side-effect free through
+`Chip.PeekBytes`; writes go through the live bus.
+
+### Peripherals
+
+`read_peripherals` covers sensors, network, BLE, CAN, GPS, HID, MIDI, WS2812
+and audio. `peripheral_control` sends HID/MIDI, updates GPS fields and saves
+pcapng/WAV artifacts.
+
+## UI thread safety
+
+The UI reads `selectedBoard`, `activeTab` and `boards` on the Shirei thread.
+MCP handlers never touch them directly: board selection and tab changes are
+queued with `uiDo` and drained at the top of `RootView`, then the handler waits
+for completion (with a 2 s safety timeout). Machine state itself is protected by
+`sim.Machine`'s mutex, so simulator tools can run while the UI paints.
+
+The browser build (`GOOS=js GOARCH=wasm`) compiles `cmd/simui/mcp_js.go` instead
+of the native transport file; `net/http` and `mcp-go` never enter the page.
+
+## Tests
+
+`internal/simmcp/server_test.go` drives the server with mcp-go's in-process
+client (board lookup/validation/creation, GPIO and status, scope screenshots,
+debugger/GDB, pagination) and with a real Streamable HTTP client. The machine
+tests moved to `internal/sim`, so both front ends are covered by the same
+package.

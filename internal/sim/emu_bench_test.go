@@ -1,18 +1,20 @@
-package main
+package sim
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/akhenakh/rp2350sim/internal/board"
 )
 
-func benchEmu(b *testing.B) *Emu {
+func benchEmu(b *testing.B) *Machine {
 	b.Helper()
 	fw := filepath.Join("..", "..", "build", "lcd.elf")
 	if _, err := os.Stat(fw); err != nil {
 		b.Skip("build/lcd.elf is not built")
 	}
-	defs, err := LoadBoards()
+	defs, err := board.Load()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -25,7 +27,7 @@ func benchEmu(b *testing.B) *Emu {
 	if board == nil {
 		b.Fatal("geek board missing")
 	}
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(board)
 	if err := e.Load(fw); err != nil {
 		b.Fatal(err)

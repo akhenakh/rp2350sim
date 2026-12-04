@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"encoding/binary"
@@ -26,7 +26,7 @@ func writeLoopFirmware(t *testing.T) string {
 
 func TestReloadPreservesPauseAndFailureState(t *testing.T) {
 	path := writeLoopFirmware(t)
-	e := &Emu{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
+	e := &Machine{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
 	if err := e.Load(path); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestLogicPauseStopsSynchronousRunFor(t *testing.T) {
 	c.Boot()
 	c.CPU0.Parked = true
 	d := rp2350.NewDebugger()
-	e := &Emu{chip: c, debugger: d, running: true}
+	e := &Machine{chip: c, debugger: d, running: true}
 	e.SetLogicTrigger(LogicTrigger{Kind: "uart", Pause: true})
 	c.AddPeriodicHook(1, func() {
 		e.addUART(0, c.Cycles, false, 'A')
@@ -82,7 +82,7 @@ func TestLogicPauseStopsSynchronousRunFor(t *testing.T) {
 func TestBoardSwitchFlushesMIDIBeforeReset(t *testing.T) {
 	old := rp2350.New()
 	old.Write32(0x4007802c, 1<<4) // UART1 LCR_H: enable the 32-entry RX FIFO.
-	e := &Emu{
+	e := &Machine{
 		chip: old, debugger: rp2350.NewDebugger(),
 		board:    &BoardDef{ID: "old", MIDI: &MIDIDevice{Kind: "uart", UART: 1}},
 		midiKind: "uart", midiUART: 1,
@@ -105,7 +105,7 @@ func TestBoardSwitchFlushesMIDIBeforeReset(t *testing.T) {
 func TestSendInputQueuesUSBUntilReady(t *testing.T) {
 	c := rp2350.New()
 	c.Write32(0x4007002c, 1<<4) // UART0 LCR_H: enable the 32-entry RX FIFO.
-	e := &Emu{chip: c, debugger: rp2350.NewDebugger()}
+	e := &Machine{chip: c, debugger: rp2350.NewDebugger()}
 	e.SendInput([]byte("abc"))
 	if got := string(e.usbInput); got != "abc" {
 		t.Fatalf("USB queue = %q, want abc", got)
@@ -122,7 +122,7 @@ func TestSendInputQueuesUSBUntilReady(t *testing.T) {
 
 func TestPickerRoundTripPreservesFirmwareAndRunState(t *testing.T) {
 	path := writeLoopFirmware(t)
-	e := &Emu{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
+	e := &Machine{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
 	if err := e.Load(path); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestSetBoardNilStopsFirmwareAndClosesBridge(t *testing.T) {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 
-	e := &Emu{
+	e := &Machine{
 		debugger: rp2350.NewDebugger(), running: true,
 		board: &BoardDef{ID: "serial", Serial: []SerialDevice{{UART: 1, Listen: addr}}},
 	}

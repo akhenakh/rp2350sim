@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"os"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestBreakpointResolutionPrefersExactSymbol(t *testing.T) {
-	e := &Emu{debugInfo: &debug.Info{Functions: []debug.Function{{Name: "face", Addr: 0x2000}}}}
+	e := &Machine{debugInfo: &debug.Info{Functions: []debug.Function{{Name: "face", Addr: 0x2000}}}}
 	addr, err := e.resolveLocked("face")
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +21,7 @@ func TestBreakpointResolutionPrefersExactSymbol(t *testing.T) {
 
 func TestStartupBreakpointStopsBeforeFirstInstruction(t *testing.T) {
 	path := writeLoopFirmware(t)
-	e := &Emu{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
+	e := &Machine{debugger: rp2350.NewDebugger(), chip: rp2350.New()}
 	if err := e.LoadPaused(path); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestDebugPanelSnapshot(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("%s is not built", path)
 	}
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(&BoardDef{ID: "pico2", Name: "Pico 2"})
 	if err := e.Load(path); err != nil {
 		t.Fatal(err)

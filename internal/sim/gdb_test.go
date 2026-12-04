@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"testing"
@@ -8,10 +8,10 @@ import (
 )
 
 func TestUIGDBTargetBasics(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetRunning(false)
 	defer e.SetRunning(false)
-	tgt := &uiGDBTarget{emu: e}
+	tgt := &gdbTarget{m: e}
 
 	if err := tgt.WriteMemory(0x20000000, []byte{0xAA, 0xBB}); err != nil {
 		t.Fatal(err)
@@ -48,8 +48,8 @@ func TestUIGDBTargetBasics(t *testing.T) {
 }
 
 func TestUIGDBAddBreakpointCreatesDebugger(t *testing.T) {
-	e := &Emu{chip: rp2350.New()}
-	tgt := &uiGDBTarget{emu: e}
+	e := &Machine{chip: rp2350.New()}
+	tgt := &gdbTarget{m: e}
 	if err := tgt.AddBreakpoint(0x10000008); err != nil {
 		t.Fatal(err)
 	}
@@ -70,21 +70,23 @@ func TestUIGDBAddBreakpointCreatesDebugger(t *testing.T) {
 }
 
 func TestUIGDBAddBreakpointWithoutMachine(t *testing.T) {
-	e := &Emu{}
-	if err := (&uiGDBTarget{emu: e}).AddBreakpoint(0x10000008); err == nil {
+	e := &Machine{}
+	if err := (&gdbTarget{m: e}).AddBreakpoint(0x10000008); err == nil {
 		t.Fatal("AddBreakpoint without a machine returned nil")
 	}
 }
 
 func TestUIGDBServerToggle(t *testing.T) {
-	if err := startGDB("127.0.0.1:0"); err != nil {
+	e := New(Options{})
+	addr, err := e.StartGDB("127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !gdbRunning() || gdbListenAddr() == "" {
+	if !e.GDBRunning() || addr == "" {
 		t.Fatal("server did not start")
 	}
-	stopGDB()
-	if gdbRunning() {
+	e.StopGDB()
+	if e.GDBRunning() {
 		t.Fatal("server did not stop")
 	}
 }

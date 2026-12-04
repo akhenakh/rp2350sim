@@ -145,6 +145,7 @@ func quitRequested() bool {
 }
 
 func RootView() {
+	drainUIActions()
 	if quitRequested() {
 		stopAudio()
 		app.Quit()
@@ -571,12 +572,6 @@ func printScenarioList(id string) {
 		}
 	}
 }
-
-// touchBootCycles is how much virtual time passes before a host-injected touch
-// is delivered. The touch controller and the panel share a reset line, so a
-// touch sent while the firmware is still in its driver init would be cleared;
-// 100 ms clears the 60 ms init sequence in the bundled examples.
-const touchBootCycles = 100 * 150_000 // 100 ms at 150 MHz
 
 // updateTouchInput delivers host touches only once the firmware has booted and
 // advanced virtual time. A pending --touch is held from that point; the demo
@@ -2880,31 +2875,11 @@ func uartEventText(events []UARTEvent) string {
 // uartWave synthesises a TX waveform from captured bytes so the analyzer can
 // show the wire even though the UART model drives the console directly.
 func uartWave(events []UARTEvent, baud, txPin int) ([]int, []devices.TraceSample) {
-	const interval = 75 // 2 MHz, matching the logic trace
-	bit := max(int(math.Round(150e6/float64(interval)/float64(baud))), 1)
-	var samples []devices.TraceSample
-	add := func(volts float32, n int) {
-		for range n {
-			var s devices.TraceSample
-			s.T = uint64(len(samples)) * interval
-			s.V[0] = volts
-			samples = append(samples, s)
-		}
+	data := make([]byte, len(events))
+	for i, ev := range events {
+		data[i] = ev.Data
 	}
-	add(3.3, bit) // idle
-	for _, ev := range events {
-		add(0, bit) // start
-		for b := range 8 {
-			if ev.Data&(1<<uint(b)) != 0 {
-				add(3.3, bit)
-			} else {
-				add(0, bit)
-			}
-		}
-		add(3.3, bit)     // stop
-		add(3.3, bit/2+1) // idle between bytes
-	}
-	return []int{txPin}, samples
+	return devices.SynthesizeUARTWave(data, baud, txPin)
 }
 
 func logicI2C(pins []int, samples []devices.TraceSample, d *I2CDevice) {
@@ -2929,52 +2904,13 @@ func logicI2C(pins []int, samples []devices.TraceSample, d *I2CDevice) {
 
 // i2cWave synthesises the SDA/SCL waveform from tapped I2C phases.
 func i2cWave(events []I2CEvent, bus int, lines []logicLine) ([]int, []devices.TraceSample) {
-	const half = 25
-	var samples []devices.TraceSample
-	pins := []int{lines[0].Pin, lines[1].Pin}
-	add := func(n int, sda, scl bool) {
-		for range n {
-			var s devices.TraceSample
-			s.T = uint64(len(samples)) * 75
-			if sda {
-				s.V[0] = 3.3
-			}
-			if scl {
-				s.V[1] = 3.3
-			}
-			samples = append(samples, s)
-		}
-	}
-	phase := func(b byte, nack bool) {
-		for bit := 7; bit >= 0; bit-- {
-			sda := b&(1<<uint(bit)) != 0
-			add(half, sda, false)
-			add(half, sda, true)
-		}
-		add(half, nack, false)
-		add(half, nack, true)
-	}
-	add(half*2, true, true) // idle
+	phases := make([]devices.I2CPhase, 0, len(events))
 	for _, e := range events {
-		if e.Bus != bus {
-			continue
-		}
-		switch e.Kind {
-		case "addr":
-			add(half, false, true) // START: SDA falls while SCL high
-			phase(e.Addr<<1, false)
-		case "data":
-			phase(e.Data, !e.Ack)
-		case "read":
-			phase(e.Data, false)
-		case "stop":
-			add(half, false, false)
-			add(half, false, true)
-			add(half, true, true) // STOP
-		}
+		phases = append(phases, devices.I2CPhase{
+			Bus: e.Bus, Kind: e.Kind, Addr: e.Addr, Data: e.Data, Ack: e.Ack,
+		})
 	}
-	add(half*2, true, true)
-	return pins, samples
+	return devices.SynthesizeI2CWave(phases, bus, lines)
 }
 
 func i2cEventText(events []I2CEvent, bus int) string {
@@ -3073,57 +3009,11 @@ func spiEventText(events []SPIEvent) string {
 
 // spiWave synthesises a mode-0 SPI transfer for the captured bytes.
 func spiWave(events []SPIEvent, lines []logicLine) ([]int, []devices.TraceSample) {
-	const interval = 75
-	var samples []devices.TraceSample
-	ch := map[string]int{}
-	pins := make([]int, len(lines))
-	for i, line := range lines {
-		ch[line.Label] = i
-		pins[i] = line.Pin
-	}
-	add := func(n int, f func(s *devices.TraceSample)) {
-		for range n {
-			var s devices.TraceSample
-			s.T = uint64(len(samples)) * interval
-			f(&s)
-			samples = append(samples, s)
-		}
-	}
-	if c, ok := ch["CS"]; ok {
-		add(30, func(s *devices.TraceSample) { s.V[c] = 3.3 })
-	}
+	transfers := make([]devices.SPITransfer, 0, len(events))
 	for _, ev := range events {
-		if c, ok := ch["CS"]; ok {
-			add(30, func(s *devices.TraceSample) { s.V[c] = 0 })
-		}
-		for bit := 7; bit >= 0; bit-- {
-			mo := ev.TX&(1<<uint(bit)) != 0
-			mi := ev.RX&(1<<uint(bit)) != 0
-			add(30, func(s *devices.TraceSample) {
-				if v, ok := ch["MOSI"]; ok && mo {
-					s.V[v] = 3.3
-				}
-				if v, ok := ch["MISO"]; ok && mi {
-					s.V[v] = 3.3
-				}
-			})
-			add(30, func(s *devices.TraceSample) {
-				if v, ok := ch["SCK"]; ok {
-					s.V[v] = 3.3
-				}
-				if v, ok := ch["MOSI"]; ok && mo {
-					s.V[v] = 3.3
-				}
-				if v, ok := ch["MISO"]; ok && mi {
-					s.V[v] = 3.3
-				}
-			})
-		}
-		if c, ok := ch["CS"]; ok {
-			add(30, func(s *devices.TraceSample) { s.V[c] = 3.3 })
-		}
+		transfers = append(transfers, devices.SPITransfer{Bus: ev.Bus, TX: ev.TX, RX: ev.RX})
 	}
-	return pins, samples
+	return devices.SynthesizeSPIWave(transfers, lines)
 }
 
 func logicSection(name, subtitle string, pins []int, samples []devices.TraceSample, lines []logicLine, decoded string) {
@@ -3633,8 +3523,9 @@ func pluginTotalLines(plugins []PluginInfo) int {
 // uartLineBytes is the maximum number of bytes grouped into one log line. A
 // newline also ends the line, so firmware output stays line-oriented.
 const (
-	uartLineBytes = 64
-	uartMaxLines  = 1000
+	uartLineBytes        = 64
+	uartMaxLines         = 1000
+	cyclesPerMillisecond = automation.CyclesPerMillisecond
 )
 
 type uartLogLine struct {
@@ -3937,6 +3828,7 @@ func updateConsole(snap MachineState) {
 var viewW, viewH = 1280, 820
 
 func main() {
+	registerMCPFlags()
 	png := flag.String("png", "", "render one settled frame to PATH and exit")
 	runTo := flag.Float64("run", 0, "advance this many seconds of virtual time at startup (live windows keep running)")
 	paused := flag.Bool("paused", false, "load the firmware but start paused (press Run to execute)")
@@ -4242,6 +4134,8 @@ func main() {
 	if *paused && *png == "" {
 		emu.SetRunning(false)
 	}
+
+	startMCPIfRequested()
 
 	if *png != "" {
 		// The system font scan runs in the background; wait so headless text

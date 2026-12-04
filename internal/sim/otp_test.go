@@ -1,9 +1,10 @@
-package main
+package sim
 
 import (
 	"path/filepath"
 	"testing"
 
+	"github.com/akhenakh/rp2350sim/internal/board"
 	"github.com/akhenakh/rp2350sim/internal/otpfile"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
@@ -123,7 +124,7 @@ func TestOTPPersistWinsOverInlineRows(t *testing.T) {
 		Persist: persist,
 		Rows:    []OTPRowDef{{Row: 0x400, Data: &data}},
 	}}
-	if err := prepareOTP(b.OTP, ""); err != nil {
+	if err := board.PrepareOTP(b.OTP, ""); err != nil {
 		t.Fatal(err)
 	}
 	e := newTestEmu()

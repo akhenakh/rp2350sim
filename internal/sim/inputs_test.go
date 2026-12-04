@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"math"
@@ -23,20 +23,20 @@ func testInputsBoard() *BoardDef {
 	}
 }
 
-func level(t *testing.T, e *Emu, pin int) bool {
+func level(t *testing.T, e *Machine, pin int) bool {
 	t.Helper()
 	s := e.Snapshot()
 	return s.Pins[pin].Level
 }
 
-func voltage(t *testing.T, e *Emu, pin int) float32 {
+func voltage(t *testing.T, e *Machine, pin int) float32 {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.chip.Pins.Voltage(pin)
 }
 
-func qspiCSN(t *testing.T, e *Emu) uint32 {
+func qspiCSN(t *testing.T, e *Machine) uint32 {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -46,7 +46,7 @@ func qspiCSN(t *testing.T, e *Emu) uint32 {
 // TestBoardInputsDriveChip checks that the host controls change the emulated
 // pin/analog/QSPI state the firmware sees.
 func TestBoardInputsDriveChip(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(testInputsBoard())
 
 	// Active-low controls idle high.
@@ -127,7 +127,7 @@ func TestBoardInputsDriveChip(t *testing.T) {
 // TestBoardInputsSurviveReset checks that switch, pot and BOOTSEL positions are
 // re-applied after a chip reset (which clears the pin model).
 func TestBoardInputsSurviveReset(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(testInputsBoard())
 	e.SetInput("sw", InputValue{On: true})
 	e.SetInput("pot", InputValue{Volts: 1.2})
@@ -154,26 +154,10 @@ func TestQuadraturePhase(t *testing.T) {
 	}
 }
 
-func TestParseOnOff(t *testing.T) {
-	for _, s := range []string{"on", "1", "true", "press", "pressed", "down"} {
-		if v, err := parseOnOff(s); err != nil || !v {
-			t.Fatalf("parseOnOff(%q) = %v,%v", s, v, err)
-		}
-	}
-	for _, s := range []string{"off", "0", "false", "release", "up"} {
-		if v, err := parseOnOff(s); err != nil || v {
-			t.Fatalf("parseOnOff(%q) = %v,%v", s, v, err)
-		}
-	}
-	if _, err := parseOnOff("maybe"); err == nil {
-		t.Fatal("parseOnOff accepted garbage")
-	}
-}
-
 // TestBootselHeldAtReset checks that a latched BOOTSEL is applied before Boot,
 // so the reset sample and firmware both see it.
 func TestBootselHeldAtReset(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(testInputsBoard())
 	e.SetBootsel(true)
 	e.Reset()
@@ -191,7 +175,7 @@ func TestBootselHeldAtReset(t *testing.T) {
 // TestQueuedEncoderSteps checks scripted encoder steps are delivered after
 // boot, spaced in virtual time, instead of as one invisible phase jump.
 func TestQueuedEncoderSteps(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	e.SetBoard(testInputsBoard())
 	e.mu.Lock()
 	// RunFor only advances a booted machine; park both cores so virtual time
@@ -208,7 +192,7 @@ func TestQueuedEncoderSteps(t *testing.T) {
 	}
 	// The steps produced distinct quadrature phases along the way: rewind a
 	// short run and check the first one landed at ~20 ms.
-	e = NewEmu()
+	e = New(Options{})
 	e.SetBoard(testInputsBoard())
 	e.mu.Lock()
 	e.chip.Boot()
@@ -229,7 +213,7 @@ func TestQueuedEncoderSteps(t *testing.T) {
 // TestBoardStateSurvivesChipReset checks a watchdog-style Chip.Reset keeps the
 // current controls and the battery divider, which the pin model clears.
 func TestBoardStateSurvivesChipReset(t *testing.T) {
-	e := NewEmu()
+	e := New(Options{})
 	b := testInputsBoard()
 	b.Battery = &BatteryDevice{Pin: 28, Divider: 3, Volts: 3.9}
 	e.SetBoard(b)

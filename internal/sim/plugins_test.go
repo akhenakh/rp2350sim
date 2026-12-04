@@ -1,4 +1,4 @@
-package main
+package sim
 
 import (
 	"fmt"
@@ -32,7 +32,7 @@ func TestUARTPluginRepliesOnAttachedUART(t *testing.T) {
 	for _, uart := range []int{0, 1} {
 		t.Run(fmt.Sprintf("uart%d", uart), func(t *testing.T) {
 			c := rp2350.New()
-			e := &Emu{chip: c}
+			e := &Machine{chip: c}
 			defer e.closePlugins()
 			board := &BoardDef{UARTPlugins: []UARTPluginDef{{PluginDef: def, UART: uart}}}
 			e.attachPlugins(c, board, func(int, int, func(byte) byte) {})

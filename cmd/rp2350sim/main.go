@@ -314,6 +314,8 @@ func main() {
 		fromStr      = flag.String("trace-from", "", "start tracing when this address (hex) is reached")
 		regStr       = flag.String("watch-reg", "", "log every change of this register")
 		gdbAddr      = flag.String("gdb", "", "serve the GDB remote protocol on this address (e.g. 127.0.0.1:3333)")
+		mcpStdio     = flag.Bool("mcp-stdio", false, "serve the MCP JSON-RPC server on stdin/stdout (firmware console goes to the MCP buffers)")
+		mcpHTTP      = flag.String("mcp-http", "", "serve the MCP server over HTTP on HOST:PORT (127.0.0.1:0 picks a free port)")
 		audioOut     = flag.String("audio-out", "", "write decoded audio to this WAV file")
 		audioI2S     = flag.String("audio-i2s", "", "decode I2S audio on bclk,lrclk,data[,bits]")
 		audioPDM     = flag.String("audio-pdm", "", "decode PDM audio on data,clock[,decimation]")
@@ -426,6 +428,22 @@ func main() {
 	}
 	if *listScenarios {
 		printScenarios(*boardsPath, *boardName)
+		return
+	}
+	if *mcpStdio && *mcpHTTP != "" {
+		fmt.Fprintln(os.Stderr, "-mcp-stdio and -mcp-http are mutually exclusive")
+		exit(2)
+	}
+	if *mcpStdio && *stdinFlag {
+		fmt.Fprintln(os.Stderr, "-mcp-stdio and -stdin cannot share os.Stdin")
+		exit(2)
+	}
+	if *mcpStdio || *mcpHTTP != "" {
+		runMCP(mcpConfig{
+			stdio: *mcpStdio, http: *mcpHTTP,
+			boards: *boardsPath, boardID: *boardName,
+			firmware: *path, flashPath: *flashIn, quiet: *quiet,
+		})
 		return
 	}
 	if *snapshotAt < 0 {
