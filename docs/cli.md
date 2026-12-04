@@ -91,7 +91,7 @@ client configuration.
 | `-allow-halt` | exit 0 even when a core halts |
 | `-summary-file PATH` | write a JSON run summary |
 | `-mcp-stdio` | serve the MCP server on stdin/stdout (firmware console stays in the MCP buffers) |
-| `-mcp-http HOST:PORT` | serve MCP over HTTP (Streamable at `/mcp`, SSE at `/sse`); `:0` picks a free port |
+| `-mcp-http HOST:PORT` | serve MCP over HTTP (Streamable at `/mcp`, SSE at `/sse`); a busy fixed port is incremented, `:0` picks a free port |
 
 The machine always starts at cycle 0 (or from the snapshot's saved cycle with
 `-snapshot-load`); `-seconds` is **virtual** time, not wall time. The emulator

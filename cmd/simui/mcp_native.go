@@ -20,10 +20,11 @@ var (
 	mcpStdioFlag bool
 )
 
-// mcpDefaultAddr is where the toolbar MCP button listens. A free port keeps
-// multiple UI instances or a restart from colliding; the status line shows the
+// mcpDefaultAddr is where the toolbar MCP button listens. A fixed port keeps
+// MCP client configs stable; StartHTTPAuto increments it when it is busy (a
+// second UI instance, a leftover listener) and the status line shows the
 // resolved URL.
-const mcpDefaultAddr = "127.0.0.1:0"
+const mcpDefaultAddr = "127.0.0.1:8899"
 
 // uiMCP owns the shared MCP server and the optional HTTP listener. The server
 // is shared with --mcp-stdio; the HTTP listener can be toggled at runtime.
@@ -35,7 +36,7 @@ var uiMCP struct {
 }
 
 func registerMCPFlags() {
-	flag.StringVar(&mcpHTTPFlag, "mcp-http", "", "serve the MCP server over HTTP on HOST:PORT (127.0.0.1:0 picks a free port)")
+	flag.StringVar(&mcpHTTPFlag, "mcp-http", "", "serve the MCP server over HTTP on HOST:PORT (a busy port is incremented; 127.0.0.1:0 picks a free port)")
 	flag.BoolVar(&mcpStdioFlag, "mcp-stdio", false, "serve MCP over stdin/stdout alongside the UI")
 }
 
@@ -126,7 +127,7 @@ func mcpStartHTTP(addr string) error {
 	if uiMCP.srv == nil {
 		uiMCP.srv = simmcp.NewServer(emu, uiMCPHost{}, version)
 	}
-	h, err := simmcp.StartHTTP(uiMCP.srv, addr)
+	h, err := simmcp.StartHTTPAuto(uiMCP.srv, addr)
 	if err != nil {
 		return err
 	}
@@ -165,7 +166,8 @@ func mcpHTTPURL() string {
 }
 
 // mcpToolbarButton renders the MCP toggle next to GDB. The button starts
-// Streamable HTTP on a free loopback port; --mcp-stdio keeps its own server.
+// Streamable HTTP on 127.0.0.1:8899, incrementing the port when it is busy;
+// --mcp-stdio keeps its own server.
 func mcpToolbarButton() {
 	if mcpHTTPRunning() {
 		if Button(NoIcon, "Stop MCP") {

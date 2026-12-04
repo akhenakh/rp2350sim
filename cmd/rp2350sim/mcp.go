@@ -96,7 +96,7 @@ func runMCP(cfg mcpConfig) {
 		return
 	}
 
-	httpSrv, err := simmcp.StartHTTP(srv, cfg.http)
+	httpSrv, err := simmcp.StartHTTPAuto(srv, cfg.http)
 	if err != nil {
 		log.Error("mcp http", slog.String("addr", cfg.http), slog.Any("err", err))
 		exit(1)

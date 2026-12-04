@@ -100,8 +100,9 @@ release page consistent without retroactively editing the tagged commit.
   browser build compiles a no-op stub so `net/http`/`mcp-go` never enter the
   Wasm page.
 - The UI toolbar has an **MCP** toggle next to **GDB**: it starts or stops
-  Streamable HTTP on a free loopback port and shows the resolved `/mcp` URL in
-  the status line. `--mcp-http` starts the same listener at launch.
+  Streamable HTTP on `127.0.0.1:8899`, incrementing the port when it is busy,
+  and shows the resolved `/mcp` URL in the status line. `--mcp-http` starts the
+  same listener at launch.
 - The 49 tools cover: status/control/run/load/snapshot; board list/spec/schema/
   presets/validation/creation/loading; LCD/DVI/scope/logic screenshots as PNG
   image content; console/UART/OTP/GPIO/traces/unhandled MMIO; bus state/events/

@@ -3,8 +3,12 @@ package simmcp
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
+	"net"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -251,6 +255,38 @@ func TestWriteMemoryZero(t *testing.T) {
 	read := textOf(call(t, c, "read_memory", map[string]any{"address": addr, "size": 4, "format": "words32"}))
 	if !strings.Contains(read, "0x00000000") {
 		t.Fatalf("read_memory = %s", read)
+	}
+}
+
+func TestStartHTTPAutoIncrementsBusyPort(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	port := busy.Addr().(*net.TCPAddr).Port
+	if port > 65535-HTTPPortAttempts {
+		t.Skip("ephemeral port too close to the end")
+	}
+	srv := NewServer(sim.New(sim.Options{}), NoopHost{}, "test")
+	h, err := StartHTTPAuto(srv, fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("StartHTTPAuto: %v", err)
+	}
+	defer h.Close()
+	u, err := neturl.Parse(h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == port {
+		t.Fatalf("kept busy port %d", port)
+	}
+	if got <= port || got > port+HTTPPortAttempts {
+		t.Fatalf("chosen port %d is outside (%d, %d]", got, port, port+HTTPPortAttempts)
 	}
 }
 
