@@ -6,15 +6,33 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/akhenakh/rp2350sim/internal/board"
 	"github.com/akhenakh/rp2350sim/internal/simmcp"
+
+	"github.com/mark3labs/mcp-go/server"
+	. "go.hasen.dev/shirei/widgets"
 )
 
 var (
 	mcpHTTPFlag  string
 	mcpStdioFlag bool
 )
+
+// mcpDefaultAddr is where the toolbar MCP button listens. A free port keeps
+// multiple UI instances or a restart from colliding; the status line shows the
+// resolved URL.
+const mcpDefaultAddr = "127.0.0.1:0"
+
+// uiMCP owns the shared MCP server and the optional HTTP listener. The server
+// is shared with --mcp-stdio; the HTTP listener can be toggled at runtime.
+var uiMCP struct {
+	mu   sync.Mutex
+	srv  *server.MCPServer
+	http *simmcp.HTTPServer
+	url  string
+}
 
 func registerMCPFlags() {
 	flag.StringVar(&mcpHTTPFlag, "mcp-http", "", "serve the MCP server over HTTP on HOST:PORT (127.0.0.1:0 picks a free port)")
@@ -88,13 +106,89 @@ func (uiMCPHost) BusTerminal(listen, tokens string) error {
 	return nil
 }
 
+func mcpServerShared() *server.MCPServer {
+	uiMCP.mu.Lock()
+	defer uiMCP.mu.Unlock()
+	if uiMCP.srv == nil {
+		uiMCP.srv = simmcp.NewServer(emu, uiMCPHost{}, version)
+	}
+	return uiMCP.srv
+}
+
+// mcpStartHTTP starts the Streamable HTTP endpoint and returns the resolved
+// /mcp URL. It is a no-op when HTTP is already running.
+func mcpStartHTTP(addr string) error {
+	uiMCP.mu.Lock()
+	defer uiMCP.mu.Unlock()
+	if uiMCP.http != nil {
+		return nil
+	}
+	if uiMCP.srv == nil {
+		uiMCP.srv = simmcp.NewServer(emu, uiMCPHost{}, version)
+	}
+	h, err := simmcp.StartHTTP(uiMCP.srv, addr)
+	if err != nil {
+		return err
+	}
+	uiMCP.http = h
+	uiMCP.url = h.MCPURL()
+	return nil
+}
+
+// mcpStopHTTP drops the listener immediately and shuts it down off the UI
+// thread, so a connected client cannot stall a frame.
+func mcpStopHTTP() {
+	uiMCP.mu.Lock()
+	h := uiMCP.http
+	uiMCP.http = nil
+	uiMCP.url = ""
+	uiMCP.mu.Unlock()
+	if h != nil {
+		go func() {
+			if err := h.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "mcp stop:", err)
+			}
+		}()
+	}
+}
+
+func mcpHTTPRunning() bool {
+	uiMCP.mu.Lock()
+	defer uiMCP.mu.Unlock()
+	return uiMCP.http != nil
+}
+
+func mcpHTTPURL() string {
+	uiMCP.mu.Lock()
+	defer uiMCP.mu.Unlock()
+	return uiMCP.url
+}
+
+// mcpToolbarButton renders the MCP toggle next to GDB. The button starts
+// Streamable HTTP on a free loopback port; --mcp-stdio keeps its own server.
+func mcpToolbarButton() {
+	if mcpHTTPRunning() {
+		if Button(NoIcon, "Stop MCP") {
+			mcpStopHTTP()
+		}
+		return
+	}
+	if Button(NoIcon, "MCP") {
+		if err := mcpStartHTTP(mcpDefaultAddr); err != nil {
+			fmt.Fprintln(os.Stderr, "mcp:", err)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "MCP HTTP %s\n", mcpHTTPURL())
+	}
+}
+
 // startMCPIfRequested starts the MCP transports after the board and firmware
 // are in place. It never blocks the UI thread.
 func startMCPIfRequested() {
 	if !mcpStdioFlag && mcpHTTPFlag == "" {
 		return
 	}
-	srv := simmcp.NewServer(emu, uiMCPHost{}, version)
+	srv := mcpServerShared()
 	if mcpStdioFlag {
 		go func() {
 			if err := simmcp.ServeStdio(srv); err != nil {
@@ -103,11 +197,10 @@ func startMCPIfRequested() {
 		}()
 	}
 	if mcpHTTPFlag != "" {
-		h, err := simmcp.StartHTTP(srv, mcpHTTPFlag)
-		if err != nil {
+		if err := mcpStartHTTP(mcpHTTPFlag); err != nil {
 			fmt.Fprintln(os.Stderr, "mcp http:", err)
 			os.Exit(2)
 		}
-		fmt.Fprintf(os.Stderr, "MCP HTTP %s\n", h.MCPURL())
+		fmt.Fprintf(os.Stderr, "MCP HTTP %s\n", mcpHTTPURL())
 	}
 }

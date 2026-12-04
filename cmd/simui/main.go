@@ -1153,7 +1153,7 @@ func toolbar(snap MachineState) {
 		Filler(1)
 
 		attrs := DefaultTextInputAttrs()
-		attrs.MinWidth = 360
+		attrs.MinWidth = 140
 		attrs.FixedWidth = true
 		attrs.NoAutoFocus = true
 		TextInputExt(&fwPath, attrs)
@@ -1207,6 +1207,7 @@ func toolbar(snap MachineState) {
 					fmt.Fprintln(os.Stderr, "gdb:", err)
 				}
 			}
+			mcpToolbarButton()
 		}
 		if Button(NoIcon, "Board…") {
 			pendingBoardPicker = true
@@ -1239,6 +1240,9 @@ func toolbar(snap MachineState) {
 		Label(fmt.Sprintf("PC %08x  SP %08x", snap.PC, snap.SP), FontSize(12), Fonts(Monospace...))
 		if addr := gdbListenAddr(); addr != "" {
 			Label("GDB "+addr, FontSize(12), FontWeight(600), TextColor(20, 90, 70, 1))
+		}
+		if url := mcpHTTPURL(); url != "" {
+			Label("MCP "+url, FontSize(12), FontWeight(600), TextColor(20, 90, 70, 1))
 		}
 		if snap.PSRAMBytes > 0 {
 			Label(fmt.Sprintf("PSRAM %d MB · %d cyc", snap.PSRAMBytes>>20, snap.PSRAMLatency),

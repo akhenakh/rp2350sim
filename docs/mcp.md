@@ -27,6 +27,13 @@ rp2350sim-ui --board touch-lcd2 --mcp-http 127.0.0.1:8899 firmware.elf
 MCP HTTP server ready streamable=http://127.0.0.1:33205/mcp sse=http://127.0.0.1:33205/sse
 ```
 
+`rp2350sim-ui` also has an **MCP** button next to **GDB**. It starts
+Streamable HTTP on a free loopback port, logs the URL and shows it in the
+status line; the button then reads **Stop MCP**. `--mcp-http HOST:PORT` starts
+the same listener at launch (the button stops it), and restarting from the
+button picks a fresh free port. `--mcp-stdio` is independent and keeps sharing
+the same tool server.
+
 `-board`/`-boards` and `-fw` seed the machine. Without a board the CLI starts
 on `pico2` (switch with `load_board`); without firmware the machine is paused
 until `load_firmware`/`load_flash` runs. `-mcp-stdio` cannot be combined with

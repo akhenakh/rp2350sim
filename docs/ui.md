@@ -95,7 +95,7 @@ thread; see [mcp.md](mcp.md).
 The toolbar shows the CPU/board identity, the firmware path, **Open…** (an
 in-window file browser with path entry, breadcrumbs, sorting and filters for
 `.uf2`/`.elf`/`.bin`), **Load**, **Run**/**Pause**, **Reset**, **Snapshot**,
-**GDB**, **Board…** and the scope controls. The status
+**GDB**, **MCP**, **Board…** and the scope controls. The status
 line under it reports the image name, virtual time, PC and SP, or `(flash)`
 after a self-update.
 
@@ -118,6 +118,11 @@ the pacing and runs as fast as the host allows (the ratio is still shown);
   `127.0.0.1:3333`); the status line shows the listening address while it is
   active. Attach with `arm-none-eabi-gdb` and `target remote`; see
   [debug.md](debug.md).
+- **MCP** starts or stops the MCP Streamable HTTP server on a free loopback
+  port; the status line shows the resolved `/mcp` URL while it is active.
+  `--mcp-http HOST:PORT` starts the same listener at launch (the button then
+  reads **Stop MCP**); restarting from the button picks a fresh free port.
+  `--mcp-stdio` is independent of the button. See [mcp.md](mcp.md).
 - **Board…** returns to the picker, stops firmware and file watching, flushes
   MIDI Note-Off messages to the old transport, and closes host sockets. Choosing
   another board reloads the current firmware onto the new hardware and restores

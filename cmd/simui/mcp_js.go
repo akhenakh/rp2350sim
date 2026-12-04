@@ -8,3 +8,8 @@ package main
 func registerMCPFlags() {}
 
 func startMCPIfRequested() {}
+
+// mcpToolbarButton is a no-op in the browser.
+func mcpToolbarButton() {}
+
+func mcpHTTPURL() string { return "" }

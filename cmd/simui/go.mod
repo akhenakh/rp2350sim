@@ -6,6 +6,7 @@ require (
 	github.com/akhenakh/rp2350sim v0.0.0
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/go-fft/fft v0.49.0
+	github.com/mark3labs/mcp-go v1.5.0
 	go.hasen.dev/shirei v0.10.0
 )
 
@@ -24,7 +25,6 @@ require (
 	github.com/google/jsonschema-go v0.4.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jezek/xgb v1.1.1 // indirect
-	github.com/mark3labs/mcp-go v1.5.0 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2 // indirect
 	github.com/spf13/cast v1.7.1 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect
