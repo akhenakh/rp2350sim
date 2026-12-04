@@ -26,6 +26,11 @@ The desktop UI also runs in the browser as a
   switching and critical sections. See the [Zephyr guide](zephyr.md).
 - **Interactive board controls**: buttons, switches, rotary encoders, ADC pots
   and BOOTSEL declared in `boards.yaml` and scriptable with `--input`.
+- **Scripted automation**: named `scenarios:` in `boards.yaml` drive touches,
+  swipes, buttons, switches, encoders, console I/O, screenshots and pixel/
+  console assertions on the virtual clock. Run them with `-scenario`/`-do`, or
+  record and replay them in the LCD/Board tabs. See
+  [automation.md](automation.md).
 - **Debug variables**: every application global and local is shown in a
   scrollable list with its evaluated value.
 - **Profiler and coverage**: an exact instruction/line coverage view, sampled
@@ -57,6 +62,7 @@ The desktop UI also runs in the browser as a
 | [install.md](install.md) | install the CLI and desktop UI on macOS, Arch, Linux or Windows |
 | [videos.md](videos.md) | AI-generated video tours of the simulator |
 | [workflow_guide.md](workflow_guide.md) | a guided journey: quick CLI flags, then one `boards.yaml` for the CLI and UI, then anchor-based scenario files and a CI matrix |
+| [automation.md](automation.md) | scripted touch/input scenarios: `touch.targets`, `scenarios:`, step reference, `-scenario`/`-do`, the UI recorder and pitfalls |
 | [mcp.md](mcp.md) | MCP server: stdio/HTTP setup, client config, stdout contract and the complete tool catalog |
 | [FAQ.md](FAQ.md) | why a dedicated RP2350 simulator instead of QEMU, and what QEMU is still used for |
 | [cli.md](cli.md) | every command-line flag, output contract, exit codes, examples |

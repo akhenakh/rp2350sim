@@ -301,7 +301,8 @@ captured as automation steps with their virtual-time gaps. **Play** runs the
 sequence on the current machine, **Reset & Play** resets first, and **Copy CLI**
 / **Copy YAML** put the same program on the clipboard in `-do` or
 `boards.yaml` form. Recording is UI-only; replay uses the shared automation
-runner, so the result is deterministic.
+runner, so the result is deterministic. See
+[automation.md](automation.md) for the step format and targets.
 
 ![Pico 2 with a button, switch, encoder and ADC pot](images/inputs.png)
 

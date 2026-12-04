@@ -178,6 +178,9 @@ reset; the CST816D model re-reports a finger that is still down. Firmware that
 polls slowly (100 ms) can still miss a very short tap, so wait for a boot line
 and use a hold of at least one poll period in the scenario.
 
+See [automation.md](automation.md) for the scenario format, the complete `-do`
+syntax and the UI recorder.
+
 `-input` sends the literal bytes you pass; it does not expand `\n`. Use the
 shell's ANSI-C quoting (`$'status\n'`), `-input-file`, or `-stdin` for a
 line ending. `-input`/`-input-file` are useful for firmware that waits for a

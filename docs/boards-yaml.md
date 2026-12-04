@@ -582,6 +582,9 @@ rp2350sim -board touch-lcd2 -fw build/touchlcd.elf -seconds 2 \
 A failed assertion or an unfinished script exits with code 6 (see
 `docs/cli.md`).
 
+The full step reference, inline DSL and UI recorder are in
+[automation.md](automation.md).
+
 ## `logic`
 
 Hints for the Logic tab decoders. Pins are observed, not claimed by a device;

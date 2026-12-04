@@ -46,7 +46,72 @@ release page consistent without retroactively editing the tagged commit.
 
 ## Next release (unreleased)
 
-Working notes for changes after v0.7 go here.
+- **Automation:** `scenarios:` and `touch.targets` in `boards.yaml` script
+  touch, swipes, buttons, switches, encoders, ADC, console I/O and waits/
+  assertions on the virtual clock; `-scenario`/`-do`/`-list-scenarios` run them
+  headlessly, and the UI records, replays and copies them. See
+  [automation.md](automation.md).
+- **MCP:** `-mcp-stdio`/`-mcp-http` and the UI's `--mcp-*` expose firmware
+  loading, execution, memory/registers, debugger, profiler, console, buses,
+  analyzers, screenshots, touch/controls and board management to an MCP client.
+  See [mcp.md](mcp.md).
+- **Shared machine:** the GUI-free `sim.Machine` serves the CLI, the UI and the
+  MCP server; the Wasm build keeps the MCP transport out.
+
+### Automation
+
+- `boards.yaml` gains named `touch.targets` (logical display rectangles) and
+  `scenarios:` steps. A step can wait on console text, a draw/pixel count or a
+  pixel colour; tap or drag a target or raw coordinate; pulse buttons,
+  switches, encoders, ADC and BOOTSEL; send console bytes; save an LCD
+  screenshot; and assert console text, a pixel or a GPIO.
+- `rp2350sim -scenario NAME` runs a board scenario and `-do ACTION` adds
+  inline steps (repeatable); `-list-scenarios` prints the names. Inputs,
+  targets and coordinates are validated before boot, and `-summary-file` gains
+  the scenario name, position, completion and failure.
+- A failed assertion or an unfinished script exits 6, so CI fails without
+  parsing logs.
+- The UI LCD tab shows a hover inspector (display pixel, native coordinate,
+  `#rrggbb`), target boxes and chips, contact ring and gesture buttons. The LCD
+  and Board tabs record manual taps/drags/buttons/switches/encoder/ADC with
+  virtual-time gaps; Play/Reset & Play replay them and Copy CLI/YAML emits
+  `-do` flags or a `scenarios:` block. `--scenario`/`--do`/`--list-scenarios`/
+  `--lcd-targets` cover headless UI captures.
+- The CST816D model now re-reports a finger that is still down when firmware
+  pulses the shared panel reset.
+- Bundled scenarios: `pico2-inputs/demo` (button, switch, two encoder steps,
+  pot and `enc=2`) and `touch-lcd2/tap-centre` + `swipe`. Smoke asserts both.
+- The step engine is `internal/automation`; see
+  [automation.md](automation.md) for the full step and DSL reference.
+
+### MCP
+
+- `rp2350sim -mcp-stdio` serves MCP JSON-RPC on stdin/stdout without disturbing
+  the stdout console contract: firmware output stays in the machine buffers and
+  only JSON-RPC reaches stdout, with diagnostics on stderr. `-mcp-http
+  HOST:PORT` serves Streamable HTTP at `/mcp` plus SSE at `/sse` and `/message`
+  and logs the resolved URL (including for `:0`).
+- `rp2350sim-ui --mcp-http`/`--mcp-stdio` serves the same tools alongside the
+  window. Board/tab/bus changes are marshalled onto the Shirei thread; the
+  browser build compiles a no-op stub so `net/http`/`mcp-go` never enter the
+  Wasm page.
+- The 49 tools cover: status/control/run/load/snapshot; board list/spec/schema/
+  presets/validation/creation/loading; LCD/DVI/scope/logic screenshots as PNG
+  image content; console/UART/OTP/GPIO/traces/unhandled MMIO; bus state/events/
+  control; logic and scope configuration/data; debugger state/control/
+  breakpoints/variables/symbols/memory plus the GDB server; profiler control/
+  report/export; board inputs, touch injection, scenarios, UI tabs and
+  peripheral state/HID/MIDI/GPS/pcap/WAV.
+- Every list/log tool returns the newest 100 entries by default with explicit
+  `limit`/`offset` and a `returned`/`total`/`truncated` envelope, so large rings
+  and symbol tables stay bounded.
+- The interactive machine moved to `internal/sim` (GUI-free, with host
+  callbacks) and the scope/logic rasterisers moved to
+  `internal/devices/plot.go`. `internal/simmcp` drives the same machine from
+  both binaries; the moved unit tests cover the controller.
+- `internal/simmcp` tests use mcp-go's in-process client and a real Streamable
+  HTTP round trip; they cover board lifecycle/pagination, GPIO, LCD/scope
+  screenshots, debugger/GDB and the default limits.
 
 ## v0.7 highlights
 
