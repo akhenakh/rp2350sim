@@ -125,7 +125,8 @@ usually runs faster than the emulated clock, so a 3 s run may take less than
   "reset_reason": "power-on",
   "boot_entry": 268438744,
   "psram_bytes": 8388608,
-  "psram_latency_cycles": 6
+  "psram_latency_cycles": 6,
+  "xip_latency_cycles": 16
 }
 ```
 
@@ -291,6 +292,7 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-snapshot-at DURATION` | take the `-snapshot-save` snapshot at this virtual time |
 | `-psram MIB` | attach PSRAM on QMI CS1 (1, 2, 4, 8 or 16 MiB; 0 disables) |
 | `-psram-latency CYCLES` | extra virtual time per PSRAM access (default 4) |
+| `-xip-latency CYCLES` | extra virtual time per XIP flash cache miss (default 16; 0 removes the wait states) |
 | `-psram-cs GPIO` | QMI CS1 GPIO reported to firmware (default 8) |
 | `-rp2350b` | model the RP2350B QFN-80 package (48 GPIOs, PACKAGE_SEL=0) |
 | `-dvi-png PATH` | write the last HSTX/DVI frame to a PNG |

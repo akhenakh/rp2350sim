@@ -61,6 +61,7 @@ Startup flags:
 | `--mcp-stdio` | serve MCP over stdin/stdout alongside the window (diagnostics stay on stderr) |
 | `--turbo` | run as fast as the host allows instead of pacing virtual time to real time |
 | `--fps N` | UI rebuild rate in frames per second; `0` follows the active tab (e.g. `4` for a clock) |
+| `--xip-latency CYCLES` | extra virtual time per XIP flash cache miss (default 16; `0` removes the wait states) |
 | `--paused` | load the firmware but do not execute until Run |
 | `--png PATH` | render one settled frame and exit (headless) |
 | `--flash PATH` | raw flash backing image; loaded before firmware, and self-updates are written back here |
@@ -255,8 +256,8 @@ its headless flags and demo firmware.
 The Pico 2 header diagram and the live GPIO view (function, direction, level).
 GPIO pins are shown as uniform fixed-width cards (four across at 1280px), so a
 function name can never resize the grid. Panels size themselves to the window.
-Click a GPIO chip in the scope to add it. A board with `psram` shows its size
-and per-access stall in the status line.
+Click a GPIO chip in the scope to add it. The status line shows the XIP miss
+latency; a board with `psram` also shows its size and per-access stall.
 
 ![Board tab](images/board.png)
 

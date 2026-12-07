@@ -1248,6 +1248,8 @@ func toolbar(snap MachineState) {
 			Label(fmt.Sprintf("PSRAM %d MB · %d cyc", snap.PSRAMBytes>>20, snap.PSRAMLatency),
 				FontSize(12), FontWeight(600), TextColor(140, 40, 70, 1))
 		}
+		Label(fmt.Sprintf("XIP %d cyc", snap.XIPLatency),
+			FontSize(12), FontWeight(600), TextColor(140, 40, 70, 1))
 		if snap.Halted {
 			Label("HALTED", FontSize(12), TextColor(0, 70, 50, 1), FontWeight(700))
 		}
@@ -3858,6 +3860,7 @@ func main() {
 	tabName := flag.String("tab", "board", "tab to show: board, lcd, dvi, eth/wifi, ws, sensors, gps, scope, logic, audio, midi, otp, bus, plugins, uart, can, debug, profile, trace, hid, ble, bootsel, console")
 	turboFlag := flag.Bool("turbo", false, "run as fast as the host allows instead of pacing virtual time to real time")
 	fpsFlag := flag.Int("fps", 0, "UI rebuild rate in frames per second (0 follows the active tab)")
+	xipLatFlag := flag.Int("xip-latency", rp2350.DefaultXIPLatency, "extra cycles charged for each XIP flash cache miss (0 removes the wait states)")
 	debugBreak := flag.String("break", "", "add a debugger breakpoint (address or symbol) after loading")
 	gdbFlag := flag.String("gdb", "", "start the GDB remote server on this address (e.g. 127.0.0.1:3333)")
 	debugTab := flag.String("debug-tab", "registers", "debug inspector tab: registers, memory, variables")
@@ -3882,6 +3885,11 @@ func main() {
 		frameEveryOverride = time.Second / time.Duration(*fpsFlag)
 	}
 	emu.SetTurbo(*turboFlag)
+	if *xipLatFlag < 0 {
+		fmt.Fprintln(os.Stderr, "-xip-latency must not be negative")
+		os.Exit(2)
+	}
+	emu.SetXIPLatency(uint32(*xipLatFlag))
 	if webTurboDefault() {
 		emu.SetTurbo(true)
 	}

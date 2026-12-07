@@ -11,7 +11,7 @@ import (
 
 // snapshotVersion is stored in the file so a binary refuses a layout it does
 // not understand instead of silently decoding partial state.
-const snapshotVersion = 1
+const snapshotVersion = 2
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
@@ -25,6 +25,8 @@ type ChipSnapshot struct {
 	PsramLatency  uint32
 	PsramWritable bool
 	PsramCS       int
+	XipLatency    uint32
+	XIP           XIPState
 	CPU0          m33.CPUState
 	CPU1          m33.CPUState
 	NVIC0         NVICState
@@ -131,6 +133,8 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		PsramLatency:  c.psramLatency,
 		PsramWritable: c.psramWritable,
 		PsramCS:       c.psramCS,
+		XipLatency:    c.xipLatency,
+		XIP:           c.xip.snapshot(),
 		CPU0:          c.CPU0.Snapshot(),
 		CPU1:          c.CPU1.Snapshot(),
 		NVIC0:         c.ppb[0].snapshot(),
@@ -249,6 +253,12 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.psramLatency = s.PsramLatency
 	c.psramWritable = s.PsramWritable
 	c.psramCS = s.PsramCS
+	c.xipLatency = s.XipLatency
+	if c.xip == nil {
+		c.xip = newXIPCache()
+	}
+	c.xip.restore(s.XIP)
+	c.applyXIPEnabled()
 	c.CPU0.Restore(s.CPU0)
 	c.CPU1.Restore(s.CPU1)
 	c.ppb[0].restore(s.NVIC0)

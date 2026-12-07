@@ -1,5 +1,7 @@
 package rp2350
 
+import "encoding/binary"
+
 // PSRAM on the RP2350 QMI interface.
 //
 // Chip select 0 (window 0, 0x10000000) carries the boot flash. Chip select 1
@@ -177,23 +179,42 @@ func (q *qmiBlock) reset() {
 	q.resetRegisters()
 }
 
-// XIP_CTRL stream register offsets (RP2350 datasheet, XIP_STREAM_*).
+// XIP_CTRL register offsets (RP2350 datasheet, XIP_CTRL_*).
 const (
+	xipStatOff       = 0x08
+	xipCtrHitOff     = 0x0c
+	xipCtrAccOff     = 0x10
 	xipStreamAddrOff = 0x14
 	xipStreamCtrOff  = 0x18
 	xipStreamFifoOff = 0x1c
 )
 
-// newXIPCtrl models the cache control register that gates writes to window 1,
-// plus the streaming FIFO used by DMA DREQ_XIP_STREAM (49). The stream is
-// modelled lazily: a STREAM_CTR write arms a word count, and each STREAM_FIFO
-// read returns the next word from STREAM_ADDR. This is enough for the SDK's
-// XIP stream consumers (the scanvideo/DOOM status-bar cache path).
+// newXIPCtrl models the XIP cache control registers and the streaming FIFO
+// used by DMA DREQ_XIP_STREAM (49). The stream is modelled lazily: a
+// STREAM_CTR write arms a word count, and each STREAM_FIFO read returns the
+// next word from STREAM_ADDR.
 func newXIPCtrl(c *Chip) *regBlock {
 	b := newRegBlock(xipBase, 0x1000)
 	b.regs[0] = 0x83
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		switch off {
+		case xipStatOff:
+			// The streaming FIFO is two entries deep. This model is never
+			// full because a STREAM_FIFO read completes immediately.
+			if c.xipStreamCtr == 0 {
+				return 1 << 1, true // FIFO_EMPTY
+			}
+			return 0, true
+		case xipCtrHitOff:
+			if c.xip != nil {
+				return c.xip.hits, true
+			}
+			return 0, true
+		case xipCtrAccOff:
+			if c.xip != nil {
+				return c.xip.accs, true
+			}
+			return 0, true
 		case xipStreamAddrOff:
 			return c.xipStreamAddr, true
 		case xipStreamCtrOff:
@@ -202,7 +223,7 @@ func newXIPCtrl(c *Chip) *regBlock {
 			if c.xipStreamCtr == 0 {
 				return 0, true
 			}
-			v := c.Read32(c.xipStreamAddr)
+			v := c.readStreamWord(c.xipStreamAddr)
 			c.xipStreamAddr += 4
 			c.xipStreamCtr--
 			return v, true
@@ -212,7 +233,23 @@ func newXIPCtrl(c *Chip) *regBlock {
 	b.writeFn = func(c *Chip, off, v uint32) {
 		switch off {
 		case 0:
+			// POWER_DOWN forces both enable bits low (datasheet §4.4.5).
+			if v&(1<<3) != 0 {
+				v &^= 1 | 1<<1
+			}
+			b.regs[0] = v
 			c.psramWritable = v&xipCtrlWritableM1 != 0
+			c.setXIPEnabled(v&1 != 0)
+		case xipCtrHitOff:
+			b.regs[off/4] = 0
+			if c.xip != nil {
+				c.xip.hits = 0
+			}
+		case xipCtrAccOff:
+			b.regs[off/4] = 0
+			if c.xip != nil {
+				c.xip.accs = 0
+			}
 		case xipStreamAddrOff:
 			c.xipStreamAddr = v
 		case xipStreamCtrOff:
@@ -226,8 +263,31 @@ func newXIPCtrl(c *Chip) *regBlock {
 		c.psramWritable = false
 		c.xipStreamAddr = 0
 		c.xipStreamCtr = 0
+		if c.xip != nil {
+			c.xip.hits = 0
+			c.xip.accs = 0
+		}
 	}
 	return b
+}
+
+// readStreamWord reads one STREAM_FIFO word straight from external memory.
+// The streaming interface issues background QMI reads and never allocates XIP
+// cache lines, so streaming a large block does not evict resident code. The
+// transfer runs in flash idle cycles, so it is not charged as a CPU stall.
+func (c *Chip) readStreamWord(addr uint32) uint32 {
+	if off, ok := c.flashIndex(addr, 4); ok {
+		return binary.LittleEndian.Uint32(c.Flash[off:])
+	}
+	if o, ok := c.flashAliasIndex(addr, 4); ok {
+		return binary.LittleEndian.Uint32(c.Flash[o:])
+	}
+	if off, ok := c.psramOffset(addr); ok {
+		if c.psramSize >= 4 && off <= c.psramSize-4 {
+			return binary.LittleEndian.Uint32(c.PSRAM[off:])
+		}
+	}
+	return 0
 }
 
 // ConfigurePSRAM attaches a PSRAM device on QMI chip select 1. sizeBytes must
@@ -413,13 +473,13 @@ func (c *Chip) advanceEngines(cycles uint64) {
 	if cycles == 0 {
 		return
 	}
-	if c.psramStall {
-		// A DMA engine ticked below is itself reading PSRAM. The outer loop
-		// already owns the clock and will keep advancing the engines.
+	if c.busStall {
+		// A DMA engine ticked below is itself reading external memory. The
+		// outer loop already owns the clock and will keep advancing engines.
 		c.Cycles += cycles
 		return
 	}
-	c.psramStall = true
+	c.busStall = true
 	for range cycles {
 		c.Cycles++
 		if c.pwm != nil && c.pwm.busy() {
@@ -445,5 +505,5 @@ func (c *Chip) advanceEngines(cycles uint64) {
 			c.runPeriodicHooks()
 		}
 	}
-	c.psramStall = false
+	c.busStall = false
 }

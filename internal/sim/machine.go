@@ -64,6 +64,7 @@ type MachineState struct {
 	ResetReason   string
 	PSRAMBytes    uint32
 	PSRAMLatency  uint32
+	XIPLatency    uint32
 	Err           string
 	LCD           *image.RGBA
 	Console       string
@@ -262,6 +263,10 @@ type Machine struct {
 	lastOTPVersion    uint64
 
 	board *BoardDef
+
+	// xipLatency is the per-miss XIP flash stall applied to every chip this
+	// machine builds. SetXIPLatency changes it for the running chip too.
+	xipLatency uint32
 
 	// inputs holds the interactive board controls; bootselHeld survives chip
 	// resets and is shared by the panel and the board diagram.
@@ -512,7 +517,8 @@ func New(opts Options) *Machine {
 	opts.defaults()
 	e := &Machine{
 		debugger: rp2350.NewDebugger(), otpSeedPage: -1, opts: opts, turbo: opts.Turbo,
-		stop: make(chan struct{}), done: make(chan struct{}),
+		xipLatency: rp2350.DefaultXIPLatency,
+		stop:       make(chan struct{}), done: make(chan struct{}),
 	}
 	e.mu.Lock()
 	e.resetChip()
@@ -1477,6 +1483,7 @@ func (e *Machine) resetChip() {
 	if e.board != nil && e.board.Package == "qfn80" {
 		c.SetPackage(rp2350.PackageQFN80)
 	}
+	c.ConfigureXIP(e.xipLatency)
 	e.ble = nil
 	e.bleEvents = nil
 	e.deviceLog = nil
@@ -3296,6 +3303,17 @@ func (e *Machine) SetTurbo(on bool) {
 	e.mu.Unlock()
 }
 
+// SetXIPLatency sets the virtual cycles charged for each XIP cache miss. It
+// applies to the running chip as well as to chips built by later resets.
+func (e *Machine) SetXIPLatency(cycles uint32) {
+	e.mu.Lock()
+	e.xipLatency = cycles
+	if e.chip != nil {
+		e.chip.ConfigureXIP(cycles)
+	}
+	e.mu.Unlock()
+}
+
 // Snapshot returns a consistent view of the machine for one frame.
 // GPSInfo returns the attached GPS state, if any.
 func (e *Machine) GPSInfo() *devices.GPSInfo {
@@ -3435,6 +3453,7 @@ func (e *Machine) Snapshot() MachineState {
 	s.ResetReason = e.chip.LastResetReason()
 	s.PSRAMBytes = e.chip.PSRAMSize()
 	s.PSRAMLatency = e.chip.PSRAMLatency()
+	s.XIPLatency = e.chip.XIPLatency()
 	s.Err = e.errText
 	if gen := e.chip.HSTXSerial(); e.dviFrame == nil || gen != e.dviGen {
 		e.dviGen = gen

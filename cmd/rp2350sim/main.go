@@ -267,6 +267,7 @@ func main() {
 		snapshotAt   = flag.Duration("snapshot-at", 0, "take the -snapshot-save snapshot at this virtual time")
 		psramMB      = flag.Int("psram", 0, "attach PSRAM on QMI CS1 with this size in MiB (0 disables)")
 		psramLat     = flag.Int("psram-latency", 4, "extra cycles charged for each PSRAM access")
+		xipLat       = flag.Int("xip-latency", rp2350.DefaultXIPLatency, "extra cycles charged for each XIP flash cache miss (0 removes the wait states)")
 		psramCS      = flag.Int("psram-cs", 8, "QMI CS1 GPIO used by the PSRAM device")
 		rp2350b      = flag.Bool("rp2350b", false, "model the RP2350B QFN-80 package (48 GPIOs)")
 		ethFlag      = flag.Bool("eth", false, "attach a W5500 Ethernet controller on SPI0 (breadboard wiring, CS GP17)")
@@ -703,6 +704,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-psram-latency must not be negative")
 		exit(2)
 	}
+	if *xipLat < 0 {
+		fmt.Fprintln(os.Stderr, "-xip-latency must not be negative")
+		exit(2)
+	}
 	if *psramCS < 0 || *psramCS > 47 {
 		fmt.Fprintln(os.Stderr, "-psram-cs must be a GPIO number")
 		exit(2)
@@ -803,6 +808,7 @@ func main() {
 		c.SetPackage(rp2350.PackageQFN80)
 	}
 	c.ConfigurePSRAM(uint32(*psramMB)<<20, uint32(*psramLat), *psramCS)
+	c.ConfigureXIP(uint32(*xipLat))
 	if *psramMB > 0 && !*quiet {
 		log.Info("psram attached",
 			slog.Int("mib", *psramMB),
@@ -2441,6 +2447,7 @@ func main() {
 			BootEntry      uint32                `json:"boot_entry,omitempty"`
 			PSRAMBytes     uint32                `json:"psram_bytes,omitempty"`
 			PSRAMLatency   uint32                `json:"psram_latency_cycles,omitempty"`
+			XIPLatency     uint32                `json:"xip_latency_cycles,omitempty"`
 		}{
 			Firmware:       *path,
 			Format:         fwFormat,
@@ -2473,6 +2480,7 @@ func main() {
 			BootEntry:      c.BootEntry(),
 			PSRAMBytes:     c.PSRAMSize(),
 			PSRAMLatency:   c.PSRAMLatency(),
+			XIPLatency:     c.XIPLatency(),
 		}
 		if c.CPU0.Halted {
 			sum.HaltReason = c.CPU0.HaltReason

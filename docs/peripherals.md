@@ -518,6 +518,15 @@ picks the highest-version executable slot, or the active/preferred one, maps
 its storage into the `0x10000000` window, and `rom_reboot(FLASH_UPDATE)`
 prefers the slot just written for exactly one boot. See [cli.md](cli.md#flash-and-self-update).
 
+**XIP cache and flash latency.** The cached `0x10000000` window is backed by the
+RP2350's 16 KiB, two-way set-associative, 8-byte-line XIP cache (1024 sets).
+Each miss charges `-xip-latency` virtual cycles (default 16) and a hit is free;
+accesses that straddle two lines pay for both. The `0x14000000` no-cache and
+`0x1c000000` no-translate aliases bypass the cache and always pay the raw
+latency, cache-maintenance writes at `0x18000000` invalidate lines, and the
+streaming FIFO reads external memory without allocating, so large streams do
+not evict code. PSRAM on QMI CS1 keeps its separate `-psram-latency` path.
+
 Reference firmware: `firmware/c/ota`. Task: `task c:ota`.
 
 ## Logic analyzer

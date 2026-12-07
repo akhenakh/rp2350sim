@@ -160,6 +160,11 @@ type CPU struct {
 	// chip share one cache and one memory generation; SRAM stores clear the
 	// affected entries explicitly.
 	predecode *PredecodeCache
+	// NoFlashPredecode bypasses the predecode cache for chip-select 0 flash
+	// while the XIP cache is disabled: instructions then reach the bus on
+	// every fetch and pay the raw QMI latency. The chip derives it from
+	// XIP_CTRL.EN_SECURE; CPU.Reset leaves it alone.
+	NoFlashPredecode bool
 	// HaltReason describes why the core halted.
 	HaltReason string
 
@@ -383,6 +388,13 @@ func (c *CPU) branch(offset int32) {
 
 const predecodeEntries = 1 << 14
 
+// The XIP flash window: while the XIP cache is disabled the predecode cache
+// must not hide the bus fetch for these addresses.
+const (
+	xipFlashBase = 0x10000000
+	xipFlashTop  = 0x11000000
+)
+
 // PredecodeCache is a bounded direct-mapped instruction cache shared by the
 // cores of one chip. gen invalidates the whole cache lazily after a flash or
 // mapping change.
@@ -452,11 +464,22 @@ func (c *CPU) cache() *PredecodeCache {
 }
 
 func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
+	if c.NoFlashPredecode && pc >= xipFlashBase && pc < xipFlashTop {
+		return c.fetchBus(pc)
+	}
 	p := c.cache()
 	e := &p.entries[(pc>>1)&uint32(len(p.entries)-1)]
 	if e.gen == p.gen && e.tagPlus == pc+2 {
 		return e.hw1, e.hw2, e.hw1 >= 0xE800
 	}
+	hw1, hw2, wide = c.fetchBus(pc)
+	*e = predecodeEntry{tagPlus: pc + 2, hw1: hw1, hw2: hw2, gen: p.gen}
+	return hw1, hw2, wide
+}
+
+// fetchBus reads one instruction through the bus without touching the
+// predecode cache.
+func (c *CPU) fetchBus(pc uint32) (hw1, hw2 uint16, wide bool) {
 	if c.CodeFetch != nil {
 		c.CodeFetch(pc)
 	}
@@ -472,7 +495,6 @@ func (c *CPU) fetch(pc uint32) (hw1, hw2 uint16, wide bool) {
 		hw2 = c.Bus.Read16(pc + 2)
 		c.FetchingSecondHalf = false
 	}
-	*e = predecodeEntry{tagPlus: pc + 2, hw1: hw1, hw2: hw2, gen: p.gen}
 	return hw1, hw2, wide
 }
 

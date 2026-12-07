@@ -88,10 +88,10 @@ type Chip struct {
 	// store to a data-only page skips InvalidatePredecode entirely.
 	sramCodePages [(SRAMSize/4096 + 63) / 64]uint64
 	sramCodeAny   bool
-	// psramStall guards the engine advance charged for PSRAM latency: a DMA
-	// engine ticked from inside the stall may itself access PSRAM, and the
-	// outer advance already owns the virtual clock.
-	psramStall bool
+	// busStall guards the engine advance charged for external-memory latency
+	// (PSRAM or an XIP miss): a DMA engine ticked from inside the stall may
+	// itself access the bus, and the outer advance already owns the clock.
+	busStall bool
 
 	CPU0 *m33.CPU
 	CPU1 *m33.CPU
@@ -194,12 +194,16 @@ type Chip struct {
 	pioInputPadOD       uint64
 	pioInputCacheLevels uint64
 
-	regs    []*regBlock
-	byBase  map[uint32]*regBlock
-	qmi     *qmiBlock
+	regs          []*regBlock
+	byBase        map[uint32]*regBlock
+	qmi           *qmiBlock
 	xipCtrl       *regBlock
 	xipStreamAddr uint32
 	xipStreamCtr  uint32
+	// xip is the 16 KiB chip-select 0 cache; xipLatency is the virtual cost
+	// of one miss fill.
+	xip        *xipCache
+	xipLatency uint32
 	// regBlockFor's one-entry cache (see regBlockFor).
 	lastPage  uint32
 	lastBlock *regBlock
@@ -330,6 +334,7 @@ func New() *Chip {
 		memGen:             1,
 		packageSel:         1, // QFN-60 / RP2350A
 		preferredPartition: -1,
+		xipLatency:         DefaultXIPLatency,
 	}
 	c.rom = installBootROM(c)
 	c.Pins = NewPinState()
@@ -411,6 +416,7 @@ func New() *Chip {
 	}
 	c.otp = newOTP(c)
 	c.addRegBlock(c.otp.block)
+	c.xip = newXIPCache()
 	c.Reset()
 	return c
 }
@@ -1282,6 +1288,9 @@ func (c *Chip) invalidateCodeAll() {
 	if c.memGen == 0 {
 		c.memGen = 1
 	}
+	if c.xip != nil {
+		c.xip.invalidateAll()
+	}
 	clear(c.psramCodePages[:])
 	c.psramCodeAny = false
 	clear(c.sramCodePages[:])
@@ -1313,10 +1322,14 @@ func (c *Chip) codeWrite(addr, size uint32) {
 	}
 }
 
-// codeMapping reports whether addr is an XIP/QMI control register whose write
-// can change what instructions fetch.
+// codeMapping reports whether addr is an XIP/QMI control register write that
+// can change what instructions fetch. The XIP streaming registers and cache
+// counters do not affect mappings, so they do not invalidate the cache.
 func codeMapping(addr uint32) bool {
-	return addr >= xipBase && addr < xipBase+0x1000 || addr >= qmiBase && addr < qmiBase+0x1000
+	if addr >= xipBase && addr < xipBase+0x1000 {
+		return addr-xipBase < 4 // CTRL only
+	}
+	return addr >= qmiBase && addr < qmiBase+0x1000
 }
 
 func (c *Chip) Reset() {
@@ -1364,6 +1377,7 @@ func (c *Chip) Reset() {
 		c.Debug.Reset()
 	}
 	c.resetPSRAM()
+	c.resetXIP()
 	c.invalidateCodeAll()
 	c.profileOnReset()
 	for _, fn := range c.resetHooks {
@@ -1648,9 +1662,11 @@ func (c *Chip) Read8(addr uint32) uint8 {
 		return c.SRAM[addr-SRAMBase]
 	}
 	if off, ok := c.flashIndex(addr, 1); ok {
+		c.xipAccess(addr-FlashBase, 1)
 		return c.Flash[off]
 	}
 	if o, ok := c.flashAliasIndex(addr, 1); ok {
+		c.xipRawAccess()
 		return c.Flash[o]
 	}
 	if addr >= itmBase {
@@ -1695,12 +1711,16 @@ func (c *Chip) Read16(addr uint32) uint16 {
 	// Flat XIP is the common case for instruction fetch: skip the partition
 	// translation call.
 	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+FlashSize-1 {
-		return binary.LittleEndian.Uint16(c.Flash[addr-FlashBase:])
+		off := addr - FlashBase
+		c.xipAccess(off, 2)
+		return binary.LittleEndian.Uint16(c.Flash[off:])
 	}
 	if o, ok := c.flashIndex(addr, 2); ok {
+		c.xipAccess(addr-FlashBase, 2)
 		return binary.LittleEndian.Uint16(c.Flash[o:])
 	}
 	if o, ok := c.flashAliasIndex(addr, 2); ok {
+		c.xipRawAccess()
 		return binary.LittleEndian.Uint16(c.Flash[o:])
 	}
 	if addr >= itmBase {
@@ -1746,12 +1766,16 @@ func (c *Chip) Read32(addr uint32) uint32 {
 	// Flat XIP is the common case for literal-pool loads: skip the partition
 	// translation call.
 	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+FlashSize-3 {
-		return binary.LittleEndian.Uint32(c.Flash[addr-FlashBase:])
+		off := addr - FlashBase
+		c.xipAccess(off, 4)
+		return binary.LittleEndian.Uint32(c.Flash[off:])
 	}
 	if o, ok := c.flashIndex(addr, 4); ok {
+		c.xipAccess(addr-FlashBase, 4)
 		return binary.LittleEndian.Uint32(c.Flash[o:])
 	}
 	if o, ok := c.flashAliasIndex(addr, 4); ok {
+		c.xipRawAccess()
 		return binary.LittleEndian.Uint32(c.Flash[o:])
 	}
 	if addr >= itmBase {
@@ -1814,6 +1838,7 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 		return
 	}
 	if xipMaintenance(addr) {
+		c.xipMaintenanceWrite(addr)
 		return
 	}
 	if off, ok := c.psramOffset(addr); ok {
@@ -1869,6 +1894,7 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 		return
 	}
 	if xipMaintenance(addr) {
+		c.xipMaintenanceWrite(addr)
 		return
 	}
 	if off, ok := c.psramOffset(addr); ok {
@@ -1930,6 +1956,7 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 		return
 	}
 	if xipMaintenance(addr) {
+		c.xipMaintenanceWrite(addr)
 		return
 	}
 	if off, ok := c.psramOffset(addr); ok {

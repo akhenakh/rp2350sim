@@ -114,6 +114,7 @@ type status struct {
 	FlashWrites    uint64  `json:"flash_writes"`
 	PSRAMBytes     uint32  `json:"psram_bytes,omitempty"`
 	PSRAMLatency   uint32  `json:"psram_latency_cycles,omitempty"`
+	XIPLatency     uint32  `json:"xip_latency_cycles,omitempty"`
 	BootselHeld    bool    `json:"bootsel_held"`
 	GDBAddr        string  `json:"gdb_addr,omitempty"`
 	Err            string  `json:"err,omitempty"`
@@ -132,6 +133,7 @@ func (c *Controller) status() status {
 		Firmware: s.Firmware, FlashPath: s.FlashPath,
 		Speed: s.Speed, Boots: s.Boots, FlashWrites: s.FlashWrites,
 		PSRAMBytes: s.PSRAMBytes, PSRAMLatency: s.PSRAMLatency,
+		XIPLatency:  s.XIPLatency,
 		BootselHeld: s.BootselHeld, GDBAddr: c.Mach.GDBListenAddr(),
 		Err: s.Err,
 	}
