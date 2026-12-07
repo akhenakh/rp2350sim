@@ -480,6 +480,8 @@ func (d *dmaBlock) dreq(ch int) bool {
 		return len(i.rx) > 0
 	case treq == 48:
 		return c.adc != nil && c.adc.dreq()
+	case treq == 49: // XIP stream FIFO
+		return c.xipStreamCtr > 0
 	case treq == 52:
 		return c.hstx != nil && c.hstx.fifoLevel < hstxFIFODepth
 	case treq == 54:

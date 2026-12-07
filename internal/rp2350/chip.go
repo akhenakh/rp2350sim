@@ -197,7 +197,9 @@ type Chip struct {
 	regs    []*regBlock
 	byBase  map[uint32]*regBlock
 	qmi     *qmiBlock
-	xipCtrl *regBlock
+	xipCtrl       *regBlock
+	xipStreamAddr uint32
+	xipStreamCtr  uint32
 	// regBlockFor's one-entry cache (see regBlockFor).
 	lastPage  uint32
 	lastBlock *regBlock

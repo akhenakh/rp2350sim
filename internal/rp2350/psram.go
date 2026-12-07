@@ -177,18 +177,55 @@ func (q *qmiBlock) reset() {
 	q.resetRegisters()
 }
 
-// newXIPCtrl models the cache control register that gates writes to window 1.
+// XIP_CTRL stream register offsets (RP2350 datasheet, XIP_STREAM_*).
+const (
+	xipStreamAddrOff = 0x14
+	xipStreamCtrOff  = 0x18
+	xipStreamFifoOff = 0x1c
+)
+
+// newXIPCtrl models the cache control register that gates writes to window 1,
+// plus the streaming FIFO used by DMA DREQ_XIP_STREAM (49). The stream is
+// modelled lazily: a STREAM_CTR write arms a word count, and each STREAM_FIFO
+// read returns the next word from STREAM_ADDR. This is enough for the SDK's
+// XIP stream consumers (the scanvideo/DOOM status-bar cache path).
 func newXIPCtrl(c *Chip) *regBlock {
 	b := newRegBlock(xipBase, 0x1000)
 	b.regs[0] = 0x83
+	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
+		switch off {
+		case xipStreamAddrOff:
+			return c.xipStreamAddr, true
+		case xipStreamCtrOff:
+			return c.xipStreamCtr, true
+		case xipStreamFifoOff:
+			if c.xipStreamCtr == 0 {
+				return 0, true
+			}
+			v := c.Read32(c.xipStreamAddr)
+			c.xipStreamAddr += 4
+			c.xipStreamCtr--
+			return v, true
+		}
+		return 0, false
+	}
 	b.writeFn = func(c *Chip, off, v uint32) {
-		if off == 0 {
+		switch off {
+		case 0:
 			c.psramWritable = v&xipCtrlWritableM1 != 0
+		case xipStreamAddrOff:
+			c.xipStreamAddr = v
+		case xipStreamCtrOff:
+			// A nonzero write starts a transfer of that many words; zero
+			// stops it. STREAM_ADDR is written first by the driver.
+			c.xipStreamCtr = v
 		}
 	}
 	b.resetFn = func(c *Chip) {
 		b.regs[0] = 0x83
 		c.psramWritable = false
+		c.xipStreamAddr = 0
+		c.xipStreamCtr = 0
 	}
 	return b
 }
@@ -252,6 +289,8 @@ func (c *Chip) resetPSRAM() {
 	if c.xipCtrl != nil {
 		c.xipCtrl.regs[0] = 0x83
 	}
+	c.xipStreamAddr = 0
+	c.xipStreamCtr = 0
 	c.psramWritable = false
 	if c.qmi != nil {
 		c.qmi.reset()
