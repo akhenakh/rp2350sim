@@ -137,7 +137,7 @@ func buildLayout(totalSectors int) (*fat16Layout, error) {
 func writeBootSector(img []byte, l *fat16Layout) {
 	bs := img[:l.sectorSize]
 	bs[0], bs[1], bs[2] = 0xEB, 0x3C, 0x90
-	copy(bs[3:11], "RP2350SIM")
+	copy(bs[3:11], "RP2350SI")
 	binary.LittleEndian.PutUint16(bs[11:], uint16(l.sectorSize))
 	bs[13] = byte(l.spc)
 	binary.LittleEndian.PutUint16(bs[14:], uint16(l.reserved))

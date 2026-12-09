@@ -485,7 +485,7 @@ func BuildFAT16Image(size int) []byte {
 	img := make([]byte, total*sectorSize)
 	bs := img[:sectorSize]
 	bs[0], bs[1], bs[2] = 0xEB, 0x3C, 0x90
-	copy(bs[3:11], "RP2350SIM")
+	copy(bs[3:11], "RP2350SI")
 	binary.LittleEndian.PutUint16(bs[11:], sectorSize)
 	bs[13] = spc
 	binary.LittleEndian.PutUint16(bs[14:], reserved)
