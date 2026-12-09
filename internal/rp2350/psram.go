@@ -485,6 +485,9 @@ func (c *Chip) advanceEngines(cycles uint64) {
 		if c.pwm != nil && c.pwm.busy() {
 			c.pwm.tick()
 		}
+		if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
+			c.adc.tick()
+		}
 		if c.dma != nil && c.dma.busy() {
 			c.dma.tick()
 		}
