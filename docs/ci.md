@@ -251,7 +251,9 @@ name: firmware
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Use the LTS image, not ubuntu-latest: the newer image does not expose
+    # the ARM cross packages used by the Pico SDK examples.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

@@ -9,7 +9,10 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pin the LTS image: ubuntu-latest moved to 26.04, whose runner image did
+    # not expose the gcc-arm-none-eabi / libstdc++-arm-none-eabi-newlib
+    # packages the Pico SDK C examples need. 24.04 keeps the install stable.
+    runs-on: ubuntu-24.04
     outputs:
       smoke: ${{ steps.verify.outcome }}
     steps:

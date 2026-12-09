@@ -24,7 +24,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # The docs job installs binaryen from apt; keep it on the LTS image while
+    # ubuntu-latest's 26.04 sources settle.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
