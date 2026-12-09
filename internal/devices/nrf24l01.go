@@ -955,6 +955,11 @@ func (n *NRF24) SetACK(enabled bool, payload []byte) {
 // default 10 us.
 func (n *NRF24) SetACKDelay(cycles uint64) { n.ackDelay = cycles }
 
+// ClearLog drops the radio packet log. Counters and FIFO state are unchanged.
+func (n *NRF24) ClearLog() {
+	n.log = nil
+}
+
 // Counters returns the scripted view of the radio.
 func (n *NRF24) Counters() NRF24Counters {
 	return NRF24Counters{

@@ -464,3 +464,19 @@ func TestNRF24DriverConfigReceive(t *testing.T) {
 		t.Fatalf("inject dropped: mode=%s config=%#02x ce=%v rxActive=%d", n.modeString(), n.regs[nrfRegConfig], n.ceLevel, n.rxActive)
 	}
 }
+
+func TestNRF24ClearLogKeepsCounters(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureRX(c, n)
+	n.Inject(0, []byte{1, 2, 3})
+	if len(n.Info().Log) == 0 {
+		t.Fatal("no log entries")
+	}
+	n.ClearLog()
+	if len(n.Info().Log) != 0 {
+		t.Fatalf("log survived ClearLog")
+	}
+	if n.Counters().RX != 1 {
+		t.Fatalf("counters reset: %+v", n.Counters())
+	}
+}

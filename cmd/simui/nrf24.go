@@ -65,9 +65,6 @@ func nrf24Panel() {
 			Label("nRF24L01+", FontSize(16), FontWeight(700))
 			Label("SPI transceiver · scripted peer", FontSize(12))
 			Filler(1)
-			if Button(NoIcon, "Copy") {
-				RequestTextCopy(nrf24Text(info))
-			}
 			Label(fmt.Sprintf("%d events", len(info.Log)), FontSize(12), FontWeight(600))
 		})
 		Container(Attrs(Row, Gap(10)), func() {
@@ -90,29 +87,46 @@ func nrf24Panel() {
 			colLabel(180, fmt.Sprintf("STATUS %#02x  FIFO %#02x", info.Status, info.FIFOStatus), FontSize(10), TextColor(220, 6, 68, 1))
 			Label("flags: "+nrf24ModeBits(info), FontSize(10), TextColor(220, 6, 68, 1))
 		})
-		Container(Attrs(Grow(1), Expand, Gap(4), Pad2(4, 8), Background(220, 10, 12, 1),
-			Corners(6), Clip, Viewport), func() {
-			ScrollOnInput()
-			Label("Radio log", FontSize(12), FontWeight(700))
+		Container(Attrs(Grow(1), Expand, Gap(6), Pad(10), Corners(8),
+			Background(220, 12, 12, 1), BorderWidth(1), BorderColor(220, 8, 26, 1)), func() {
+			Container(Attrs(Row, CrossMid, Gap(8)), func() {
+				Label("Radio log", FontSize(12), FontWeight(700))
+				Label(fmt.Sprintf("%d events", len(info.Log)), FontSize(11),
+					TextColor(220, 6, 68, 1))
+				Filler(1)
+				if Button(NoIcon, "Copy") {
+					RequestTextCopy(nrf24Text(info))
+				}
+				if Button(NoIcon, "Clear") {
+					emu.ClearNRF24Log()
+					RequestNextFrame()
+				}
+			})
 			Container(Attrs(Row, Gap(8)), func() {
 				colLabel(90, "time", FontSize(10), TextColor(220, 6, 68, 1))
 				colLabel(72, "event", FontSize(10), TextColor(220, 6, 68, 1))
 				colLabel(45, "pipe", FontSize(10), TextColor(220, 6, 68, 1))
 				Label("payload", FontSize(10), TextColor(220, 6, 68, 1))
 			})
-			if len(info.Log) == 0 {
-				Label("waiting for traffic — use a scenario nrf24 step or the MCP nrf24_inject action", FontSize(12),
-					TextColor(220, 6, 68, 1))
-			}
-			start := max(len(info.Log)-100, 0)
-			for _, p := range slices.Backward(info.Log[start:]) {
-				Container(Attrs(Row, Gap(8)), func() {
-					colLabel(90, fmt.Sprintf("%8.2f ms", float64(p.Time)/150_000), Fonts(Monospace...), FontSize(11))
-					colLabel(72, p.Dir, FontSize(11))
-					colLabel(45, fmt.Sprintf("%d", p.Pipe), Fonts(Monospace...), FontSize(11))
-					Label(fmt.Sprintf("% X", p.Payload), Fonts(Monospace...), FontSize(11))
-				})
-			}
+			Container(Attrs(Grow(1), Expand, Clip, Viewport, Gap(2), Pad2(4, 6),
+				Background(220, 12, 8, 1), Corners(4)), func() {
+				ScrollOnInput()
+				ScrollBars()
+				if len(info.Log) == 0 {
+					Label("waiting for traffic — use a scenario nrf24 step or the MCP nrf24_inject action",
+						FontSize(12), TextColor(220, 6, 68, 1))
+					return
+				}
+				start := max(len(info.Log)-100, 0)
+				for _, p := range slices.Backward(info.Log[start:]) {
+					Container(Attrs(Row, Gap(8)), func() {
+						colLabel(90, fmt.Sprintf("%8.2f ms", float64(p.Time)/150_000), Fonts(Monospace...), FontSize(11))
+						colLabel(72, p.Dir, FontSize(11))
+						colLabel(45, fmt.Sprintf("%d", p.Pipe), Fonts(Monospace...), FontSize(11))
+						Label(fmt.Sprintf("% X", p.Payload), Fonts(Monospace...), FontSize(11))
+					})
+				}
+			})
 		})
 		Label("Scripted air: nrf24 steps inject packets and control ACK; RF physics, PA/LNA gain and channel scanning are not modelled.",
 			FontSize(11), TextColor(220, 6, 68, 1))

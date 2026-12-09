@@ -617,7 +617,8 @@ controller; the board's simulated peer answers a matching request.
 
 The nRF24 tab shows the nRF24L01+ register snapshot, TX/RX FIFO levels, packet
 counters and the recent radio log (TX attempts, retries, ACK results, injected
-RX packets). **Copy** copies the state and visible log as plain text. A scripted
+RX packets) in a scrollable panel. **Copy** copies the state and visible log as
+plain text; **Clear** empties the log without resetting the counters. A scripted
 peer injects packets and controls ACK; see [automation](automation.md).
 `task ui:nrf24` opens it with `firmware/nrf24`; `ui:nrf24:png` renders it.
 

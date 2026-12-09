@@ -3408,6 +3408,15 @@ func (e *Machine) NRF24Info() (devices.NRF24Info, bool) {
 	return e.nrf24.Info(), true
 }
 
+// ClearNRF24Log drops the radio packet log, keeping the counters.
+func (e *Machine) ClearNRF24Log() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.nrf24 != nil {
+		e.nrf24.ClearLog()
+	}
+}
+
 // NRF24Inject places a packet on the radio air. It reports whether the board
 // has an nRF24 model; a packet missed by the receiver still returns true.
 func (e *Machine) NRF24Inject(pipe int, data []byte) bool {
