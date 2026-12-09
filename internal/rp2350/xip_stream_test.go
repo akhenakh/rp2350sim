@@ -15,7 +15,7 @@ func TestXIPStreamFIFO(t *testing.T) {
 	c := New()
 	const n = 4
 	addr := uint32(FlashBase + 0x4000)
-	for i := uint32(0); i < n; i++ {
+	for i := range uint32(n) {
 		flashWord(c, addr+i*4, 0x5a5a0000+i)
 	}
 
@@ -29,7 +29,7 @@ func TestXIPStreamFIFO(t *testing.T) {
 	if got := c.Read32(xipBase + xipStreamCtrOff); got != n {
 		t.Fatalf("STREAM_CTR = %d, want %d", got, n)
 	}
-	for i := uint32(0); i < n; i++ {
+	for i := range uint32(n) {
 		want := 0x5a5a0000 + i
 		if got := c.Read32(xipBase + xipStreamFifoOff); got != want {
 			t.Fatalf("FIFO word %d = %#x, want %#x", i, got, want)
@@ -60,7 +60,7 @@ func TestXIPStreamDMA(t *testing.T) {
 
 	const n = 4
 	const addr = FlashBase + 0x8000
-	for i := uint32(0); i < n; i++ {
+	for i := range uint32(n) {
 		flashWord(c, addr+i*4, 0x12340000+i)
 	}
 
@@ -78,7 +78,7 @@ func TestXIPStreamDMA(t *testing.T) {
 	for range n {
 		c.Step()
 	}
-	for i := uint32(0); i < n; i++ {
+	for i := range uint32(n) {
 		want := 0x12340000 + i
 		if got := c.Read32(dst + i*4); got != want {
 			t.Fatalf("DMA word %d = %#x, want %#x", i, got, want)

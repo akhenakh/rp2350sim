@@ -216,13 +216,13 @@ func TestXIPCacheTwoWayLRU(t *testing.T) {
 	// All 1024 sets are independent: one line at each set's first window
 	// address survives.
 	c.xip.invalidateAll()
-	for set := uint32(0); set < xipSets; set++ {
+	for set := range uint32(xipSets) {
 		off := set << xipSetShift
 		if got := cost(off); got != 16 {
 			t.Fatalf("set %d first access cost %d", set, got)
 		}
 	}
-	for set := uint32(0); set < xipSets; set++ {
+	for set := range uint32(xipSets) {
 		off := set << xipSetShift
 		if got := cost(off); got != 0 {
 			t.Fatalf("set %d second access cost %d", set, got)
@@ -357,7 +357,7 @@ func TestXIPStreamBypassesCache(t *testing.T) {
 	c := New()
 	c.ConfigureXIP(16)
 	const off = uint32(0x9000)
-	for i := uint32(0); i < 4; i++ {
+	for i := range uint32(4) {
 		binary.LittleEndian.PutUint32(c.Flash[off+i*4:], 0x5a5a0000+i)
 	}
 	c.Read32(FlashBase + off) // prime the line
@@ -365,7 +365,7 @@ func TestXIPStreamBypassesCache(t *testing.T) {
 
 	c.Write32(xipBase+xipStreamAddrOff, FlashBase+off)
 	c.Write32(xipBase+xipStreamCtrOff, 4)
-	for i := uint32(0); i < 4; i++ {
+	for i := range uint32(4) {
 		if got := c.Read32(xipBase + xipStreamFifoOff); got != 0x5a5a0000+i {
 			t.Fatalf("stream word %d = %#x", i, got)
 		}
