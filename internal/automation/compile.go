@@ -179,6 +179,33 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 			if s.Wait < 0 {
 				return nil, fmt.Errorf("step %d: wait must not be negative", i+1)
 			}
+		case KindNRF24:
+			if s.Op != "rx" && s.Op != "ack" {
+				return nil, fmt.Errorf("step %d: nrf24 needs op rx or ack", i+1)
+			}
+			if s.Op == "rx" {
+				if len(s.Data) == 0 || len(s.Data) > 32 {
+					return nil, fmt.Errorf("step %d: nrf24 rx data must be 1..32 bytes", i+1)
+				}
+				if s.Pipe < 0 || s.Pipe > 5 {
+					return nil, fmt.Errorf("step %d: nrf24 pipe must be 0..5", i+1)
+				}
+			}
+			if len(s.Data) > 32 {
+				return nil, fmt.Errorf("step %d: nrf24 payload must be at most 32 bytes", i+1)
+			}
+		case KindWaitNRF24:
+			if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 {
+				return nil, fmt.Errorf("step %d: wait_nrf24 needs a counter", i+1)
+			}
+			if s.Timeout < 0 {
+				return nil, fmt.Errorf("step %d: wait_nrf24 timeout must not be negative", i+1)
+			}
+		case KindAssertNRF24:
+			if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+				len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
+				return nil, fmt.Errorf("step %d: assert_nrf24 needs a counter or payload", i+1)
+			}
 		case KindScreenshot:
 			if !geom.HasDisplay() {
 				return nil, fmt.Errorf("step %d: screenshot needs an LCD", i+1)

@@ -485,6 +485,9 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   classic CAN 2.0B; the W5500/W6300/CH9120 SPI/UART MACs cover Ethernet. A PIO RMII
   PHY needs a specific reference firmware and a 50 MHz pin model, so it stays a
   future spike until one is validated.
+- **nRF24L01+** is a register/packet model with a scripted air peer; PA/LNA
+  gain, RF propagation, channel scanning and on-air collision timing are not
+  modelled. A packet injected while the receiver is not listening is lost.
 - **SWO** is debugger-side ITM/DWT only; the physical SWO pin bitstream is not
   decoded.
 
@@ -512,6 +515,7 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/ultrasonic` | HC-SR04 echo timing |
 | `firmware/gps` | NMEA parser on UART1 |
 | `firmware/can` | MCP2515 classic CAN peer exchange |
+| `firmware/nrf24` | nRF24L01+ packet exchange with a scripted ACK/MAX_RT peer |
 | `firmware/lab` | LCD sensor lab: 1-Wire, DHT, ultrasonic, GPS and CAN |
 | `firmware/itm` | TinyGo ITM stimulus writes |
 | `firmware/pluginlcd` | Lua I2C + WASM UART dashboard on Touch-LCD-2 |

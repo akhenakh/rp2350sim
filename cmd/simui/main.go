@@ -103,6 +103,7 @@ const (
 	tabBootsel
 	tabGPS
 	tabCAN
+	tabNRF24
 	tabBLE
 	tabTrace
 	tabConsole
@@ -237,6 +238,8 @@ func RootView() {
 				gpsPanel()
 			case tabCAN:
 				canPanel()
+			case tabNRF24:
+				nrf24Panel()
 			case tabBLE:
 				blePanel(snap)
 			case tabTrace:
@@ -656,6 +659,10 @@ func setTab(name string) {
 		if selectedBoard != nil && selectedBoard.CAN != nil {
 			activeTab = tabCAN
 		}
+	case "nrf24", "radio", "nrf":
+		if selectedBoard != nil && selectedBoard.NRF24 != nil {
+			activeTab = tabNRF24
+		}
 	case "ble", "bluetooth":
 		if selectedBoard != nil && selectedBoard.BLE != nil {
 			activeTab = tabBLE
@@ -724,6 +731,9 @@ func tabsBar(snap MachineState) {
 		}
 		if selectedBoard.CAN != nil {
 			tabButton("CAN", tabCAN)
+		}
+		if selectedBoard.NRF24 != nil {
+			tabButton("nRF24", tabNRF24)
 		}
 		if selectedBoard.BLE != nil {
 			tabButton("BLE", tabBLE)
@@ -3189,6 +3199,13 @@ func boardDevices(b *BoardDef) []boardBusDevice {
 	}
 	if d := b.CAN; d != nil {
 		add("MCP2515 CAN", fmt.Sprintf("SPI%d CS%d", d.Bus, d.CS))
+	}
+	if d := b.NRF24; d != nil {
+		where := fmt.Sprintf("SPI%d CS%d · CE GP%d", d.Bus, d.CS, d.CE)
+		if d.IRQ != nil {
+			where += fmt.Sprintf(" · IRQ GP%d", *d.IRQ)
+		}
+		add("nRF24L01+", where)
 	}
 	for _, d := range b.OneWire {
 		kind := d.Type

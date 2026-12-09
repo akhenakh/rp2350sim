@@ -410,6 +410,10 @@ func main() {
 	flag.StringVar(&canSpec, "can", "", "attach an MCP2515 on CS[:INT[:PEER_ID]]")
 	var canBus int
 	flag.IntVar(&canBus, "can-bus", 0, "SPI controller for -can (0 or 1)")
+	var nrf24Spec string
+	flag.StringVar(&nrf24Spec, "nrf24", "", "attach an nRF24L01+ on CS:CE[:IRQ]")
+	var nrf24Bus int
+	flag.IntVar(&nrf24Bus, "nrf24-bus", 0, "SPI controller for -nrf24 (0 or 1)")
 	flag.Parse()
 	if *listPresets {
 		printBusPresets()
@@ -1264,6 +1268,24 @@ func main() {
 			spi0 = append(spi0, spiDev{cs, m.Transfer})
 		}
 	}
+	var nrf24 *devices.NRF24
+	if nrf24Spec != "" {
+		if nrf24Bus != 0 && nrf24Bus != 1 {
+			log.Error("nrf24-bus", slog.Int("bus", nrf24Bus), slog.String("err", "must be 0 or 1"))
+			exit(2)
+		}
+		var cs int
+		nrf24, cs, err = attachNRF24(c, nrf24Spec)
+		if err != nil {
+			log.Error("nrf24", slog.Any("err", err))
+			exit(2)
+		}
+		if nrf24Bus == 1 {
+			spi1 = append(spi1, spiDev{cs, nrf24.Transfer})
+		} else {
+			spi0 = append(spi0, spiDev{cs, nrf24.Transfer})
+		}
+	}
 	if w6300 != nil {
 		if ethSPI == 1 {
 			spi1 = append(spi1, spiDev{ethCS, w6300.Transfer})
@@ -1359,10 +1381,13 @@ func main() {
 	loadPlugins("spi", spiPluginFlag)
 	loadPlugins("uart", uartPluginFlag)
 	if boardMode {
-		presetSelects, pluginBusSelects, plugins, err := attachBoardDevices(c, boardDef, log, addSPI)
+		presetSelects, pluginBusSelects, plugins, boardNRF, err := attachBoardDevices(c, boardDef, log, addSPI)
 		if err != nil {
 			log.Error("board devices", slog.Any("err", err))
 			exit(1)
+		}
+		if boardNRF != nil {
+			nrf24 = boardNRF
 		}
 		loadedPlugins = append(loadedPlugins, plugins...)
 		if len(presetSelects) > 0 {
@@ -1872,7 +1897,7 @@ func main() {
 		}
 		if len(steps) > 0 {
 			host := &cliScriptHost{
-				chip: c, lcd: lcd, touch: touch, controls: controls,
+				chip: c, lcd: lcd, touch: touch, nrf: nrf24, controls: controls,
 				console: func(data []byte) {
 					c.SendUART(0, data)
 					usbPending = append(usbPending, data...)

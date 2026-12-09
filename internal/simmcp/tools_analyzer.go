@@ -257,6 +257,9 @@ func (c *Controller) getBusState(ctx context.Context, req mcp.CallToolRequest) (
 		if d := b.CAN; d != nil {
 			add("MCP2515 CAN", fmt.Sprintf("SPI%d CS%d", d.Bus, d.CS))
 		}
+		if d := b.NRF24; d != nil {
+			add("nRF24L01+", fmt.Sprintf("SPI%d CS%d · CE GP%d · IRQ GP%d", d.Bus, d.CS, d.CE, d.IRQPin()))
+		}
 		if d := b.Ethernet; d != nil {
 			if d.Kind == "ch9120" {
 				add("CH9120 Ethernet", fmt.Sprintf("UART%d CFG0 GP%d RST GP%d TCPCS GP%d", d.UART, d.CFG0, d.RST, d.TCPCS))

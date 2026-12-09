@@ -96,6 +96,9 @@ order; a duration step delays the next one.
 | `assert_console` | text | fail unless the whole console buffer contains the text |
 | `assert_pixel` | `{x, y, color, tolerance}` | fail unless the pixel matches |
 | `assert_pin` | `{pin, level}` | fail unless a GPIO is `high` or `low` |
+| `nrf24` | `{op: rx, pipe, data}` or `{op: ack, enabled, data}` | inject a radio packet, or set the peer's ACK/payload |
+| `wait_nrf24` | `{tx, rx, failed, timeout}` | wait for radio counters to reach the given values |
+| `assert_nrf24` | `{tx, rx, failed, tx_payload, rx_payload}` | fail unless the counters and/or last payloads match |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is `click`, `double`, `long`, `up`, `down`, `left` or `right`. Plain
@@ -105,6 +108,28 @@ firmware reads it. A `long` gesture raises the default hold to 500 ms.
 Input ids are the `inputs:` ids from the board (`btn1`, `sw1`, `enc1`, `pot1`,
 `bootsel`). Encoder `steps` are quadrature phases, matching `--input enc=+N` and
 the UI's per-click stepping; four steps make one detent.
+
+### nRF24 steps
+
+`nrf24` drives the board's scripted radio peer. `op: rx` puts a packet on the
+air on `pipe` 0-5 (up to 32 bytes); the receiver must already be in RX mode or
+the packet is lost, exactly like real RF. `op: ack` sets whether the peer
+acknowledges the next transmission; `data` attaches an ACK payload (needs the
+firmware's `EN_ACK_PAY`/`DPL` bits).
+
+```yaml
+- wait_console: { text: "nrf24: listening", timeout: 2s }
+- nrf24: { op: rx, pipe: 0, data: "04 de ad be ef 00 00 00" }
+- wait_console: "nrf24: tx ok"
+- nrf24: { op: ack, enabled: false }
+- wait_nrf24: { failed: 1, timeout: 2s }
+- assert_nrf24: { tx: 1, failed: 1 }
+```
+
+`tx` counts completed transmissions (`TX_DS`), `failed` counts `MAX_RT`
+exhaustions and `rx` counts packets accepted into the RX FIFO. Payload fields
+use the same hex spelling. A board without an `nrf24` block fails the step with
+"board has no nRF24 radio".
 
 ### Inline actions
 
@@ -130,8 +155,16 @@ screenshot:/tmp/opencode/step.png
 assert-console:ready
 assert-pixel:10,20,#22cc55,tol=8
 assert-pin:0=high
+nrf24:rx,pipe=0,data=04 DE AD BE EF
+nrf24:ack,on=false
+wait-nrf24:tx=1,timeout=2s
+assert-nrf24:tx=1,failed=0
 log:checkpoint
 ```
+
+The `nrf24` action takes a positional `rx` or `ack`; `data`/`payload` is hex.
+`wait-nrf24` and `assert-nrf24` take `tx`, `rx`, `failed`, `tx-payload`,
+`rx-payload` and (for the wait) `timeout`.
 
 ## Waits versus assertions
 

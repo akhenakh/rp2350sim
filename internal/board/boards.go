@@ -2,6 +2,7 @@ package board
 
 import (
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -47,6 +48,7 @@ type BoardDef struct {
 	Ultrasonic  []UltrasonicDevice `yaml:"ultrasonic"`
 	GPS         *GPSDevice         `yaml:"gps"`
 	CAN         *CANDevice         `yaml:"can"`
+	NRF24       *NRF24Device       `yaml:"nrf24"`
 	I2CPlugins  []I2CPluginDef     `yaml:"i2c_plugins"`
 	SPIPlugins  []SPIPluginDef     `yaml:"spi_plugins"`
 	UARTPlugins []UARTPluginDef    `yaml:"serial_plugins"`
@@ -150,6 +152,39 @@ type CANDevice struct {
 	INT     *int   `yaml:"int"`
 	PeerID  uint32 `yaml:"peer_id"`
 	ReplyID uint32 `yaml:"reply_id"`
+}
+
+// NRF24Device attaches an nRF24L01+ transceiver and its scripted radio peer.
+// IRQ is optional; Channel defaults to 76. Address is an optional 3-5 byte
+// peer address filter (hex); empty accepts every destination.
+type NRF24Device struct {
+	Bus     int    `yaml:"bus"`
+	CS      int    `yaml:"cs"`
+	CE      int    `yaml:"ce"`
+	IRQ     *int   `yaml:"irq"`
+	Channel *int   `yaml:"channel"`
+	ACK     *bool  `yaml:"ack"`
+	Address string `yaml:"address"`
+	Addr    []byte `yaml:"-"`
+}
+
+// IRQPin returns the IRQ GPIO, or -1 when the board does not wire it.
+func (d *NRF24Device) IRQPin() int {
+	if d.IRQ == nil {
+		return -1
+	}
+	return *d.IRQ
+}
+
+// AckEnabled reports the peer's default auto-ACK setting (true unless set).
+func (d *NRF24Device) AckEnabled() bool { return d.ACK == nil || *d.ACK }
+
+// ChannelValue returns the configured RF channel, defaulting to 76.
+func (d *NRF24Device) ChannelValue() int {
+	if d.Channel == nil {
+		return 76
+	}
+	return *d.Channel
 }
 
 // I2CPresetDef attaches a built-in I2C device preset. Addr 0 selects the
@@ -930,6 +965,30 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 				can.ReplyID = can.PeerID + 1
 			}
 		}
+		if d := b.NRF24; d != nil {
+			if err := validSPI(spi, spiCS, d.Bus, d.CS, "nrf24"); err != nil {
+				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
+			}
+			if !pinInPackage(d.CS) || !pinInPackage(d.CE) {
+				return nil, fmt.Errorf("boards: %s: nrf24 cs and ce must be 0..%d", b.ID, maxPin)
+			}
+			if d.IRQ != nil && !pinInPackage(*d.IRQ) {
+				return nil, fmt.Errorf("boards: %s: nrf24 irq must be 0..%d", b.ID, maxPin)
+			}
+			if d.CS == d.CE || (d.IRQ != nil && (*d.IRQ == d.CS || *d.IRQ == d.CE)) {
+				return nil, fmt.Errorf("boards: %s: nrf24 cs, ce and irq must be distinct pins", b.ID)
+			}
+			if d.Channel != nil && (*d.Channel < 0 || *d.Channel > 127) {
+				return nil, fmt.Errorf("boards: %s: nrf24 channel must be 0..127", b.ID)
+			}
+			if d.Address != "" {
+				addr, err := parseNRF24Address(d.Address)
+				if err != nil {
+					return nil, fmt.Errorf("boards: %s: nrf24 address: %w", b.ID, err)
+				}
+				d.Addr = addr
+			}
+		}
 		for i := range b.DHT {
 			d := &b.DHT[i]
 			if !pinInPackage(d.Pin) {
@@ -1336,6 +1395,11 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 				addDevicePin("can int", *can.INT)
 			}
 		}
+		if d := b.NRF24; d != nil {
+			addDevicePin("nrf24 cs", d.CS)
+			addDevicePin("nrf24 ce", d.CE)
+			addDevicePin("nrf24 irq", d.IRQPin())
+		}
 		for _, d := range b.UARTPlugins {
 			for name, pin := range d.Pins {
 				addDevicePin("uart plugin "+d.Name+" "+name, pin)
@@ -1667,6 +1731,25 @@ func expandPath(p string) string {
 // several devices as long as each has its own CS.
 type spiPin struct {
 	bus, cs int
+}
+
+// parseNRF24Address decodes a 3-5 byte radio address written as hex with
+// optional separators ("e7e7e7e7e7" or "e7:e7:e7:e7:e7").
+func parseNRF24Address(s string) ([]byte, error) {
+	clean := strings.NewReplacer(
+		"0x", "", "0X", "", " ", "", "\t", "", ",", "", ":", "", "_", "", "-", "",
+	).Replace(strings.TrimSpace(s))
+	if len(clean)%2 != 0 {
+		return nil, fmt.Errorf("address needs an even number of hex digits")
+	}
+	out, err := hex.DecodeString(clean)
+	if err != nil {
+		return nil, fmt.Errorf("address is not hexadecimal")
+	}
+	if len(out) < 3 || len(out) > 5 {
+		return nil, fmt.Errorf("address must be 3, 4 or 5 bytes")
+	}
+	return out, nil
 }
 
 func validSPI(used map[spiPin]string, csOwners map[int]spiPin, spi, cs int, device string) error {

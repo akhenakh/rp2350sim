@@ -137,6 +137,7 @@ has no tab.
 | `ultrasonic` | Bus (Device logs) | Timed HC-SR04 sensors |
 | `gps` | GPS | NMEA 0183 source on a UART |
 | `can` | CAN | MCP2515 CAN controller and peer |
+| `nrf24` | nRF24 | nRF24L01+ transceiver and scripted peer |
 | `otp` | OTP | pre-burnt fuses and optional persistence |
 
 The **Board**, **Scope**, **Logic**, **OTP**, **Debug**, **Profile**, **Trace**,
@@ -784,6 +785,34 @@ can:
 
 The peer increments the data bytes of a matching request. Classic CAN only;
 CAN FD is not modelled yet.
+
+## `nrf24`
+
+```yaml
+nrf24:
+  bus: 0
+  cs: 17
+  ce: 20
+  irq: 21
+  channel: 76
+  ack: true
+  address: e7e7e7e7e7
+```
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `bus` | 0 \| 1 | required | SPI controller |
+| `cs` | GPIO | required | SPI chip select |
+| `ce` | GPIO | required | CE pin (RX/TX mode) |
+| `irq` | GPIO | none | optional active-low IRQ |
+| `channel` | int | `76` | RF channel 0-127 |
+| `ack` | bool | `true` | the scripted peer acknowledges transmissions |
+| `address` | hex | any | optional 3-5 byte peer address filter |
+
+The radio air is scripted through the scenario steps `nrf24`, `wait_nrf24` and
+`assert_nrf24`; see [automation](automation.md). `ack: false` makes the next
+transmission exhaust its retries and report `MAX_RT`. The nRF24 tab shows the
+live state.
 
 ## `otp`
 

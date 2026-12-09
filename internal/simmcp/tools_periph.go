@@ -13,18 +13,21 @@ import (
 
 func (c *Controller) addPeripheralTools(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("read_peripherals",
-		mcp.WithDescription("Read sensors, network, BLE, CAN, GPS, HID, MIDI, WS2812 or audio state."),
-		mcp.WithString("kind", mcp.Enum("all", "sensors", "network", "ble", "can", "gps", "hid", "midi", "ws2812", "audio"), mcp.DefaultString("all")),
+		mcp.WithDescription("Read sensors, network, BLE, CAN, nRF24, GPS, HID, MIDI, WS2812 or audio state."),
+		mcp.WithString("kind", mcp.Enum("all", "sensors", "network", "ble", "can", "nrf24", "gps", "hid", "midi", "ws2812", "audio"), mcp.DefaultString("all")),
 		limitSchema("events"),
 	), c.readPeripherals)
 
 	s.AddTool(mcp.NewTool("peripheral_control",
-		mcp.WithDescription("Send a HID output report, MIDI message, update GPS, or save a CYW pcap / audio WAV."),
-		mcp.WithString("action", mcp.Required(), mcp.Enum("hid_out", "midi_out", "gps_set", "save_pcap", "save_wav")),
+		mcp.WithDescription("Send a HID output report or MIDI message, update GPS, inject an nRF24 packet, or save a CYW pcap / audio WAV."),
+		mcp.WithString("action", mcp.Required(), mcp.Enum("hid_out", "midi_out", "gps_set", "nrf24_inject", "nrf24_ack", "save_pcap", "save_wav")),
 		mcp.WithString("hid_hex"),
 		mcp.WithString("midi_hex"),
 		mcp.WithString("gps_field"),
 		mcp.WithNumber("gps_value"),
+		mcp.WithString("nrf24_hex"),
+		mcp.WithNumber("nrf24_pipe"),
+		mcp.WithBoolean("nrf24_ack"),
 		mcp.WithString("path"),
 	), c.peripheralControl)
 }
@@ -50,6 +53,12 @@ func (c *Controller) readPeripherals(ctx context.Context, req mcp.CallToolReques
 	if kind == "all" || kind == "can" {
 		info, frames, ok := c.Mach.CANInfo()
 		out["can"] = map[string]any{"present": ok, "info": info, "frames": paginateRecent(frames, getLimit(req), getOffset(req))}
+	}
+	if kind == "all" || kind == "nrf24" {
+		info, ok := c.Mach.NRF24Info()
+		pkts := paginateRecent(info.Log, getLimit(req), getOffset(req))
+		info.Log = nil
+		out["nrf24"] = map[string]any{"present": ok, "info": info, "packets": pkts}
 	}
 	if kind == "all" || kind == "gps" {
 		out["gps"] = c.Mach.GPSInfo()
@@ -109,6 +118,29 @@ func (c *Controller) peripheralControl(ctx context.Context, req mcp.CallToolRequ
 			return failf("%v", err), nil
 		}
 		return jsonText(map[string]any{"gps": c.Mach.GPSInfo()})
+	case "nrf24_inject":
+		data, err := decodeHex(req.GetString("nrf24_hex", ""))
+		if err != nil || len(data) == 0 {
+			return failf("nrf24_hex is required: %v", err), nil
+		}
+		pipe := req.GetInt("nrf24_pipe", 0)
+		if pipe < 0 || pipe > 5 {
+			return failf("nrf24_pipe must be 0..5"), nil
+		}
+		if !c.Mach.NRF24Inject(pipe, data) {
+			return failf("board has no nRF24 radio"), nil
+		}
+		return jsonText(map[string]any{"pipe": pipe, "bytes": len(data)})
+	case "nrf24_ack":
+		data, err := decodeHex(req.GetString("nrf24_hex", ""))
+		if err != nil {
+			return failf("nrf24_hex: %v", err), nil
+		}
+		enabled := req.GetBool("nrf24_ack", true)
+		if !c.Mach.NRF24ACK(enabled, data) {
+			return failf("board has no nRF24 radio"), nil
+		}
+		return jsonText(map[string]any{"ack": enabled, "payload": len(data)})
 	case "save_pcap":
 		path, err := c.Mach.SaveCYWCapture()
 		if err != nil {

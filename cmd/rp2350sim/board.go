@@ -42,6 +42,7 @@ var boardDeviceFlags = map[string]bool{
 	"audio-i2s": true, "audio-pdm": true, "audio-pwm": true, "audio-rate": true,
 	"usb-midi": true, "midi-uart": true,
 	"gps": true, "can": true, "can-bus": true,
+	"nrf24": true, "nrf24-bus": true,
 	"onewire": true, "dht": true, "ultrasonic": true,
 	"psram": true, "psram-cs": true, "psram-latency": true,
 	"i2c-tcp": true, "spi-tcp": true,
@@ -140,6 +141,12 @@ func boardHardware(b *board.BoardDef) string {
 	if b.BLE != nil {
 		out = append(out, "BLE")
 	}
+	if b.CAN != nil {
+		out = append(out, "CAN")
+	}
+	if b.NRF24 != nil {
+		out = append(out, "nRF24L01+")
+	}
 	if len(b.I2CPresets)+len(b.SPIPresets) > 0 {
 		out = append(out, "bus presets")
 	}
@@ -199,16 +206,16 @@ func boardPresetOptions(c *rp2350.Chip, d *board.I2CPresetDef) devices.PresetOpt
 // attachBoardDevices attaches the bus devices, plugins and timed sensors.
 // The caller has already attached the LCD/touch/IMU/SD/battery and the
 // Ethernet/CYW/BLE blocks.
-func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, addSPI func(bus, cs int, fn func(byte) byte)) (map[int]func(), map[int]func(bool), []*deviceplugin.Plugin, error) {
+func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, addSPI func(bus, cs int, fn func(byte) byte)) (map[int]func(), map[int]func(bool), []*deviceplugin.Plugin, *devices.NRF24, error) {
 	presetSelects := map[int]func(){}
 	pluginSelects := map[int]func(bool){}
 	var plugins []*deviceplugin.Plugin
-
+	var nrf24 *devices.NRF24
 	for i := range b.I2CPresets {
 		d := &b.I2CPresets[i]
 		dev, addr, err := devices.NewI2CPreset(d.Preset, d.Addr, boardPresetOptions(c, d))
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("I2C%d %s: %w", d.Bus, d.Preset, err)
+			return nil, nil, nil, nil, fmt.Errorf("I2C%d %s: %w", d.Bus, d.Preset, err)
 		}
 		c.AttachI2C(d.Bus, addr, dev)
 	}
@@ -216,7 +223,7 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 		d := &b.SPIPresets[i]
 		p, err := devices.NewSPIPreset(d.Preset, devices.PresetOptions{Chip: c, Volts: d.Volts})
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("SPI%d CS%d %s: %w", d.Bus, d.CS, d.Preset, err)
+			return nil, nil, nil, nil, fmt.Errorf("SPI%d CS%d %s: %w", d.Bus, d.CS, d.Preset, err)
 		}
 		addSPI(d.Bus, d.CS, p.Transfer)
 		presetSelects[d.CS] = p.Select
@@ -227,7 +234,7 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 		d := &b.I2CPlugins[i]
 		p, err := plugin(d.PluginDef, fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr), "i2c", nil, -1)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if p != nil {
 			c.AttachI2C(d.Bus, uint8(d.Addr), deviceplugin.NewI2C(p, uint8(d.Addr)))
@@ -238,7 +245,7 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 		d := &b.SPIPlugins[i]
 		p, err := plugin(d.PluginDef, fmt.Sprintf("SPI%d CS%d", d.Bus, d.CS), "spi", nil, -1)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if p != nil {
 			spi := deviceplugin.NewSPI(p)
@@ -251,7 +258,7 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 		d := &b.UARTPlugins[i]
 		p, err := plugin(d.PluginDef, fmt.Sprintf("UART%d", d.UART), "uart", d.Pins, d.UART)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if p != nil {
 			c.AttachUART(d.UART, deviceplugin.NewUART(p))
@@ -309,6 +316,13 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 			}
 		})
 	}
+	if d := b.NRF24; d != nil {
+		nrf24 = devices.NewNRF24(c, devices.NRF24Config{
+			CS: d.CS, CE: d.CE, IRQ: d.IRQPin(),
+			Channel: d.ChannelValue(), ACK: d.AckEnabled(), Address: d.Addr,
+		})
+		addSPI(d.Bus, d.CS, nrf24.Transfer)
+	}
 	for _, d := range b.OneWire {
 		devices.NewDS18B20(devices.NewWire(c, d.Pin), devices.DS18B20Config{
 			TemperatureC: d.Temperature,
@@ -333,7 +347,7 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 	}
 
 	applyBoardInputs(c, b)
-	return presetSelects, pluginSelects, plugins, nil
+	return presetSelects, pluginSelects, plugins, nrf24, nil
 }
 
 // boardLogicSPI renders a board's SPI logic configuration as the

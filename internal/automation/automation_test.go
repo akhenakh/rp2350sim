@@ -16,6 +16,7 @@ type fakeHost struct {
 	pixels  map[[2]int][3]uint8
 	draws   uint64
 	written uint64
+	nrf     NRF24Status
 }
 
 func newFakeHost() *fakeHost {
@@ -64,6 +65,25 @@ func (h *fakeHost) Pixel(x, y int) (uint8, uint8, uint8, bool) {
 
 func (h *fakeHost) PixelsWritten() (uint64, bool) { return h.written, true }
 func (h *fakeHost) Draws() (uint64, bool)         { return h.draws, true }
+
+func (h *fakeHost) NRF24Inject(pipe int, data []byte) bool {
+	if !h.nrf.Present {
+		return false
+	}
+	h.events = append(h.events, fmt.Sprintf("%dms nrf24 rx %d % X", h.cycles/150_000, pipe, data))
+	return true
+}
+
+func (h *fakeHost) NRF24ACK(enabled bool, payload []byte) bool {
+	if !h.nrf.Present {
+		return false
+	}
+	h.nrf.ACK, h.nrf.ACKPayload = enabled, append([]byte(nil), payload...)
+	h.events = append(h.events, fmt.Sprintf("%dms nrf24 ack %v % X", h.cycles/150_000, enabled, payload))
+	return true
+}
+
+func (h *fakeHost) NRF24Status() NRF24Status { return h.nrf }
 func (h *fakeHost) Screenshot(path string) error {
 	h.events = append(h.events, "screenshot "+path)
 	return nil
@@ -443,5 +463,134 @@ func TestCompileFrameNeedsLCD(t *testing.T) {
 	touchOnly := Geometry{DisplayW: 240, DisplayH: 320, PanelW: 240, PanelH: 320}
 	if _, err := Compile(steps, nil, touchOnly, testInputs()); err == nil {
 		t.Fatal("touch-only geometry accepted wait_frame")
+	}
+}
+
+func TestNRF24StepsParseAndRoundTrip(t *testing.T) {
+	steps := parseStepsYAML(t, `steps:
+  - nrf24: {op: rx, pipe: 2, data: "de ad be ef"}
+  - nrf24: {op: ack, enabled: false}
+  - nrf24: {op: ack, data: "aa bb"}
+  - wait_nrf24: {tx: 1, timeout: 10ms}
+  - assert_nrf24: {rx: 1, rx_payload: "de ad be ef"}
+`)
+	got, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if got[0].Kind != KindNRF24 || got[0].Pipe != 2 || len(got[0].Data) != 4 {
+		t.Fatalf("rx step = %+v", got[0])
+	}
+	if got[1].Enabled || got[2].Op != "ack" || len(got[2].Data) != 2 {
+		t.Fatalf("ack steps = %+v / %+v", got[1], got[2])
+	}
+	if got[3].Kind != KindWaitNRF24 || got[3].TXCount != 1 || got[3].Timeout == 0 {
+		t.Fatalf("wait step = %+v", got[3])
+	}
+	if got[4].RXCount != 1 || len(got[4].RXPayload) != 4 {
+		t.Fatalf("assert step = %+v", got[4])
+	}
+
+	raw, err := yaml.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back []Step
+	if err := yaml.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, raw)
+	}
+	if len(back) != len(got) || back[0].Pipe != 2 || len(back[2].Data) != 2 {
+		t.Fatalf("round trip = %+v\n%s", back, raw)
+	}
+}
+
+func TestNRF24CompileRejectsBadValues(t *testing.T) {
+	for _, src := range []string{
+		"steps:\n  - nrf24: {op: rx, pipe: 6, data: \"01\"}\n",
+		"steps:\n  - nrf24: {op: rx, data: \"0\"}\n",
+		"steps:\n  - nrf24: {op: beep}\n",
+		"steps:\n  - wait_nrf24: {timeout: 10ms}\n",
+	} {
+		var doc struct {
+			Steps []Step `yaml:"steps"`
+		}
+		err := yaml.Unmarshal([]byte(src), &doc)
+		if err == nil {
+			_, err = Compile(doc.Steps, nil, testGeometry(), testInputs())
+		}
+		if err == nil {
+			t.Fatalf("accepted %q", src)
+		}
+	}
+}
+
+func TestRunnerNRF24(t *testing.T) {
+	steps := parseStepsYAML(t, `steps:
+  - nrf24: {op: rx, pipe: 0, data: "de ad"}
+  - nrf24: {op: ack, enabled: false}
+  - wait_nrf24: {tx: 1, timeout: 20ms}
+  - assert_nrf24: {tx: 1, last_tx: "aa"}
+`)
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	h.nrf.Present = true
+	r := New(h, testGeometry(), steps)
+	h.cycles = 0
+	r.Tick()
+	if r.Failed() != "" {
+		t.Fatalf("failed: %s", r.Failed())
+	}
+	if !strings.Contains(strings.Join(h.events, "\n"), "nrf24 rx 0 DE AD") {
+		t.Fatalf("events = %v", h.events)
+	}
+	h.cycles = 150_000
+	h.nrf.TX = 1
+	h.nrf.LastTX = []byte{0xAA}
+	r.Tick()
+	if !r.Done() {
+		t.Fatalf("runner not done: %+v", r.State())
+	}
+
+	// Without a radio the step fails instead of silently doing nothing.
+	h2 := newFakeHost()
+	r2 := New(h2, testGeometry(), steps)
+	r2.Tick()
+	if !strings.Contains(r2.Failed(), "no nRF24") {
+		t.Fatalf("failed = %q", r2.Failed())
+	}
+}
+
+func TestNRF24DSL(t *testing.T) {
+	specs := []string{
+		"nrf24:rx,pipe=1,data=DE AD",
+		"nrf24:ack,on=false",
+		"nrf24:ack,on=true,data=AA BB",
+		"wait-nrf24:tx=1,timeout=20ms",
+		"assert-nrf24:rx=1,rx-payload=DE AD",
+	}
+	steps, err := ParseDSL(specs)
+	if err != nil {
+		t.Fatalf("ParseDSL: %v", err)
+	}
+	if steps[0].Kind != KindNRF24 || steps[0].Pipe != 1 || len(steps[0].Data) != 2 {
+		t.Fatalf("rx = %+v", steps[0])
+	}
+	if steps[1].Enabled || !steps[2].Enabled || len(steps[2].Data) != 2 {
+		t.Fatalf("ack = %+v / %+v", steps[1], steps[2])
+	}
+	if steps[3].TXCount != 1 || steps[3].Timeout == 0 || steps[4].RXCount != 1 {
+		t.Fatalf("gate/assert = %+v / %+v", steps[3], steps[4])
+	}
+	round, err := ParseDSL([]string{
+		FormatDSL(steps[0]), FormatDSL(steps[1]), FormatDSL(steps[3]), FormatDSL(steps[4]),
+	})
+	if err != nil {
+		t.Fatalf("round trip: %v", err)
+	}
+	if len(round[0].Data) != 2 || round[3].RXPayload[0] != 0xDE {
+		t.Fatalf("round trip = %+v", round)
 	}
 }

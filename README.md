@@ -74,23 +74,24 @@ goes to stdout; emulator diagnostics stay on stderr.
   SDK C binaries, including RTOS firmware such as Zephyr.
 - **Peripherals** — GPIO, PIO0/1/2, DMA, PWM, paced ADC, UART, SPI, I2C, USB
   device (CDC, MIDI, HID), ST7789 LCDs, CST816D touch, QMI8658 IMU, microSD with
-  a host-backed FAT16 directory, OTP fuses, QSPI PSRAM, TRNG/SHA-256, AON timer,
-  watchdog, HSTX DVI, bootrom flash services and A/B partitions.
+  a host-backed FAT16 directory, an nRF24L01+ radio, OTP fuses, QSPI PSRAM,
+  TRNG/SHA-256, AON timer, watchdog, HSTX DVI, bootrom flash services and A/B
+  partitions.
 - **Networking** — W5500, W6300 and CH9120 Ethernet models, plus the Pico 2 W's
   **CYW43439** at the gSPI pins: the stock TinyGo Wi-Fi driver, a virtual access
   point (DHCP, DNS, NTP, ARP) and a **gVisor userland TCP/IP stack** with NAT to
   host sockets. Bluetooth HCI runs over the same gSPI bus.
 - **Desktop UI** — board picker, LCD, sensors, Ethernet/Wi-Fi flows and pcap,
-  scope with FFT and 10–90% measurements, logic analyzer, GPS/CAN/audio/MIDI/HID,
-  OTP, Debug, Profile, Plugins and Console.
+  scope with FFT and 10–90% measurements, logic analyzer, GPS/CAN/nRF24/audio/
+  MIDI/HID, OTP, Debug, Profile, Plugins and Console.
 - **Debugging** — GDB remote server, breakpoints, watchpoints, registers,
   memory, source lines and DWARF locals/globals; a hang detector explains stuck
   poll loops with the SVD register and source line.
 - **Profiling** — exact instruction/line coverage, LCOV export, sampled
   per-function cycles, IRQ latency histogram and stack watermarks.
 - **Scripted devices** — Lua and compiled-WASM I2C, SPI and UART device models,
-  plus built-in presets (BME280, SSD1306, MPU6050, W25Q16) and timed
-  1-Wire/DHT/HC-SR04/GPS/CAN fixtures.
+  plus built-in presets (BME280, SSD1306, MPU6050, W25Q16), timed
+  1-Wire/DHT/HC-SR04/GPS/CAN fixtures and a scripted nRF24L01+ air/peer.
 - **Headless and scriptable** — expect-style console assertions, JSON run
   summaries, PNG/WAV/VCD/pcapng artifacts and a full CI smoke suite. Named
   `scenarios:` in `boards.yaml` script touches, swipes, buttons, switches,

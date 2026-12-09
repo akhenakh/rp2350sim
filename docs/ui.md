@@ -613,6 +613,16 @@ controller; the board's simulated peer answers a matching request.
 
 ![CAN tab](images/can.png)
 
+### nRF24
+
+The nRF24 tab shows the nRF24L01+ register snapshot, TX/RX FIFO levels, packet
+counters and the recent radio log (TX attempts, retries, ACK results, injected
+RX packets). **Copy** copies the state and visible log as plain text. A scripted
+peer injects packets and controls ACK; see [automation](automation.md).
+`task ui:nrf24` opens it with `firmware/nrf24`; `ui:nrf24:png` renders it.
+
+![nRF24 tab](images/nrf24.png)
+
 ### BLE
 
 The BLE tab shows the virtual CYW43 controller attached to the `pico2-w-ble`

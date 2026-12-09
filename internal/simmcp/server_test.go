@@ -351,3 +351,25 @@ func TestPaginationCaps(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+func TestNRF24PeripheralTools(t *testing.T) {
+	m := testMachine(t, "pico2-nrf24")
+	c := mcpClient(t, m)
+
+	out := textOf(call(t, c, "read_peripherals", map[string]any{"kind": "nrf24"}))
+	if !strings.Contains(out, `"present": true`) || !strings.Contains(out, `"channel": 76`) {
+		t.Fatalf("read_peripherals nrf24 = %s", out)
+	}
+	out = textOf(call(t, c, "peripheral_control", map[string]any{
+		"action": "nrf24_inject", "nrf24_pipe": 0, "nrf24_hex": "de ad",
+	}))
+	if !strings.Contains(out, `"bytes": 2`) {
+		t.Fatalf("nrf24_inject = %s", out)
+	}
+	out = textOf(call(t, c, "peripheral_control", map[string]any{
+		"action": "nrf24_ack", "nrf24_ack": false,
+	}))
+	if !strings.Contains(out, `"ack": false`) {
+		t.Fatalf("nrf24_ack = %s", out)
+	}
+}

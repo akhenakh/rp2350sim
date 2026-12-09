@@ -10,6 +10,19 @@ import (
 // schedule against: 150 MHz.
 const CyclesPerMillisecond = 150_000
 
+// NRF24Status is the scripted radio state a Runner reads. Present is false
+// when the board has no nRF24 model.
+type NRF24Status struct {
+	Present    bool
+	TX         uint64
+	RX         uint64
+	Failed     uint64
+	LastTX     []byte
+	LastRX     []byte
+	ACK        bool
+	ACKPayload []byte
+}
+
 // Host is the machine surface a Runner drives. Implementations must be safe to
 // call from the emulator thread while the chip is stepping.
 type Host interface {
@@ -38,6 +51,13 @@ type Host interface {
 	Draws() (uint64, bool)
 	// Screenshot writes the current LCD frame to path.
 	Screenshot(path string) error
+	// NRF24Inject places a packet on the air. It reports whether the board
+	// has an nRF24 model.
+	NRF24Inject(pipe int, data []byte) bool
+	// NRF24ACK configures the scripted peer's acknowledgement and payload.
+	NRF24ACK(enabled bool, payload []byte) bool
+	// NRF24Status returns the radio counters and last payloads.
+	NRF24Status() NRF24Status
 	// Logf records a script line.
 	Logf(format string, args ...any)
 }
@@ -85,6 +105,9 @@ type gateState struct {
 	frameBase uint64
 	pixel     PixelCheck
 	pixelBase uint64
+	nrfTX     uint64
+	nrfRX     uint64
+	nrfFail   uint64
 }
 
 // Runner executes a compiled step list on the host's virtual clock. Tick is
@@ -381,6 +404,60 @@ func (r *Runner) runStep(now uint64) bool {
 		r.logf("assert GP%d %s", s.Pin, levelName(level))
 		return true
 
+	case KindNRF24:
+		switch s.Op {
+		case "rx":
+			if !r.host.NRF24Inject(s.Pipe, s.Data) {
+				return stepErr("board has no nRF24 radio")
+			}
+			r.pc++
+			r.logf("nrf24 rx pipe %d: % X", s.Pipe, s.Data)
+		case "ack":
+			if !r.host.NRF24ACK(s.Enabled, s.Data) {
+				return stepErr("board has no nRF24 radio")
+			}
+			r.pc++
+			if len(s.Data) > 0 {
+				r.logf("nrf24 ack on with payload % X", s.Data)
+			} else if s.Enabled {
+				r.logf("nrf24 ack on")
+			} else {
+				r.logf("nrf24 ack off")
+			}
+		default:
+			return stepErr("unknown nrf24 op %q", s.Op)
+		}
+		return true
+
+	case KindWaitNRF24:
+		r.gate = &gateState{
+			kind:     s.Kind,
+			deadline: deadline(now, s.Timeout),
+			nrfTX:    s.TXCount,
+			nrfRX:    s.RXCount,
+			nrfFail:  s.FailCount,
+		}
+		return true
+
+	case KindAssertNRF24:
+		st := r.host.NRF24Status()
+		if !st.Present {
+			return stepErr("board has no nRF24 radio")
+		}
+		if st.TX < s.TXCount || st.RX < s.RXCount || st.Failed < s.FailCount {
+			return stepErr("counters tx=%d rx=%d failed=%d, want at least tx=%d rx=%d failed=%d",
+				st.TX, st.RX, st.Failed, s.TXCount, s.RXCount, s.FailCount)
+		}
+		if len(s.TXPayload) > 0 && !bytes.Equal(st.LastTX, s.TXPayload) {
+			return stepErr("last TX payload is % X, want % X", st.LastTX, s.TXPayload)
+		}
+		if len(s.RXPayload) > 0 && !bytes.Equal(st.LastRX, s.RXPayload) {
+			return stepErr("last RX payload is % X, want % X", st.LastRX, s.RXPayload)
+		}
+		r.pc++
+		r.logf("assert nrf24 tx=%d rx=%d failed=%d", st.TX, st.RX, st.Failed)
+		return true
+
 	case KindLog:
 		r.logf("%s", s.Text)
 		r.pc++
@@ -475,6 +552,15 @@ func (r *Runner) checkGate(now uint64) bool {
 		}
 	case KindWaitPixel:
 		if rp, gp, bp, ok := r.host.Pixel(g.pixel.X, g.pixel.Y); ok && pixelMatch(g.pixel, rp, gp, bp) {
+			return true
+		}
+	case KindWaitNRF24:
+		st := r.host.NRF24Status()
+		if !st.Present {
+			r.failf("board has no nRF24 radio")
+			return false
+		}
+		if st.TX >= g.nrfTX && st.RX >= g.nrfRX && st.Failed >= g.nrfFail {
 			return true
 		}
 	}

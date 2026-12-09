@@ -84,6 +84,33 @@ func (h *uiScriptHost) Screenshot(path string) error {
 	return h.e.lcd.WritePNG(path)
 }
 
+func (h *uiScriptHost) NRF24Inject(pipe int, data []byte) bool {
+	if h.e.nrf24 == nil {
+		return false
+	}
+	h.e.nrf24.Inject(pipe, data)
+	return true
+}
+
+func (h *uiScriptHost) NRF24ACK(enabled bool, payload []byte) bool {
+	if h.e.nrf24 == nil {
+		return false
+	}
+	h.e.nrf24.SetACK(enabled, payload)
+	return true
+}
+
+func (h *uiScriptHost) NRF24Status() automation.NRF24Status {
+	if h.e.nrf24 == nil {
+		return automation.NRF24Status{}
+	}
+	c := h.e.nrf24.Counters()
+	return automation.NRF24Status{
+		Present: true, TX: c.TX, RX: c.RX, Failed: c.Failed,
+		LastTX: c.LastTX, LastRX: c.LastRX, ACK: c.ACK, ACKPayload: c.ACKPayload,
+	}
+}
+
 func (h *uiScriptHost) Logf(format string, args ...any) {
 	slog.Debug("script", slog.String("line", fmt.Sprintf(format, args...)))
 }

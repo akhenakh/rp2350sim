@@ -103,9 +103,12 @@ boards:
 	c := rp2350.New()
 	var spi [2]int
 	addSPI := func(bus, cs int, fn func(byte) byte) { spi[bus]++ }
-	presets, plugins, loaded, err := attachBoardDevices(c, b, testLogger(), addSPI)
+	presets, plugins, loaded, nrf, err := attachBoardDevices(c, b, testLogger(), addSPI)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if nrf != nil {
+		t.Fatal("unexpected nRF24")
 	}
 	if !c.HasI2CDevice(0, 0x20) || !c.HasI2CDevice(0, 0x76) {
 		t.Fatal("board preset/plugin were not attached")

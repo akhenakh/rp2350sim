@@ -89,6 +89,33 @@ boards:
       uart: { tx: 0, rx: 1, baud: 115200 }
       spi: { bus: 0, sck: 18, mosi: 19, miso: 16, cs: 17 }
 
+  - id: pico2-nrf24
+    name: RP2350 + nRF24L01+
+    description: nRF24L01+ on SPI0 CS GP17 · CE GP20 · IRQ GP21 · scripted peer
+    scope: [17, 18, 19, 20, 21]
+    nrf24:
+      bus: 0
+      cs: 17
+      ce: 20
+      irq: 21
+      channel: 76
+      ack: true
+      address: e7e7e7e7e7
+    logic:
+      uart: { tx: 0, rx: 1, baud: 115200 }
+      spi: { bus: 0, sck: 18, mosi: 19, miso: 16, cs: 17 }
+    scenarios:
+      - name: exchange
+        description: inject one RX packet, ACK the first TX, then drop the next
+        steps:
+          - wait_console: { text: "nrf24: listening", timeout: 2s }
+          - nrf24: { op: rx, pipe: 0, data: "04 de ad be ef 00 00 00" }
+          - wait_console: { text: "nrf24: rx", timeout: 2s }
+          - wait_console: { text: "nrf24: tx ok", timeout: 2s }
+          - nrf24: { op: ack, enabled: false }
+          - wait_console: { text: "nrf24: tx max_rt", timeout: 2s }
+          - assert_nrf24: { tx: 1, failed: 1 }
+
   - id: pico2-gps
     name: RP2350 + GPS
     description: NMEA GPS on UART1 · GP8 TX / GP9 RX · 1 Hz GGA/RMC

@@ -157,6 +157,9 @@
         "can": {
           "$ref": "#/$defs/can"
         },
+        "nrf24": {
+          "$ref": "#/$defs/nrf24"
+        },
         "i2c_plugins": {
           "type": "array",
           "items": {
@@ -1097,6 +1100,51 @@
       },
       "additionalProperties": false,
       "description": "MCP2515 CAN controller"
+    },
+    "nrf24": {
+      "type": "object",
+      "properties": {
+        "bus": {
+          "type": "integer",
+          "description": "SPI controller (0 or 1)",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cs": {
+          "type": "integer",
+          "description": "GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "ce": {
+          "type": "integer",
+          "description": "CE GPIO number (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "irq": {
+          "type": "integer",
+          "description": "Optional IRQ GPIO (active low)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "channel": {
+          "type": "integer",
+          "description": "RF channel 0-127 (default 76)",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "ack": {
+          "type": "boolean",
+          "description": "Peer acknowledges transmissions (default true)"
+        },
+        "address": {
+          "type": "string",
+          "description": "Optional 3-5 byte peer address, hex"
+        }
+      },
+      "additionalProperties": false,
+      "description": "nRF24L01+ transceiver with a scripted peer"
     },
     "plugin": {
       "type": "object",

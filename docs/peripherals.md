@@ -53,6 +53,7 @@ commands and UI steps; the register-level wiring lives in
 | HC-SR04 ultrasonic | `-ultrasonic TRIG:ECHO[:CM]` | `ultrasonic`, Bus (Device logs) | `ultrasonic` |
 | GPS / NMEA 0183 | `-gps UART[:LAT:LON]` | `gps`, GPS | `gps` |
 | CAN 2.0B / MCP2515 | `-can CS[:INT[:PEER_ID]]` | `can`, CAN | `can` |
+| nRF24L01+ radio | `-nrf24 CS:CE[:IRQ]` | `nrf24`, nRF24 | `nrf24` |
 | ITM / DWT trace | `-itm` | Trace | `firmware/c/itmdemo`, `itm` |
 | Sensor lab dashboard | all of the above | LCD, Scope, Bus, GPS, CAN, Trace | `lab` |
 
@@ -883,6 +884,36 @@ model. Reference firmware: `firmware/can`; board `pico2-can`; tasks `run:can`,
 bus frames. `-can-bus 1` attaches the controller to SPI1; an ID above `0x7FF`
 selects a 29-bit peer and reply frame. The controller accepts every RX filter;
 the RXF/RXM registers and BUKT rollover are not modelled.
+
+## nRF24L01+ radio
+
+An nRF24L01+ transceiver is attached on SPI with separate CE and IRQ pins. The
+model implements the register file, SPI command set, TX/RX FIFOs, automatic
+retransmission, dynamic payloads, ACK payloads and the IRQ pin. The radio air is
+a scripted peer: `nrf24` automation steps inject packets and control whether the
+peer acknowledges transmissions.
+
+```sh
+rp2350sim -fw build/nrf24.elf -seconds 2 -nrf24 17:20:21
+```
+
+```yaml
+nrf24:
+  bus: 0
+  cs: 17
+  ce: 20
+  irq: 21
+  channel: 76
+  ack: true
+  address: e7e7e7e7e7
+```
+
+Reference firmware: `firmware/nrf24` (using `drivers/nrf24l01`), board
+`pico2-nrf24`; tasks `run:nrf24`, `ui:nrf24` and `ui:nrf24:png`. The nRF24 tab
+shows the register snapshot, FIFO levels, counters and the recent radio log.
+`-nrf24-bus 1` attaches the chip to SPI1. The PA/LNA gain and RF propagation are
+not modelled; a packet sent while the receiver is not in RX mode is lost, as on
+real hardware.
 
 ## ITM and DWT trace
 

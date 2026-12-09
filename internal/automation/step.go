@@ -34,6 +34,9 @@ const (
 	KindAssertPixel
 	KindAssertPin
 	KindLog
+	KindNRF24
+	KindWaitNRF24
+	KindAssertNRF24
 )
 
 var kindNames = map[Kind]string{
@@ -57,6 +60,9 @@ var kindNames = map[Kind]string{
 	KindAssertPixel:   "assert_pixel",
 	KindAssertPin:     "assert_pin",
 	KindLog:           "log",
+	KindNRF24:         "nrf24",
+	KindWaitNRF24:     "wait_nrf24",
+	KindAssertNRF24:   "assert_nrf24",
 }
 
 // String returns the YAML key for the action.
@@ -112,6 +118,18 @@ type Step struct {
 
 	// Files and output.
 	Path string
+
+	// Scripted radio. Op selects "rx" (inject a packet) or "ack" (configure
+	// the peer); Pipe is 0..5. The counters gate the waiting/assertion forms.
+	Op        string
+	Pipe      int
+	Data      []byte
+	Enabled   bool
+	TXCount   uint64
+	RXCount   uint64
+	FailCount uint64
+	TXPayload []byte
+	RXPayload []byte
 }
 
 // Verb returns a compact label used by the UI progress line.
@@ -130,6 +148,17 @@ func (s Step) Verb() string {
 		return s.Kind.String()
 	case KindPress, KindRelease, KindSwitch, KindButton, KindBootsel:
 		return s.Kind.String() + " " + s.Input
+	case KindNRF24:
+		if s.Op == "ack" {
+			if len(s.Data) > 0 {
+				return "nrf24 ack payload"
+			}
+			if s.Enabled {
+				return "nrf24 ack on"
+			}
+			return "nrf24 ack off"
+		}
+		return fmt.Sprintf("nrf24 rx pipe %d % X", s.Pipe, s.Data)
 	default:
 		return s.Kind.String()
 	}
@@ -287,6 +316,15 @@ func (s *Step) UnmarshalYAML(node *yaml.Node) error {
 	case "log", "note":
 		s.Kind = KindLog
 		s.Text, err = scalarText(value)
+	case "nrf24", "radio":
+		s.Kind = KindNRF24
+		err = s.decodeNRF24(value)
+	case "wait_nrf24", "wait-nrf24":
+		s.Kind = KindWaitNRF24
+		err = s.decodeNRF24Gate(value, false)
+	case "assert_nrf24", "assert-nrf24":
+		s.Kind = KindAssertNRF24
+		err = s.decodeNRF24Gate(value, true)
 	default:
 		return fmt.Errorf("unknown step %q", key)
 	}
@@ -556,6 +594,137 @@ func (s *Step) decodeADC(node *yaml.Node) error {
 		s.Volts = v
 	}
 	return requireInput(s.Input)
+}
+
+func (s *Step) decodeNRF24(node *yaml.Node) error {
+	fields, err := mappingFields(node)
+	if err != nil {
+		return err
+	}
+	opNode := firstField(fields, "op", "action")
+	if opNode == nil {
+		return fmt.Errorf("missing op (rx or ack)")
+	}
+	s.Op = strings.ToLower(strings.TrimSpace(opNode.Value))
+	if p := firstField(fields, "pipe"); p != nil {
+		s.Pipe, err = strconv.Atoi(strings.TrimSpace(p.Value))
+		if err != nil {
+			return fmt.Errorf("pipe must be an integer")
+		}
+	}
+	switch s.Op {
+	case "rx", "inject":
+		s.Op = "rx"
+		data := firstField(fields, "data", "payload")
+		if data == nil {
+			return fmt.Errorf("rx needs data")
+		}
+		if s.Data, err = parseHexBytes(data.Value); err != nil {
+			return err
+		}
+		if len(s.Data) == 0 || len(s.Data) > 32 {
+			return fmt.Errorf("rx data must be 1..32 bytes")
+		}
+		if s.Pipe < 0 || s.Pipe > 5 {
+			return fmt.Errorf("pipe must be 0..5")
+		}
+	case "ack":
+		s.Enabled = true
+		if en := firstField(fields, "enabled", "on"); en != nil {
+			if s.Enabled, err = parseOnOff(en.Value); err != nil {
+				return err
+			}
+		}
+		if data := firstField(fields, "data", "payload"); data != nil {
+			if s.Data, err = parseHexBytes(data.Value); err != nil {
+				return err
+			}
+			if len(s.Data) > 32 {
+				return fmt.Errorf("ack payload must be at most 32 bytes")
+			}
+		}
+	default:
+		return fmt.Errorf("unknown op %q (want rx or ack)", s.Op)
+	}
+	return nil
+}
+
+func (s *Step) decodeNRF24Gate(node *yaml.Node, assertion bool) error {
+	fields, err := mappingFields(node)
+	if err != nil {
+		return err
+	}
+	s.TXCount, err = fieldUint(fields, "tx", "tx_count")
+	if err != nil {
+		return err
+	}
+	s.RXCount, err = fieldUint(fields, "rx", "rx_count")
+	if err != nil {
+		return err
+	}
+	s.FailCount, err = fieldUint(fields, "failed", "max_rt", "fail_count")
+	if err != nil {
+		return err
+	}
+	if data := firstField(fields, "tx_payload", "last_tx"); data != nil {
+		if s.TXPayload, err = parseHexBytes(data.Value); err != nil {
+			return err
+		}
+	}
+	if data := firstField(fields, "rx_payload", "last_rx"); data != nil {
+		if s.RXPayload, err = parseHexBytes(data.Value); err != nil {
+			return err
+		}
+	}
+	if t := firstField(fields, "timeout", "wait"); t != nil {
+		if s.Timeout, err = parseDurationValue(t.Value); err != nil {
+			return err
+		}
+	}
+	if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+		len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
+		if assertion {
+			return fmt.Errorf("assertion needs a counter or payload")
+		}
+		return fmt.Errorf("gate needs a counter")
+	}
+	if !assertion && (len(s.TXPayload) > 0 || len(s.RXPayload) > 0) {
+		return fmt.Errorf("payload checks only apply to assert_nrf24")
+	}
+	return nil
+}
+
+func fieldUint(fields map[string]*yaml.Node, names ...string) (uint64, error) {
+	n := firstField(fields, names...)
+	if n == nil {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(n.Value), 0, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an unsigned integer", names[0])
+	}
+	return v, nil
+}
+
+func parseHexBytes(s string) ([]byte, error) {
+	clean := strings.NewReplacer(
+		"0x", "", "0X", "", " ", "", "\t", "", ",", "", ":", "", "_", "", "-", "",
+	).Replace(strings.TrimSpace(s))
+	if clean == "" {
+		return nil, nil
+	}
+	if len(clean)%2 != 0 {
+		return nil, fmt.Errorf("hex payload needs an even number of digits")
+	}
+	out := make([]byte, len(clean)/2)
+	for i := range out {
+		v, err := strconv.ParseUint(clean[i*2:i*2+2], 16, 8)
+		if err != nil {
+			return nil, fmt.Errorf("hex payload has an invalid byte")
+		}
+		out[i] = byte(v)
+	}
+	return out, nil
 }
 
 func (s *Step) decodeBootsel(node *yaml.Node) error {
@@ -862,6 +1031,38 @@ func (s Step) yamlValue() any {
 			return mappingNode("hold", FormatDuration(s.Hold))
 		}
 		return s.On
+	case KindNRF24:
+		kv := []any{"op", s.Op}
+		if s.Op == "rx" {
+			kv = append(kv, "pipe", s.Pipe, "data", fmt.Sprintf("% x", s.Data))
+			return mappingNode(kv...)
+		}
+		kv = append(kv, "enabled", s.Enabled)
+		if len(s.Data) > 0 {
+			kv = append(kv, "data", fmt.Sprintf("% x", s.Data))
+		}
+		return mappingNode(kv...)
+	case KindWaitNRF24, KindAssertNRF24:
+		kv := []any{}
+		if s.TXCount > 0 {
+			kv = append(kv, "tx", s.TXCount)
+		}
+		if s.RXCount > 0 {
+			kv = append(kv, "rx", s.RXCount)
+		}
+		if s.FailCount > 0 {
+			kv = append(kv, "failed", s.FailCount)
+		}
+		if len(s.TXPayload) > 0 {
+			kv = append(kv, "tx_payload", fmt.Sprintf("% x", s.TXPayload))
+		}
+		if len(s.RXPayload) > 0 {
+			kv = append(kv, "rx_payload", fmt.Sprintf("% x", s.RXPayload))
+		}
+		if s.Kind == KindWaitNRF24 && s.Timeout > 0 {
+			kv = append(kv, "timeout", FormatDuration(s.Timeout))
+		}
+		return mappingNode(kv...)
 	case KindConsole, KindLog, KindScreenshot, KindAssertPin:
 		if s.Kind == KindAssertPin {
 			level := "low"

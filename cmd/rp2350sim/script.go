@@ -129,6 +129,7 @@ type cliScriptHost struct {
 	chip     *rp2350.Chip
 	lcd      *devices.ST7789
 	touch    *devices.CST816D
+	nrf      *devices.NRF24
 	controls *boardControls
 	console  func([]byte)
 	logf     func(string)
@@ -204,6 +205,33 @@ func (h *cliScriptHost) Screenshot(path string) error {
 		return fmt.Errorf("board has no LCD")
 	}
 	return h.lcd.WritePNG(path)
+}
+
+func (h *cliScriptHost) NRF24Inject(pipe int, data []byte) bool {
+	if h.nrf == nil {
+		return false
+	}
+	h.nrf.Inject(pipe, data)
+	return true
+}
+
+func (h *cliScriptHost) NRF24ACK(enabled bool, payload []byte) bool {
+	if h.nrf == nil {
+		return false
+	}
+	h.nrf.SetACK(enabled, payload)
+	return true
+}
+
+func (h *cliScriptHost) NRF24Status() automation.NRF24Status {
+	if h.nrf == nil {
+		return automation.NRF24Status{}
+	}
+	c := h.nrf.Counters()
+	return automation.NRF24Status{
+		Present: true, TX: c.TX, RX: c.RX, Failed: c.Failed,
+		LastTX: c.LastTX, LastRX: c.LastRX, ACK: c.ACK, ACKPayload: c.ACKPayload,
+	}
 }
 
 func (h *cliScriptHost) Logf(format string, args ...any) {

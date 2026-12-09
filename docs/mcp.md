@@ -138,8 +138,9 @@ measurements use the same 10–90% rise/fall and duty code as the UI.
 
 ### Peripherals
 
-`read_peripherals` covers sensors, network, BLE, CAN, GPS, HID, MIDI, WS2812
-and audio. `peripheral_control` sends HID/MIDI, updates GPS fields and saves
+`read_peripherals` covers sensors, network, BLE, CAN, nRF24, GPS, HID, MIDI,
+WS2812 and audio. `peripheral_control` sends HID/MIDI, updates GPS fields,
+injects nRF24 packets or ACK settings, and saves
 pcapng/WAV artifacts.
 
 ## UI thread safety

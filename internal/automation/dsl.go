@@ -122,6 +122,17 @@ func parseDSLStep(spec string) (Step, error) {
 	case "log", "note":
 		s.Kind = KindLog
 		s.Text = Unescape(arg)
+	case "nrf24", "radio":
+		s.Kind = KindNRF24
+		err = decodeDSLNRF24(&s, arg)
+	case "wait-nrf24":
+		s.Kind = KindWaitNRF24
+		_, opts := splitArgs(arg)
+		err = decodeDSLNRF24Gate(&s, opts, false)
+	case "assert-nrf24":
+		s.Kind = KindAssertNRF24
+		_, opts := splitArgs(arg)
+		err = decodeDSLNRF24Gate(&s, opts, true)
 	default:
 		err = fmt.Errorf("unknown action %q", verb)
 	}
@@ -134,6 +145,120 @@ func parseDSLStep(spec string) (Step, error) {
 		}
 	}
 	return s, nil
+}
+
+func decodeDSLNRF24(s *Step, arg string) error {
+	pos, opts := splitArgs(arg)
+	if len(pos) == 0 {
+		return fmt.Errorf("expected rx or ack")
+	}
+	op := strings.ToLower(pos[0])
+	switch op {
+	case "rx", "inject":
+		s.Op = "rx"
+		if v := opts["pipe"]; v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("pipe must be an integer")
+			}
+			s.Pipe = n
+		}
+		data := opts["data"]
+		if data == "" {
+			data = opts["payload"]
+		}
+		var err error
+		if s.Data, err = parseHexBytes(data); err != nil {
+			return err
+		}
+		if len(s.Data) == 0 || len(s.Data) > 32 {
+			return fmt.Errorf("rx data must be 1..32 bytes")
+		}
+		if s.Pipe < 0 || s.Pipe > 5 {
+			return fmt.Errorf("pipe must be 0..5")
+		}
+	case "ack":
+		s.Op = "ack"
+		s.Enabled = true
+		if v := opts["on"]; v != "" {
+			var err error
+			if s.Enabled, err = parseOnOff(v); err != nil {
+				return err
+			}
+		} else if v := opts["enabled"]; v != "" {
+			var err error
+			if s.Enabled, err = parseOnOff(v); err != nil {
+				return err
+			}
+		}
+		data := opts["data"]
+		if data == "" {
+			data = opts["payload"]
+		}
+		if data != "" {
+			var err error
+			if s.Data, err = parseHexBytes(data); err != nil {
+				return err
+			}
+			if len(s.Data) > 32 {
+				return fmt.Errorf("ack payload must be at most 32 bytes")
+			}
+		}
+	default:
+		return fmt.Errorf("unknown radio op %q (want rx or ack)", op)
+	}
+	return nil
+}
+
+func decodeDSLNRF24Gate(s *Step, opts map[string]string, assertion bool) error {
+	var err error
+	if s.TXCount, err = parseUintOption(opts, "tx"); err != nil {
+		return err
+	}
+	if s.RXCount, err = parseUintOption(opts, "rx"); err != nil {
+		return err
+	}
+	if s.FailCount, err = parseUintOption(opts, "failed"); err != nil {
+		return err
+	}
+	if v := opts["timeout"]; v != "" {
+		if s.Timeout, err = ParseDuration(v); err != nil {
+			return err
+		}
+	}
+	if data := opts["tx-payload"]; data != "" {
+		if s.TXPayload, err = parseHexBytes(data); err != nil {
+			return err
+		}
+	}
+	if data := opts["rx-payload"]; data != "" {
+		if s.RXPayload, err = parseHexBytes(data); err != nil {
+			return err
+		}
+	}
+	if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+		len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
+		if assertion {
+			return fmt.Errorf("assertion needs a counter or payload")
+		}
+		return fmt.Errorf("gate needs a counter")
+	}
+	if !assertion && (len(s.TXPayload) > 0 || len(s.RXPayload) > 0) {
+		return fmt.Errorf("payload checks only apply to assert-nrf24")
+	}
+	return nil
+}
+
+func parseUintOption(opts map[string]string, name string) (uint64, error) {
+	v := opts[name]
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(v), 0, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an unsigned integer", name)
+	}
+	return n, nil
 }
 
 func decodeDSLTap(s *Step, arg string) error {
@@ -473,6 +598,40 @@ func FormatDSL(s Step) string {
 		return fmt.Sprintf("assert-pin:%d=%s", s.Pin, level)
 	case KindLog:
 		return "log:" + Escape(s.Text)
+	case KindNRF24:
+		if s.Op == "ack" {
+			arg := "ack,on=" + strconv.FormatBool(s.Enabled)
+			if len(s.Data) > 0 {
+				arg += ",data=" + fmt.Sprintf("% X", s.Data)
+			}
+			return "nrf24:" + arg
+		}
+		return fmt.Sprintf("nrf24:rx,pipe=%d,data=% X", s.Pipe, s.Data)
+	case KindWaitNRF24, KindAssertNRF24:
+		verb := "wait-nrf24:"
+		if s.Kind == KindAssertNRF24 {
+			verb = "assert-nrf24:"
+		}
+		var parts []string
+		if s.TXCount > 0 {
+			parts = append(parts, fmt.Sprintf("tx=%d", s.TXCount))
+		}
+		if s.RXCount > 0 {
+			parts = append(parts, fmt.Sprintf("rx=%d", s.RXCount))
+		}
+		if s.FailCount > 0 {
+			parts = append(parts, fmt.Sprintf("failed=%d", s.FailCount))
+		}
+		if len(s.TXPayload) > 0 {
+			parts = append(parts, "tx-payload="+fmt.Sprintf("% X", s.TXPayload))
+		}
+		if len(s.RXPayload) > 0 {
+			parts = append(parts, "rx-payload="+fmt.Sprintf("% X", s.RXPayload))
+		}
+		if s.Kind == KindWaitNRF24 && s.Timeout > 0 {
+			parts = append(parts, "timeout="+FormatDuration(s.Timeout))
+		}
+		return verb + strings.Join(parts, ",")
 	}
 	return ""
 }

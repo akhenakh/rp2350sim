@@ -304,6 +304,7 @@ type Machine struct {
 	gpsDev  *devices.GPS
 	canBus  *devices.CANBus
 	canDev  *devices.MCP2515
+	nrf24   *devices.NRF24
 
 	scopePins []int
 	scope     *devices.Trace
@@ -1501,6 +1502,7 @@ func (e *Machine) resetChip() {
 	e.gpsDev = nil
 	e.canBus = nil
 	e.canDev = nil
+	e.nrf24 = nil
 	e.blPin = -1
 	if e.ch9120 != nil {
 		e.ch9120.Close()
@@ -1720,6 +1722,18 @@ func (e *Machine) resetChip() {
 				}
 			})
 			e.canBus, e.canDev = bus, m
+		}
+		if d := b.NRF24; d != nil {
+			nrf := devices.NewNRF24(c, devices.NRF24Config{
+				CS:      d.CS,
+				CE:      d.CE,
+				IRQ:     d.IRQPin(),
+				Channel: d.ChannelValue(),
+				ACK:     d.AckEnabled(),
+				Address: d.Addr,
+			})
+			attachSPI(d.Bus, d.CS, nrf.Transfer)
+			e.nrf24 = nrf
 		}
 		e.attachBus(c, b, attachSPI)
 		e.attachBusPresets(c, b, attachSPI)
@@ -3388,6 +3402,53 @@ func (e *Machine) CANInfo() (devices.MCP2515Info, []devices.CANFrame, bool) {
 		return devices.MCP2515Info{}, nil, false
 	}
 	return e.canDev.Info(), e.canBus.Frames(), true
+}
+
+// NRF24Info returns the transceiver snapshot, if attached.
+func (e *Machine) NRF24Info() (devices.NRF24Info, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.nrf24 == nil {
+		return devices.NRF24Info{}, false
+	}
+	return e.nrf24.Info(), true
+}
+
+// NRF24Inject places a packet on the radio air. It reports whether the board
+// has an nRF24 model; a packet missed by the receiver still returns true.
+func (e *Machine) NRF24Inject(pipe int, data []byte) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.nrf24 == nil {
+		return false
+	}
+	e.nrf24.Inject(pipe, data)
+	return true
+}
+
+// NRF24ACK configures the scripted peer's acknowledgement.
+func (e *Machine) NRF24ACK(enabled bool, payload []byte) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.nrf24 == nil {
+		return false
+	}
+	e.nrf24.SetACK(enabled, payload)
+	return true
+}
+
+// NRF24Status returns the radio counters for the automation Host.
+func (e *Machine) NRF24Status() automation.NRF24Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.nrf24 == nil {
+		return automation.NRF24Status{}
+	}
+	c := e.nrf24.Counters()
+	return automation.NRF24Status{
+		Present: true, TX: c.TX, RX: c.RX, Failed: c.Failed,
+		LastTX: c.LastTX, LastRX: c.LastRX, ACK: c.ACK, ACKPayload: c.ACKPayload,
+	}
 }
 
 // TraceEvents returns a copy of the ITM/DWT trace ring.

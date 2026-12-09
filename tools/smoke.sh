@@ -466,6 +466,12 @@ out=$("$EMU" -fw "$BUILD/itm.elf" -seconds 1 -quiet -itm 2>/dev/null)
 contains "TinyGo ITM stimulus" "hello from TinyGo" "$out"
 out=$("$EMU" -fw "$BUILD/can.elf" -seconds 2 -quiet -can 17:20:0x123 2>/dev/null)
 contains "MCP2515 CAN" "can: tx=123 rx=124 data=42" "$out"
+if [ -f "$BUILD/nrf24.elf" ]; then
+	out=$("$EMU" -board pico2-nrf24 -fw "$BUILD/nrf24.elf" -seconds 3 -quiet -scenario exchange 2>/dev/null)
+	contains "nRF24L01+ receive" "nrf24: rx DE AD BE EF" "$out"
+	contains "nRF24L01+ acknowledged TX" "nrf24: tx ok" "$out"
+	contains "nRF24L01+ MAX_RT" "nrf24: tx max_rt" "$out"
+fi
 out=$("$EMU" -fw "$BUILD/lab.elf" -seconds 4 -quiet -onewire 2:22.5 -dht 3:dht22:45:23 \
 	-ultrasonic 5:6:100 -gps 1 -can 13:14:0x123 -itm 2>/dev/null)
 contains "LCD sensor lab 1-Wire" "lab onewire=22.50 C" "$out"
@@ -590,6 +596,16 @@ if (cd cmd/simui && go run . --board pico2-can --tab can --run 1 \
 	ok "UI CAN tab"
 else
 	bad "UI CAN tab" "$(cat "$SMOKE_LOG")"
+fi
+
+if [ -f "$BUILD/nrf24.elf" ]; then
+	if (cd cmd/simui && go run . --board pico2-nrf24 --tab nrf24 --scenario exchange --run 1 \
+		--png "../../$BUILD/ui-nrf24-smoke.png" "../../$BUILD/nrf24.elf" >/dev/null 2>&1) &&
+		"$BUILD/pngcheck" -w 2560 -h 1640 -colors 20 "$BUILD/ui-nrf24-smoke.png" >>"$SMOKE_LOG" 2>&1; then
+		ok "UI nRF24 tab"
+	else
+		bad "UI nRF24 tab" "$(cat "$SMOKE_LOG")"
+	fi
 fi
 
 if [ -f firmware/c/build/itmdemo.elf ]; then
