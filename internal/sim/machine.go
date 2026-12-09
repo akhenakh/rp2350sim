@@ -654,8 +654,7 @@ func (e *Machine) stopLocked() {
 		copy(e.chip.Flash, flash)
 	}
 	e.applyInputsLocked()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 }
 
 // initInputsLocked resets the interactive controls to their board defaults.
@@ -1296,8 +1295,7 @@ func (e *Machine) LoadSnapshot(path string) error {
 	e.i2cEvents = e.i2cEvents[:0]
 	e.hidEvents = e.hidEvents[:0]
 	e.hidQueue = e.hidQueue[:0]
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 	e.lastBoots = e.chip.BootCount()
 	e.bootCount = e.lastBoots
 	e.lastChipFW = e.chip.FlashWrites()
@@ -1447,8 +1445,7 @@ func (e *Machine) FlashUF2(name string, data []byte) error {
 	e.bootCount = e.lastBoots
 	e.flashWrites = 0
 	e.lastChipFW = e.chip.FlashWrites()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 	e.running = true
 	return nil
 }
@@ -2817,8 +2814,7 @@ func (e *Machine) loadLocked() error {
 	e.bootCount = e.lastBoots
 	e.flashWrites = 0
 	e.lastChipFW = e.chip.FlashWrites()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 	return nil
 }
 
@@ -2842,8 +2838,7 @@ func (e *Machine) rebootLocked() {
 	e.lastBoots = e.chip.BootCount()
 	e.bootCount++
 	e.lastChipFW = e.chip.FlashWrites()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 }
 
 // syncFlashStatsLocked folds the current chip's flash-write count into the
@@ -2971,8 +2966,7 @@ func (e *Machine) loadFlash(path string, start, preservePause bool) error {
 	e.bootCount = e.lastBoots
 	e.flashWrites = 0
 	e.lastChipFW = e.chip.FlashWrites()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 	e.running = start
 	if preservePause {
 		e.running = wasRunning && !paused
@@ -3476,6 +3470,16 @@ func (e *Machine) recordTrace(ev rp2350.TraceEvent) {
 
 func formatBLEAddr(a [6]byte) string {
 	return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X", a[0], a[1], a[2], a[3], a[4], a[5])
+}
+
+// resetConsoleLocked empties the console and invalidates the Snapshot cache.
+// consoleGen must not stay equal to the reset position or a later clear can
+// return the previous console string.
+func (e *Machine) resetConsoleLocked() {
+	e.console = e.console[:0]
+	e.consolePos = 0
+	e.consoleGen = -1
+	e.consoleStr = ""
 }
 
 func (e *Machine) Snapshot() MachineState {

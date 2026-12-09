@@ -332,3 +332,15 @@ func TestResetChipClearsBoardDevices(t *testing.T) {
 		t.Fatal("resetChip kept the previous board's GPS/CAN devices")
 	}
 }
+
+func TestClearConsoleInvalidatesSnapshotCache(t *testing.T) {
+	e := newTestEmu()
+	// The cache key is the absolute position; a zero position with a stale
+	// string is the edge case ClearConsole must invalidate explicitly.
+	e.console = append(e.console, 'x')
+	e.consolePos, e.consoleGen, e.consoleStr = 0, 0, "stale"
+	e.ClearConsole()
+	if got := e.Snapshot().Console; got != "" {
+		t.Fatalf("Snapshot console after ClearConsole = %q", got)
+	}
+}

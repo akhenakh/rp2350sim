@@ -150,8 +150,7 @@ func (e *Machine) ClearProfile() {
 func (e *Machine) ClearConsole() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.console = e.console[:0]
-	e.consolePos = 0
+	e.resetConsoleLocked()
 }
 
 // ConsolePos returns the total number of console bytes ever appended. It is
