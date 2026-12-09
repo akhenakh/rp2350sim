@@ -62,10 +62,10 @@ const (
 	nrfCfgMaskRxDR = 0x40
 	nrfCfgMaskTxDS = 0x20
 	nrfCfgMaskMax  = 0x10
-	nrfCfgEnCRC    = 0x10
-	nrfCfgCRCO     = 0x08
-	nrfCfgPwrUp    = 0x04
-	nrfCfgPrimRX   = 0x02
+	nrfCfgEnCRC    = 0x08
+	nrfCfgCRCO     = 0x04
+	nrfCfgPwrUp    = 0x02
+	nrfCfgPrimRX   = 0x01
 )
 
 // FEATURE bits.
@@ -107,6 +107,7 @@ const (
 	nrfRxWidth
 	nrfAckPayload
 	nrfActivate
+	nrfDiscard
 )
 
 type nrfTXPacket struct {
@@ -138,6 +139,8 @@ type NRF24Counters struct {
 	LastRX     []byte `json:"last_rx"`
 	ACK        bool   `json:"ack"`
 	ACKPayload []byte `json:"ack_payload"`
+	ACKSent    uint64 `json:"ack_sent"`
+	LastACK    []byte `json:"last_ack"`
 	Mode       string `json:"mode"`
 	Channel    int    `json:"channel"`
 }
@@ -167,7 +170,9 @@ type NRF24Info struct {
 	Dropped     uint64        `json:"dropped"`
 	LastTX      []byte        `json:"last_tx"`
 	LastRX      []byte        `json:"last_rx"`
+	LastACK     []byte        `json:"last_ack"`
 	ACK         bool          `json:"ack"`
+	ACKSent     uint64        `json:"ack_sent"`
 	Log         []NRF24Packet `json:"log"`
 }
 
@@ -205,6 +210,7 @@ type NRF24 struct {
 	ackPipe  int
 	readBuf  []byte
 	readIdx  int
+	wrNoAck  bool
 
 	txFIFO []nrfTXPacket
 	rxFIFO []nrfRXPacket
@@ -233,6 +239,8 @@ type NRF24 struct {
 	plos      int
 	lastTX    []byte
 	lastRX    []byte
+	lastACK   []byte
+	ackSent   uint64
 	dropped   uint64
 	txCount   uint64
 	rxCount   uint64
@@ -306,6 +314,7 @@ func (n *NRF24) reset() {
 	n.wrBuf = n.wrBuf[:0]
 	n.readBuf = nil
 	n.readIdx = 0
+	n.wrNoAck = false
 	n.txFIFO = nil
 	n.rxFIFO = nil
 	for i := range n.ackTX {
@@ -330,6 +339,8 @@ func (n *NRF24) reset() {
 	n.plos = 0
 	n.lastTX = nil
 	n.lastRX = nil
+	n.lastACK = nil
+	n.ackSent = 0
 	n.dropped = 0
 	n.txCount = 0
 	n.rxCount = 0
@@ -345,17 +356,23 @@ func (n *NRF24) Select() {
 	n.wrBuf = n.wrBuf[:0]
 	n.readBuf = nil
 	n.readIdx = 0
+	n.wrNoAck = false
 }
 
 // csRise finalizes a payload write when the host releases chip select.
 func (n *NRF24) csRise() {
+	startTX := false
 	switch n.spiState {
 	case nrfTxPayload:
 		if len(n.wrBuf) > 0 {
 			if len(n.txFIFO) >= nrfFifoDepth {
 				n.logPacket("tx_full", 0, n.wrBuf, n.statusValue())
 			} else {
-				n.txFIFO = append(n.txFIFO, nrfTXPacket{data: append([]byte(nil), n.wrBuf...)})
+				n.txFIFO = append(n.txFIFO, nrfTXPacket{
+					data:  append([]byte(nil), n.wrBuf...),
+					noAck: n.wrNoAck,
+				})
+				startTX = true
 			}
 		}
 	case nrfAckPayload:
@@ -365,6 +382,13 @@ func (n *NRF24) csRise() {
 	}
 	n.spiState = nrfIdle
 	n.wrBuf = n.wrBuf[:0]
+	n.wrNoAck = false
+	// With CE already high in PTX, a payload written to an idle FIFO starts
+	// transmitting without another CE edge.
+	if startTX && !n.primRX() && n.ceLevel && n.powered() &&
+		!n.txBusy && n.pending == nil && n.chip.Cycles >= n.readyAt {
+		n.startTX()
+	}
 }
 
 // Transfer clocks one SPI byte.
@@ -410,6 +434,8 @@ func (n *NRF24) Transfer(tx byte) byte {
 		n.spiState = nrfIdle
 		n.activated = tx == nrfActivateMagic
 		return 0xFF
+	case nrfDiscard:
+		return 0xFF
 	}
 	return 0xFF
 }
@@ -436,12 +462,20 @@ func (n *NRF24) beginCommand(cmd byte) {
 	case cmd == nrfCmdRRxPlWid:
 		n.spiState = nrfRxWidth
 	case cmd == nrfCmdWTxPayload:
+		n.wrNoAck = false
+		n.txReuse = false
 		n.wrBuf = n.wrBuf[:0]
 		n.spiState = nrfTxPayload
 	case cmd == nrfCmdWTxPayloadNoAck:
 		if n.activated && n.regs[nrfRegFeature]&nrfFeatDynACK != 0 {
+			n.wrNoAck = true
+			n.txReuse = false
 			n.wrBuf = n.wrBuf[:0]
 			n.spiState = nrfTxPayload
+		} else {
+			// The command is unavailable until ACTIVATE/EN_DYN_ACK; consume
+			// the following bytes so they are not decoded as commands.
+			n.spiState = nrfDiscard
 		}
 	case cmd&0xF8 == nrfCmdWAckPayload:
 		pipe := int(cmd & 0x07)
@@ -449,6 +483,8 @@ func (n *NRF24) beginCommand(cmd byte) {
 			n.ackPipe = pipe
 			n.wrBuf = n.wrBuf[:0]
 			n.spiState = nrfAckPayload
+		} else {
+			n.spiState = nrfDiscard
 		}
 	case cmd == nrfCmdFlushTx:
 		n.txFIFO = nil
@@ -539,6 +575,9 @@ func (n *NRF24) writeRegByte(reg byte, idx int, v byte) {
 		n.regs[reg] = v
 		if v&nrfCfgPwrUp != 0 && old&nrfCfgPwrUp == 0 {
 			n.readyAt = n.chip.Cycles + nrfPowerUpCycles
+			if n.ceLevel {
+				n.schedule(max(n.chip.Cycles+nrfStandbyCycles, n.readyAt), n.enter)
+			}
 		}
 		if v&nrfCfgPwrUp == 0 {
 			n.readyAt = 0
@@ -664,7 +703,6 @@ func (n *NRF24) ceEdge(level bool) {
 	n.ceLevel = level
 	if !level {
 		n.rxActive = 0
-		n.txReuse = false
 		// A CE pulse shorter than 10 us is ignored. In RX mode the PLL
 		// settle is also abandoned; a TX one-shot latched by a long enough
 		// pulse completes even after CE falls.
@@ -677,7 +715,7 @@ func (n *NRF24) ceEdge(level bool) {
 		return
 	}
 	n.ceAt = n.chip.Cycles
-	if !n.powered() {
+	if !n.powered() || n.txBusy {
 		return
 	}
 	at := max(n.chip.Cycles+nrfStandbyCycles, n.readyAt)
@@ -770,7 +808,7 @@ func (n *NRF24) txSuccess(pkt *nrfTXPacket, acked bool) {
 	n.txCount++
 	n.lastTX = append([]byte(nil), pkt.data...)
 	if acked && n.regs[nrfRegFeature]&nrfFeatAckPay != 0 && len(n.peerPayload) > 0 {
-		n.deliverRX(0, n.peerPayload)
+		n.deliverRX(0, n.peerPayload, false)
 	}
 	if len(n.txFIFO) > 0 && !n.txReuse {
 		n.txFIFO = n.txFIFO[1:]
@@ -851,10 +889,10 @@ func (n *NRF24) Inject(pipe int, payload []byte) bool {
 		n.logPacket("drop", pipe, payload, n.statusValue())
 		return false
 	}
-	return n.deliverRX(pipe, payload)
+	return n.deliverRX(pipe, payload, true)
 }
 
-func (n *NRF24) deliverRX(pipe int, payload []byte) bool {
+func (n *NRF24) deliverRX(pipe int, payload []byte, fromAir bool) bool {
 	if n.regs[nrfRegENRXADDR]&(1<<uint(pipe)) == 0 {
 		n.dropped++
 		n.logPacket("drop", pipe, payload, n.statusValue())
@@ -885,6 +923,17 @@ func (n *NRF24) deliverRX(pipe int, payload []byte) bool {
 		n.dropped++
 		n.logPacket("rx_full", pipe, data, n.statusValue())
 		return false
+	}
+	// A receiver with auto-ACK and EN_ACK_PAY sends the queued payload with
+	// the ACK. The scripted peer has no receive state, so record it in the log
+	// and expose the counter; do not do this for an ACK payload we received.
+	if fromAir && n.regs[nrfRegENAA]&(1<<uint(pipe)) != 0 {
+		if q := n.ackTX[pipe]; len(q) > 0 {
+			n.ackTX[pipe] = q[1:]
+			n.ackSent++
+			n.lastACK = append([]byte(nil), q[0]...)
+			n.logPacket("ack_tx", pipe, q[0], n.statusValue())
+		}
 	}
 	n.rxFIFO = append(n.rxFIFO, nrfRXPacket{pipe: pipe, data: data})
 	n.regs[nrfRegStatus] |= nrfStatusRxDR
@@ -917,6 +966,8 @@ func (n *NRF24) Counters() NRF24Counters {
 		LastRX:     append([]byte(nil), n.lastRX...),
 		ACK:        n.peerACK,
 		ACKPayload: append([]byte(nil), n.peerPayload...),
+		ACKSent:    n.ackSent,
+		LastACK:    append([]byte(nil), n.lastACK...),
 		Mode:       n.modeString(),
 		Channel:    int(n.regs[nrfRegRFCh]),
 	}
@@ -947,7 +998,9 @@ func (n *NRF24) Info() NRF24Info {
 		Dropped:     n.dropped,
 		LastTX:      append([]byte(nil), n.lastTX...),
 		LastRX:      append([]byte(nil), n.lastRX...),
+		LastACK:     append([]byte(nil), n.lastACK...),
 		ACK:         n.peerACK,
+		ACKSent:     n.ackSent,
 	}
 	for i := range info.RXAddresses {
 		info.RXAddresses[i] = hex.EncodeToString(n.pipeAddr(i))

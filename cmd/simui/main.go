@@ -3874,7 +3874,7 @@ func main() {
 	})
 	flashPath := flag.String("flash", "", "raw flash backing image; loaded before firmware, and self-updates are written back here")
 	otpPath := flag.String("otp", "", "seed OTP rows from this JSON file, overriding the board's otp.file")
-	tabName := flag.String("tab", "board", "tab to show: board, lcd, dvi, eth/wifi, ws, sensors, gps, scope, logic, audio, midi, otp, bus, plugins, uart, can, debug, profile, trace, hid, ble, bootsel, console")
+	tabName := flag.String("tab", "board", "tab to show: board, lcd, dvi, eth/wifi, ws, sensors, gps, scope, logic, audio, midi, otp, bus, plugins, uart, can, nrf24, debug, profile, trace, hid, ble, bootsel, console")
 	turboFlag := flag.Bool("turbo", false, "run as fast as the host allows instead of pacing virtual time to real time")
 	fpsFlag := flag.Int("fps", 0, "UI rebuild rate in frames per second (0 follows the active tab)")
 	xipLatFlag := flag.Int("xip-latency", rp2350.DefaultXIPLatency, "extra cycles charged for each XIP flash cache miss (0 removes the wait states)")

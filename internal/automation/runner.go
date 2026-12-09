@@ -98,16 +98,19 @@ type activeState struct {
 }
 
 type gateState struct {
-	kind      Kind
-	text      string
-	from      int
-	deadline  uint64
-	frameBase uint64
-	pixel     PixelCheck
-	pixelBase uint64
-	nrfTX     uint64
-	nrfRX     uint64
-	nrfFail   uint64
+	kind       Kind
+	text       string
+	from       int
+	deadline   uint64
+	frameBase  uint64
+	pixel      PixelCheck
+	pixelBase  uint64
+	nrfTX      uint64
+	nrfRX      uint64
+	nrfFail    uint64
+	nrfTXSet   bool
+	nrfRXSet   bool
+	nrfFailSet bool
 }
 
 // Runner executes a compiled step list on the host's virtual clock. Tick is
@@ -431,11 +434,14 @@ func (r *Runner) runStep(now uint64) bool {
 
 	case KindWaitNRF24:
 		r.gate = &gateState{
-			kind:     s.Kind,
-			deadline: deadline(now, s.Timeout),
-			nrfTX:    s.TXCount,
-			nrfRX:    s.RXCount,
-			nrfFail:  s.FailCount,
+			kind:       s.Kind,
+			deadline:   deadline(now, s.Timeout),
+			nrfTX:      s.TXCount,
+			nrfRX:      s.RXCount,
+			nrfFail:    s.FailCount,
+			nrfTXSet:   s.TXSet,
+			nrfRXSet:   s.RXSet,
+			nrfFailSet: s.FailSet,
 		}
 		return true
 
@@ -444,9 +450,14 @@ func (r *Runner) runStep(now uint64) bool {
 		if !st.Present {
 			return stepErr("board has no nRF24 radio")
 		}
-		if st.TX < s.TXCount || st.RX < s.RXCount || st.Failed < s.FailCount {
-			return stepErr("counters tx=%d rx=%d failed=%d, want at least tx=%d rx=%d failed=%d",
-				st.TX, st.RX, st.Failed, s.TXCount, s.RXCount, s.FailCount)
+		if s.TXSet && st.TX != s.TXCount {
+			return stepErr("tx=%d, want %d", st.TX, s.TXCount)
+		}
+		if s.RXSet && st.RX != s.RXCount {
+			return stepErr("rx=%d, want %d", st.RX, s.RXCount)
+		}
+		if s.FailSet && st.Failed != s.FailCount {
+			return stepErr("failed=%d, want %d", st.Failed, s.FailCount)
 		}
 		if len(s.TXPayload) > 0 && !bytes.Equal(st.LastTX, s.TXPayload) {
 			return stepErr("last TX payload is % X, want % X", st.LastTX, s.TXPayload)
@@ -560,7 +571,17 @@ func (r *Runner) checkGate(now uint64) bool {
 			r.failf("board has no nRF24 radio")
 			return false
 		}
-		if st.TX >= g.nrfTX && st.RX >= g.nrfRX && st.Failed >= g.nrfFail {
+		ok := true
+		if g.nrfTXSet && st.TX < g.nrfTX {
+			ok = false
+		}
+		if g.nrfRXSet && st.RX < g.nrfRX {
+			ok = false
+		}
+		if g.nrfFailSet && st.Failed < g.nrfFail {
+			ok = false
+		}
+		if ok {
 			return true
 		}
 	}

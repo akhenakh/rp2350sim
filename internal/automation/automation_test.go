@@ -594,3 +594,26 @@ func TestNRF24DSL(t *testing.T) {
 		t.Fatalf("round trip = %+v", round)
 	}
 }
+
+func TestRunnerNRF24AssertExact(t *testing.T) {
+	steps := parseStepsYAML(t, "steps:\n  - assert_nrf24: { tx: 1, failed: 0 }\n")
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	h := newFakeHost()
+	h.nrf = NRF24Status{Present: true, TX: 1, Failed: 1}
+	r := New(h, testGeometry(), steps)
+	r.Tick()
+	if r.Failed() == "" || !strings.Contains(r.Failed(), "failed=1, want 0") {
+		t.Fatalf("failed = %q", r.Failed())
+	}
+
+	h2 := newFakeHost()
+	h2.nrf = NRF24Status{Present: true, TX: 1}
+	r2 := New(h2, testGeometry(), steps)
+	r2.Tick()
+	if r2.Failed() != "" {
+		t.Fatalf("exact counts rejected: %s", r2.Failed())
+	}
+}

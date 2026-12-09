@@ -128,6 +128,9 @@ type Step struct {
 	TXCount   uint64
 	RXCount   uint64
 	FailCount uint64
+	TXSet     bool
+	RXSet     bool
+	FailSet   bool
 	TXPayload []byte
 	RXPayload []byte
 }
@@ -654,6 +657,10 @@ func (s *Step) decodeNRF24Gate(node *yaml.Node, assertion bool) error {
 	if err != nil {
 		return err
 	}
+	tx := firstField(fields, "tx", "tx_count")
+	rx := firstField(fields, "rx", "rx_count")
+	failed := firstField(fields, "failed", "max_rt", "fail_count")
+	s.TXSet, s.RXSet, s.FailSet = tx != nil, rx != nil, failed != nil
 	s.TXCount, err = fieldUint(fields, "tx", "tx_count")
 	if err != nil {
 		return err
@@ -681,7 +688,7 @@ func (s *Step) decodeNRF24Gate(node *yaml.Node, assertion bool) error {
 			return err
 		}
 	}
-	if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+	if !s.TXSet && !s.RXSet && !s.FailSet &&
 		len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
 		if assertion {
 			return fmt.Errorf("assertion needs a counter or payload")
@@ -1044,13 +1051,13 @@ func (s Step) yamlValue() any {
 		return mappingNode(kv...)
 	case KindWaitNRF24, KindAssertNRF24:
 		kv := []any{}
-		if s.TXCount > 0 {
+		if s.TXSet {
 			kv = append(kv, "tx", s.TXCount)
 		}
-		if s.RXCount > 0 {
+		if s.RXSet {
 			kv = append(kv, "rx", s.RXCount)
 		}
-		if s.FailCount > 0 {
+		if s.FailSet {
 			kv = append(kv, "failed", s.FailCount)
 		}
 		if len(s.TXPayload) > 0 {

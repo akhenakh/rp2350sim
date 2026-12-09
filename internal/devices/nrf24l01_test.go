@@ -291,3 +291,176 @@ func TestNRF24ResetRestoresDefaults(t *testing.T) {
 		t.Fatal("IRQ low after reset")
 	}
 }
+
+func nrfWritePayloadNoAck(n *NRF24, data []byte) {
+	n.Select()
+	n.Transfer(nrfCmdWTxPayloadNoAck)
+	for _, b := range data {
+		n.Transfer(b)
+	}
+	n.csRise()
+}
+
+func nrfWriteACKPayload(n *NRF24, pipe int, data []byte) {
+	n.Select()
+	n.Transfer(nrfCmdWAckPayload | byte(pipe))
+	for _, b := range data {
+		n.Transfer(b)
+	}
+	n.csRise()
+}
+
+func nrfActivateFeatures(n *NRF24, feature byte) {
+	n.Select()
+	n.Transfer(nrfCmdActivate)
+	n.Transfer(nrfActivateMagic)
+	n.csRise()
+	nrfWrite(n, nrfRegFeature, feature)
+}
+
+func TestNRF24ConfigBitLayout(t *testing.T) {
+	_, n := newTestNRF24()
+	nrfWrite(n, nrfRegConfig, 0x02)
+	if !n.powered() || n.primRX() {
+		t.Fatalf("PWR_UP=0x02 did not power up: %#02x", n.regs[nrfRegConfig])
+	}
+	nrfWrite(n, nrfRegConfig, 0x03)
+	if !n.powered() || !n.primRX() {
+		t.Fatalf("PWR_UP|PRIM_RX=0x03 did not enter RX: %#02x", n.regs[nrfRegConfig])
+	}
+}
+
+func TestNRF24TxPayloadNoAck(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureTX(c, n)
+	nrfActivateFeatures(n, nrfFeatDynACK)
+	n.SetACK(false, nil)
+	nrfWritePayloadNoAck(n, []byte{1, 2, 3})
+	n.ceEdge(true)
+	nrfRunUS(c, 3000)
+
+	if n.Counters().TX != 1 || n.Counters().Failed != 0 {
+		t.Fatalf("no-ACK packet was retried: %+v", n.Counters())
+	}
+	if got := nrfRead(n, nrfRegStatus, 1)[0]; got&nrfStatusTxDS == 0 {
+		t.Fatalf("TX_DS clear: %#02x", got)
+	}
+}
+
+func TestNRF24UnavailableNoAckCommandIsDiscarded(t *testing.T) {
+	_, n := newTestNRF24()
+	// Without ACTIVATE the command is unavailable; the following bytes must
+	// not be decoded as W_REGISTER|CONFIG.
+	n.Select()
+	n.Transfer(nrfCmdWTxPayloadNoAck)
+	n.Transfer(nrfCmdWRegister | nrfRegConfig)
+	n.Transfer(0x03)
+	n.csRise()
+	if got := nrfRead(n, nrfRegConfig, 1)[0]; got != 0x08 {
+		t.Fatalf("discarded payload changed CONFIG: %#02x", got)
+	}
+	if len(n.txFIFO) != 0 {
+		t.Fatalf("discarded payload queued: %d", len(n.txFIFO))
+	}
+}
+
+func TestNRF24ReuseTxPl(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureTX(c, n)
+	nrfWritePayload(n, []byte{1, 2, 3})
+	n.Select()
+	n.Transfer(nrfCmdReuseTxPl)
+	n.csRise()
+	n.ceEdge(true)
+	nrfRunUS(c, 500)
+	n.ceEdge(false)
+
+	if n.Counters().TX == 0 {
+		t.Fatalf("reuse transmit lost: %+v", n.Counters())
+	}
+	if len(n.txFIFO) != 1 {
+		t.Fatalf("REUSE_TX_PL popped the payload: %d", len(n.txFIFO))
+	}
+	if got := nrfRead(n, nrfRegFIFOStatus, 1)[0]; got&nrfFifoTxReuse == 0 {
+		t.Fatalf("TX_REUSE cleared by CE low: %#02x", got)
+	}
+	// A new payload write ends reuse and queues a second packet.
+	nrfWritePayload(n, []byte{4, 5, 6})
+	if got := nrfRead(n, nrfRegFIFOStatus, 1)[0]; got&nrfFifoTxReuse != 0 {
+		t.Fatalf("TX_REUSE survived W_TX_PAYLOAD: %#02x", got)
+	}
+}
+
+func TestNRF24CEWhileTxInFlight(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureTX(c, n)
+	n.SetACKDelay(uint64(150_000)) // 1 ms ACK latency
+	nrfWritePayload(n, []byte{1, 2, 3})
+	n.ceEdge(true)
+	nrfRunUS(c, 500)
+	n.ceEdge(false)
+	n.ceEdge(true) // must not cancel the in-flight transfer
+	nrfRunUS(c, 5000)
+
+	if n.Counters().TX != 1 || n.Counters().Failed != 0 {
+		t.Fatalf("CE edge cancelled TX: %+v", n.Counters())
+	}
+}
+
+func TestNRF24PowerUpWhileCEHigh(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfWrite(n, nrfRegSetupAW, 0x03)
+	nrfWrite(n, nrfRegENAA, 0x01)
+	nrfWrite(n, nrfRegENRXADDR, 0x01)
+	nrfWrite(n, nrfRegRXPW0, 8)
+	n.ceEdge(true)
+	nrfWrite(n, nrfRegConfig, nrfCfgPwrUp|nrfCfgPrimRX|nrfCfgEnCRC)
+	nrfRunUS(c, 2000)
+	if !n.Inject(0, []byte{1, 2, 3}) {
+		t.Fatalf("power-up with CE high did not enter RX: %+v", n.Counters())
+	}
+}
+
+func TestNRF24PayloadWrittenWhileCEHigh(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureTX(c, n)
+	n.ceEdge(true)
+	nrfRunUS(c, 2000)
+	nrfWritePayload(n, []byte{1, 2, 3})
+	nrfRunUS(c, 3000)
+	if n.Counters().TX != 1 {
+		t.Fatalf("payload written with CE high was not transmitted: %+v", n.Counters())
+	}
+}
+
+func TestNRF24ReceiverACKPayloadIsConsumed(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfConfigureRX(c, n)
+	nrfActivateFeatures(n, nrfFeatAckPay)
+	nrfWriteACKPayload(n, 0, []byte{0xAA, 0xBB})
+	n.Inject(0, []byte{1, 2, 3})
+	cnt := n.Counters()
+	if cnt.ACKSent != 1 || !bytes.Equal(cnt.LastACK, []byte{0xAA, 0xBB}) {
+		t.Fatalf("ACK payload not sent: %+v", cnt)
+	}
+	if cnt.RX != 1 {
+		t.Fatalf("RX packet lost: %+v", cnt)
+	}
+	if len(n.ackTX[0]) != 0 {
+		t.Fatalf("ACK payload queue not consumed: %d", len(n.ackTX[0]))
+	}
+}
+
+func TestNRF24DriverConfigReceive(t *testing.T) {
+	c, n := newTestNRF24()
+	nrfWrite(n, nrfRegSetupAW, 0x03)
+	nrfWrite(n, nrfRegENAA, 0x01)
+	nrfWrite(n, nrfRegENRXADDR, 0x01)
+	nrfWrite(n, nrfRegRXPW0, 8)
+	nrfWrite(n, nrfRegConfig, 0x0F) // EN_CRC|CRCO|PWR_UP|PRIM_RX
+	n.ceEdge(true)
+	nrfRunUS(c, 2000)
+	if !n.Inject(0, []byte{1, 2, 3}) {
+		t.Fatalf("inject dropped: mode=%s config=%#02x ce=%v rxActive=%d", n.modeString(), n.regs[nrfRegConfig], n.ceLevel, n.rxActive)
+	}
+}

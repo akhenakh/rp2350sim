@@ -195,14 +195,14 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 				return nil, fmt.Errorf("step %d: nrf24 payload must be at most 32 bytes", i+1)
 			}
 		case KindWaitNRF24:
-			if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 {
+			if !s.TXSet && !s.RXSet && !s.FailSet {
 				return nil, fmt.Errorf("step %d: wait_nrf24 needs a counter", i+1)
 			}
 			if s.Timeout < 0 {
 				return nil, fmt.Errorf("step %d: wait_nrf24 timeout must not be negative", i+1)
 			}
 		case KindAssertNRF24:
-			if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+			if !s.TXSet && !s.RXSet && !s.FailSet &&
 				len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
 				return nil, fmt.Errorf("step %d: assert_nrf24 needs a counter or payload", i+1)
 			}

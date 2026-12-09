@@ -53,7 +53,7 @@ Startup flags:
 | `--new-board` | open the board editor with a new template at startup |
 | `--edit-board ID` | open the board editor for an existing writable board |
 | `--version` | print the version and exit |
-| `--tab NAME` | initial tab: `board`, `lcd`, `dvi`, `eth`/`wifi`, `ws`, `sensors`, `scope`, `logic`, `gps`, `can`, `audio`, `midi`, `hid`, `ble`, `otp`, `bus`, `plugins`, `uart`, `debug`, `profile`, `trace`, `bootsel`, `console` |
+| `--tab NAME` | initial tab: `board`, `lcd`, `dvi`, `eth`/`wifi`, `ws`, `sensors`, `scope`, `logic`, `gps`, `can`, `nrf24`, `audio`, `midi`, `hid`, `ble`, `otp`, `bus`, `plugins`, `uart`, `debug`, `profile`, `trace`, `bootsel`, `console` |
 | `--otp PATH` | seed OTP rows from a JSON file, overriding the board's `otp.file` |
 | `--width`, `--height` | window size in points |
 | `--run SECONDS` | advance virtual time at startup; a live window keeps running, `--png` snapshots stay frozen |
@@ -663,6 +663,20 @@ outside the I2C/SPI target registry. It lists the board's built-in presets
 attached directly to the emulated controller, so firmware sees a real BME280,
 SSD1306, MPU6050 or W25Q16 without an external script.
 
+For TCP bridges, select a listening bridge and **Connect terminal** to act as
+the device: the panel shows the Bus Pirate request tokens and sends the
+`ACK`/`NAK`/hex responses you type. Responses are queued, so you can arm a
+three-byte SPI read before the firmware asks for it. Each bridge keeps its own
+terminal; the I2C and SPI devices can both be connected.
+
+![Bus tab](images/bus.png)
+
+`task ui:bus` opens the `pico2-bus` board on this tab, paused. For the bundled
+`busmaster`, connect I2C **and** SPI, queue `ACK ACK 0x12 0x34` and
+`0xEF 0x40 0x18`, then press **Run**. The UI bridge deadline is 500 ms; a
+missing answer returns NAK/`0xff` and the machine keeps running. Use **Reset
+firmware** to restart after queueing when the firmware already ran.
+
 ### Plugins
 
 The **Plugins** tab lists every scripted device model (`i2c_plugins`,
@@ -686,20 +700,6 @@ it; the tab appears when the board configures a UART plugin or a logic-analyzer
 UART, or once any UART byte has moved.
 
 ![UART byte log](images/uart.png)
-
-For TCP bridges, select a listening bridge and **Connect terminal** to act as
-the device: the panel shows the Bus Pirate request tokens and sends the
-`ACK`/`NAK`/hex responses you type. Responses are queued, so you can arm a
-three-byte SPI read before the firmware asks for it. Each bridge keeps its own
-terminal; the I2C and SPI devices can both be connected.
-
-![Bus tab](images/bus.png)
-
-`task ui:bus` opens the `pico2-bus` board on this tab, paused. For the bundled
-`busmaster`, connect I2C **and** SPI, queue `ACK ACK 0x12 0x34` and
-`0xEF 0x40 0x18`, then press **Run**. The UI bridge deadline is 500 ms; a
-missing answer returns NAK/`0xff` and the machine keeps running. Use **Reset
-firmware** to restart after queueing when the firmware already ran.
 
 Connect-mode bridges have no terminal: their external server is the device,
 exactly like the CLI `=host:port` form. See

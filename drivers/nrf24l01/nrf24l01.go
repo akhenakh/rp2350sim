@@ -79,10 +79,10 @@ const (
 	CONFIG_MASK_RX_DR  uint8 = 0x40
 	CONFIG_MASK_TX_DS  uint8 = 0x20
 	CONFIG_MASK_MAX_RT uint8 = 0x10
-	CONFIG_EN_CRC      uint8 = 0x10
-	CONFIG_CRCO        uint8 = 0x08
-	CONFIG_PWR_UP      uint8 = 0x04
-	CONFIG_PRIM_RX     uint8 = 0x02
+	CONFIG_EN_CRC      uint8 = 0x08
+	CONFIG_CRCO        uint8 = 0x04
+	CONFIG_PWR_UP      uint8 = 0x02
+	CONFIG_PRIM_RX     uint8 = 0x01
 )
 
 // FIFO_STATUS bits.
@@ -271,7 +271,7 @@ func (d *Device) SetSender(sender bool) error {
 	if err := d.WriteMultiRegister(RX_ADDR_P0, d.peerAddressesFor(sender)); err != nil {
 		return err
 	}
-	config := CONFIG_PWR_UP | CONFIG_CRCO
+	config := CONFIG_EN_CRC | CONFIG_CRCO | CONFIG_PWR_UP
 	if !sender {
 		config |= CONFIG_PRIM_RX
 	}

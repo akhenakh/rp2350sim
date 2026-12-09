@@ -212,6 +212,9 @@ func decodeDSLNRF24(s *Step, arg string) error {
 
 func decodeDSLNRF24Gate(s *Step, opts map[string]string, assertion bool) error {
 	var err error
+	_, s.TXSet = opts["tx"]
+	_, s.RXSet = opts["rx"]
+	_, s.FailSet = opts["failed"]
 	if s.TXCount, err = parseUintOption(opts, "tx"); err != nil {
 		return err
 	}
@@ -236,7 +239,7 @@ func decodeDSLNRF24Gate(s *Step, opts map[string]string, assertion bool) error {
 			return err
 		}
 	}
-	if s.TXCount == 0 && s.RXCount == 0 && s.FailCount == 0 &&
+	if !s.TXSet && !s.RXSet && !s.FailSet &&
 		len(s.TXPayload) == 0 && len(s.RXPayload) == 0 {
 		if assertion {
 			return fmt.Errorf("assertion needs a counter or payload")
@@ -613,13 +616,13 @@ func FormatDSL(s Step) string {
 			verb = "assert-nrf24:"
 		}
 		var parts []string
-		if s.TXCount > 0 {
+		if s.TXSet {
 			parts = append(parts, fmt.Sprintf("tx=%d", s.TXCount))
 		}
-		if s.RXCount > 0 {
+		if s.RXSet {
 			parts = append(parts, fmt.Sprintf("rx=%d", s.RXCount))
 		}
-		if s.FailCount > 0 {
+		if s.FailSet {
 			parts = append(parts, fmt.Sprintf("failed=%d", s.FailCount))
 		}
 		if len(s.TXPayload) > 0 {

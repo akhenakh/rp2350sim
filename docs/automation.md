@@ -97,8 +97,8 @@ order; a duration step delays the next one.
 | `assert_pixel` | `{x, y, color, tolerance}` | fail unless the pixel matches |
 | `assert_pin` | `{pin, level}` | fail unless a GPIO is `high` or `low` |
 | `nrf24` | `{op: rx, pipe, data}` or `{op: ack, enabled, data}` | inject a radio packet, or set the peer's ACK/payload |
-| `wait_nrf24` | `{tx, rx, failed, timeout}` | wait for radio counters to reach the given values |
-| `assert_nrf24` | `{tx, rx, failed, tx_payload, rx_payload}` | fail unless the counters and/or last payloads match |
+| `wait_nrf24` | `{tx, rx, failed, timeout}` | wait until the given counters reach **at least** the supplied values |
+| `assert_nrf24` | `{tx, rx, failed, tx_payload, rx_payload}` | fail unless the supplied counters **equal** the values and/or the last payloads match |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is `click`, `double`, `long`, `up`, `down`, `left` or `right`. Plain
@@ -113,12 +113,15 @@ the UI's per-click stepping; four steps make one detent.
 
 `nrf24` drives the board's scripted radio peer. `op: rx` puts a packet on the
 air on `pipe` 0-5 (up to 32 bytes); the receiver must already be in RX mode or
-the packet is lost, exactly like real RF. `op: ack` sets whether the peer
+the packet is lost, exactly like real RF. A firmware that has just raised CE
+needs the 130 us PLL settle, so a 1-5 ms `wait` after the "listening" line
+keeps the scenario deterministic. `op: ack` sets whether the peer
 acknowledges the next transmission; `data` attaches an ACK payload (needs the
 firmware's `EN_ACK_PAY`/`DPL` bits).
 
 ```yaml
 - wait_console: { text: "nrf24: listening", timeout: 2s }
+- wait: 5ms                 # let the 130 us RX settle complete
 - nrf24: { op: rx, pipe: 0, data: "04 de ad be ef 00 00 00" }
 - wait_console: "nrf24: tx ok"
 - nrf24: { op: ack, enabled: false }
@@ -127,9 +130,10 @@ firmware's `EN_ACK_PAY`/`DPL` bits).
 ```
 
 `tx` counts completed transmissions (`TX_DS`), `failed` counts `MAX_RT`
-exhaustions and `rx` counts packets accepted into the RX FIFO. Payload fields
-use the same hex spelling. A board without an `nrf24` block fails the step with
-"board has no nRF24 radio".
+exhaustions and `rx` counts packets accepted into the RX FIFO. In `wait_nrf24`
+the supplied counters are minimums; in `assert_nrf24` they are exact, so
+`failed: 0` is a real assertion. Payload fields use the same hex spelling. A
+board without an `nrf24` block fails the step with "board has no nRF24 radio".
 
 ### Inline actions
 

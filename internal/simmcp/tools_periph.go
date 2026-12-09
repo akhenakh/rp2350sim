@@ -123,6 +123,9 @@ func (c *Controller) peripheralControl(ctx context.Context, req mcp.CallToolRequ
 		if err != nil || len(data) == 0 {
 			return failf("nrf24_hex is required: %v", err), nil
 		}
+		if len(data) > 32 {
+			return failf("nrf24_hex must be at most 32 bytes"), nil
+		}
 		pipe := req.GetInt("nrf24_pipe", 0)
 		if pipe < 0 || pipe > 5 {
 			return failf("nrf24_pipe must be 0..5"), nil
@@ -135,6 +138,9 @@ func (c *Controller) peripheralControl(ctx context.Context, req mcp.CallToolRequ
 		data, err := decodeHex(req.GetString("nrf24_hex", ""))
 		if err != nil {
 			return failf("nrf24_hex: %v", err), nil
+		}
+		if len(data) > 32 {
+			return failf("nrf24_hex must be at most 32 bytes"), nil
 		}
 		enabled := req.GetBool("nrf24_ack", true)
 		if !c.Mach.NRF24ACK(enabled, data) {
