@@ -1187,11 +1187,16 @@ func (c *Chip) advancePIO(cycles uint64) {
 // cycles; PWM pulses are excluded by the bound so pin levels sampled
 // here stay exact).
 func (c *Chip) advanceBurst(cycles uint64) {
+	// Hoisted: neither can become busy during the burst (PWM enables
+	// and DMA starts need CPU/DMA-chain writes, and chains need an
+	// active channel to complete — dma.tick below handles those).
+	pwmBusy := c.pwm != nil && c.pwm.busy()
+	dmaBusy := c.dma != nil && c.dma.busy()
 	for range cycles {
-		if c.pwm != nil && c.pwm.busy() {
+		if pwmBusy {
 			c.pwm.tick()
 		}
-		if c.dma != nil && c.dma.busy() {
+		if dmaBusy {
 			c.dma.tick()
 		}
 		raw := c.pioInputLevels()

@@ -175,12 +175,13 @@ type pioSM struct {
 	// skipping cycles is exact. Cleared by every config write that could
 	// change the decode (see the write handlers), restart, reset and
 	// snapshot restore; forced-instruction stalls never park.
-	parked    bool
-	parkTick  uint64 // block tick count at park (see pioBlock.tickCount)
-	wakeCycle uint64
-	wakeKind  uint8
-	wakeBlock *pioBlock
-	wakeGen   uint64
+	parked     bool
+	parkTick   uint64 // block tick count at park (see pioBlock.tickCount)
+	wakeCycle  uint64
+	wakeKind   uint8
+	wakeBlock  *pioBlock
+	wakeGen    uint64
+	wakeGenPtr *uint64 // &counter for wakeKind (nil = time-only wake)
 	// parkBudget is the visit count at which the time wake fires
 	// (wakeCycle minus the park cycle), mirroring the cycle wake for
 	// callers that tick at a frozen chip.Cycles.
@@ -2148,20 +2149,22 @@ func (s *pioSM) parkKind() (uint8, *pioBlock) {
 	return wakeNone, nil
 }
 
-func (s *pioSM) genNow(kind uint8, blk *pioBlock) uint64 {
+// genPtr returns the generation counter a wake kind waits on, or nil
+// for time-only wakes.
+func (s *pioSM) genPtr(kind uint8, blk *pioBlock) *uint64 {
 	switch kind {
 	case wakeIRQ:
 		if blk != nil {
-			return blk.irqGen
+			return &blk.irqGen
 		}
 	case wakeInput:
-		return s.p.inputGen
+		return &s.p.inputGen
 	case wakeTX:
-		return s.p.txGen
+		return &s.p.txGen
 	case wakeRX:
-		return s.p.rxGen
+		return &s.p.rxGen
 	}
-	return 0
+	return nil
 }
 
 // parkSM parks the SM until wakeCycle or until the generation it waits
@@ -2174,15 +2177,21 @@ func (s *pioSM) parkSM(now, wakeCycle uint64) {
 	s.parkTick = s.p.tickCount
 	s.wakeCycle = wakeCycle
 	s.wakeKind, s.wakeBlock = s.parkKind()
-	s.wakeGen = s.genNow(s.wakeKind, s.wakeBlock)
+	s.wakeGenPtr = s.genPtr(s.wakeKind, s.wakeBlock)
+	if s.wakeGenPtr != nil {
+		s.wakeGen = *s.wakeGenPtr
+	}
 	s.parkBudget = wakeCycle - now
 }
 
-// wakeDue reports whether a parked SM must be re-evaluated on this visit:
-// chip cycle reached, visit budget spent, or waited-on generation changed.
+// wakeDue reports whether a parked SM must be re-evaluated on this visit.
+// The generation check comes first: event parks have wakeCycle=^0 and a
+// huge visit budget, so time checks would always lose there.
 func (s *pioSM) wakeDue(now uint64) bool {
-	return now >= s.wakeCycle || s.p.tickCount-s.parkTick >= s.parkBudget ||
-		s.genNow(s.wakeKind, s.wakeBlock) != s.wakeGen
+	if s.wakeGenPtr != nil && *s.wakeGenPtr != s.wakeGen {
+		return true
+	}
+	return now >= s.wakeCycle || s.p.tickCount-s.parkTick >= s.parkBudget
 }
 
 // wakeSM unparks the SM at a tick visit, advancing its divider
