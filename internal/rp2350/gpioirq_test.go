@@ -125,6 +125,58 @@ func TestGPIOInterruptSIOOutputEdge(t *testing.T) {
 	}
 }
 
+// A flip on a pin with no INTE/INTF bit must still latch INTR (firmware may
+// read or later enable it) but must not pay for — or trigger — the IRQ scan.
+func TestGPIOIRQUnenabledPinFlipLatchesWithoutAsserting(t *testing.T) {
+	c := New()
+	const ctrlBase = 0x40028000
+	const pads = 0x40038000
+	const proc0Inte = 0x40028248
+	const proc0Intf = 0x40028260
+	const intr0 = 0x40028230
+
+	watched, other := 2, 3
+	for _, pin := range []int{watched, other} {
+		c.Write32(pads+4+4*uint32(pin), 1<<6) // IE on, ISO off
+		c.Write32(ctrlBase+uint32(pin)*8+4, 5)
+	}
+	edgeHigh := func(pin int) uint32 { return 1 << (uint(pin%8)*4 + 3) }
+	c.Write32(proc0Inte, edgeHigh(watched))
+	if c.io.irqPinMask&(1<<watched) == 0 || c.io.irqPinMask&(1<<other) != 0 {
+		t.Fatalf("irqPinMask = %#x, want only pin %d", c.io.irqPinMask, watched)
+	}
+
+	c.Pins.SetExternal(other, true)
+	if got := c.Read32(intr0); got&edgeHigh(other) == 0 {
+		t.Fatalf("INTR0 = %#x, want latched edge for unenabled pin %d", got, other)
+	}
+	if c.ppb[0].pending[0]&(1<<gpioIRQ) != 0 {
+		t.Fatal("unenabled pin flip asserted the GPIO IRQ")
+	}
+
+	c.Pins.SetExternal(watched, true)
+	if c.ppb[0].pending[0]&(1<<gpioIRQ) == 0 {
+		t.Fatal("enabled pin flip did not assert the GPIO IRQ")
+	}
+	c.Write32(intr0, edgeHigh(watched))
+	if c.ppb[0].pending[0]&(1<<gpioIRQ) != 0 {
+		t.Fatal("IRQ stayed pending after W1C with the other pin still high")
+	}
+
+	// A forced (INTF) bit also joins the pin mask and asserts on write.
+	c.Write32(proc0Intf, edgeHigh(other))
+	if c.io.irqPinMask&(1<<other) == 0 {
+		t.Fatalf("irqPinMask = %#x, want forced pin %d included", c.io.irqPinMask, other)
+	}
+	if c.ppb[0].pending[0]&(1<<gpioIRQ) == 0 {
+		t.Fatal("forced bit did not assert the GPIO IRQ")
+	}
+	c.Write32(proc0Intf, 0)
+	if c.ppb[0].pending[0]&(1<<gpioIRQ) != 0 {
+		t.Fatal("IRQ stayed pending after clearing INTF")
+	}
+}
+
 func TestGPIOInterruptIntrAliases(t *testing.T) {
 	c := New()
 	const pin = 7

@@ -122,7 +122,7 @@ func (io *ioBank) pinChanged(c *Chip, pin int, level bool) {
 		in = true
 	}
 	io.syncPinValue(pin, in)
-	if io.irqEnabled {
+	if io.irqDirty || (io.irqEnabled && io.irqPinMask&bit != 0) {
 		io.updateIRQ(c)
 	}
 }
@@ -226,18 +226,23 @@ func (io *ioBank) updateIRQ(c *Chip) {
 	}
 }
 
-// scanEnabled reports whether either processor has an enable or force bit.
+// scanEnabled reports whether either processor has an enable or force bit,
+// and rebuilds irqPinMask (the pins those bits belong to) for pinChanged's
+// hot-path gate. Rebuilt on reset/restore via updateIRQ's irqDirty path.
 func (io *ioBank) scanEnabled() bool {
+	io.irqPinMask = 0
 	for dest := range 2 {
 		base := gpioDestBases[dest]
 		for w := range gpioIRQWords {
-			if io.bank0.regs[base[0]/4+uint32(w)] != 0 ||
-				io.bank0.regs[base[1]/4+uint32(w)] != 0 {
-				return true
+			v := io.bank0.regs[base[0]/4+uint32(w)] | io.bank0.regs[base[1]/4+uint32(w)]
+			for i := range 8 {
+				if v&(0xF<<(uint(i)*4)) != 0 {
+					io.irqPinMask |= 1 << uint(w*8+i)
+				}
 			}
 		}
 	}
-	return false
+	return io.irqPinMask != 0
 }
 
 // afterReset seeds the edge detector from the post-reset pin levels.

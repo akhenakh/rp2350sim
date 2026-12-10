@@ -421,8 +421,13 @@ type ioBank struct {
 	// irqEnabled caches whether any processor INTE/INTF can assert; irqDirty
 	// marks a register write that must re-evaluate it. intrWatched starts edge
 	// tracking when firmware first reads or enables the GPIO IRQ registers.
-	irqEnabled  bool
-	irqDirty    bool
+	irqEnabled bool
+	irqDirty   bool
+	// irqPinMask is the set of pins with any INTE/INTF bit on either
+	// processor, rebuilt by scanEnabled when irqDirty. pinChanged only
+	// re-evaluates the IRQ line for flips on these pins: a flip elsewhere
+	// still updates the INTR latches but cannot change INTS.
+	irqPinMask  uint64
 	intrWatched bool
 }
 
