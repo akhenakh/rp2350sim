@@ -65,6 +65,11 @@ func (d *dmaBlock) restore(s DMAState) {
 	d.chainPending = s.ChainPending
 	d.abort = s.Abort
 	d.dreqCount = s.DreqCount
+	// The runnable gate is rebuilt, not serialized: every channel starts
+	// runnable and re-parks on its first deasserted PIO DREQ.
+	d.runnable = ^uint16(0)
+	d.pioTXWait = [3][4]uint16{}
+	d.pioRXWait = [3][4]uint16{}
 	for i := range d.ch {
 		c := s.Channels[i]
 		d.ch[i] = dmaChannel{

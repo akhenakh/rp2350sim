@@ -27,6 +27,16 @@ type dmaBlock struct {
 	// still evaluated from peripheral state, so the counter only serves the
 	// pulse-paced sources (PWM wrap).
 	dreqCount [16]uint8
+	// runnable gates tick(): a channel whose PIO FIFO DREQ is deasserted
+	// is removed here and recorded in pioTXWait/pioRXWait until a
+	// popTx/pushRx (or a FIFO-join change) on that SM re-arms it, instead
+	// of polling dreq() every cycle. Non-PIO DREQ sources keep polling
+	// through runnable. Rebuilt conservatively (all runnable) on reset
+	// and snapshot restore, so a stale waiter can only cause one
+	// rechecked tick, never a lost wakeup.
+	runnable  uint16
+	pioTXWait [3][4]uint16
+	pioRXWait [3][4]uint16
 }
 
 type dmaChannel struct {
@@ -306,6 +316,9 @@ func (d *dmaBlock) reset() {
 	d.chainPending = 0
 	d.abort = 0
 	clear(d.dreqCount[:])
+	d.runnable = ^uint16(0)
+	d.pioTXWait = [3][4]uint16{}
+	d.pioRXWait = [3][4]uint16{}
 	d.syncIRQ()
 }
 
@@ -328,6 +341,9 @@ func (d *dmaBlock) setCtrl(ch int, v uint32) {
 	}
 	chp := &d.ch[ch]
 	chp.ctrl = v &^ dmaCtrlBusy
+	// The TREQ may have changed: re-arm the gate (a stale waiter entry
+	// can only cause one rechecked tick).
+	d.runnable |= 1 << uint(ch)
 	if chp.active {
 		chp.ctrl |= dmaCtrlBusy
 	}
@@ -357,6 +373,7 @@ func (d *dmaBlock) start(ch int) {
 	chp.active = true
 	chp.ctrl |= dmaCtrlEN | dmaCtrlBusy
 	d.active |= 1 << uint(ch)
+	d.runnable |= 1 << uint(ch)
 	d.block.regs[base/4+2] = chp.count
 	d.block.regs[base/4+3] = chp.ctrl
 	if chp.count == 0 {
@@ -388,13 +405,58 @@ func (d *dmaBlock) busy() bool {
 	return d.active != 0 || d.abort != 0
 }
 
+// blockOnPIO parks a channel whose PIO FIFO DREQ is deasserted: tick's
+// mask drops it until popTx/pushRx on that SM (or a FIFO-join change)
+// re-arms it. Non-PIO DREQs keep polling.
+func (d *dmaBlock) blockOnPIO(ch int) {
+	treq := int((d.ch[ch].ctrl >> 17) & 0x3F)
+	if treq >= 24 || d.chip.pio[treq/8] == nil {
+		return
+	}
+	d.runnable &^= 1 << uint(ch)
+	if treq&7 < 4 {
+		d.pioTXWait[treq/8][(treq&7)&3] |= 1 << uint(ch)
+	} else {
+		d.pioRXWait[treq/8][(treq&7)&3] |= 1 << uint(ch)
+	}
+}
+
+// wakePIOTX re-arms channels parked on a TX FIFO popTx.
+func (d *dmaBlock) wakePIOTX(block, sm int) {
+	if d == nil {
+		return
+	}
+	if w := d.pioTXWait[block][sm]; w != 0 {
+		d.runnable |= w
+		d.pioTXWait[block][sm] = 0
+	}
+}
+
+// wakePIORX re-arms channels parked on an RX FIFO pushRx.
+func (d *dmaBlock) wakePIORX(block, sm int) {
+	if d == nil {
+		return
+	}
+	if w := d.pioRXWait[block][sm]; w != 0 {
+		d.runnable |= w
+		d.pioRXWait[block][sm] = 0
+	}
+}
+
+// wakePIOSM re-arms both directions for an SM whose FIFO capacities may
+// have changed (FIFO-join write): space may now exist without a pop/push.
+func (d *dmaBlock) wakePIOSM(block, sm int) {
+	d.wakePIOTX(block, sm)
+	d.wakePIORX(block, sm)
+}
+
 // tick services one enabled channel in round-robin order.
 func (d *dmaBlock) tick() {
 	if d.abort != 0 {
 		d.abort = 0
 		d.block.regs[0x464/4] = 0
 	}
-	mask := d.active & d.enabled
+	mask := d.active & d.enabled & d.runnable
 	if mask == 0 {
 		return
 	}
@@ -408,6 +470,7 @@ func (d *dmaBlock) tick() {
 		ch := bits.TrailingZeros16(b)
 		d.next = uint8((ch + 1) & 15)
 		if !d.dreq(ch) {
+			d.blockOnPIO(ch)
 			continue
 		}
 		d.step(ch, &d.ch[ch])
@@ -419,6 +482,7 @@ func (d *dmaBlock) tick() {
 		ch := bits.TrailingZeros16(b)
 		d.next = uint8((ch + 1) & 15)
 		if !d.dreq(ch) {
+			d.blockOnPIO(ch)
 			continue
 		}
 		d.step(ch, &d.ch[ch])

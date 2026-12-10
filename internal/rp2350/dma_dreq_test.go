@@ -36,6 +36,67 @@ func TestDMAPIOTXPacing(t *testing.T) {
 	}
 }
 
+// TestDMAPIOGating: a channel blocked on a full TX FIFO is parked out of
+// tick's mask until popTx re-arms it (instead of polling dreq per cycle).
+func TestDMAPIOGating(t *testing.T) {
+	c := New()
+	c.CPU0.Parked = true
+	c.CPU1.Parked = true
+	p := c.pio[0]
+	for i := range 4 {
+		p.sm[0].pushTx(uint32(i))
+	}
+	c.Write32(SRAMBase, 0x11223344)
+	dmaConfigure(c, 0, SRAMBase, pioBase0+0x10, 8,
+		dmaCtrlINCRRead|2<<2|0<<17) // word, DREQ_PIO0_TX0
+	c.Write32(dmaBase+0x450, 1)
+
+	c.dma.tick() // observes the full FIFO and parks the channel
+	if c.dma.runnable&1 != 0 {
+		t.Fatal("channel not parked after deasserted DREQ")
+	}
+	if c.dma.pioTXWait[0][0]&1 == 0 {
+		t.Fatal("channel not registered as TX waiter")
+	}
+	c.dma.tick()
+	if c.dma.ch[0].count != 8 {
+		t.Fatalf("count = %d, want 8 while parked", c.dma.ch[0].count)
+	}
+
+	p.sm[0].popTx() // frees a slot and re-arms the channel
+	if c.dma.runnable&1 == 0 {
+		t.Fatal("popTx did not re-arm the channel")
+	}
+	c.dma.tick()
+	if c.dma.ch[0].count != 7 {
+		t.Fatalf("count = %d, want 7 after wakeup transfer", c.dma.ch[0].count)
+	}
+	if got := p.sm[0].tx[3]; got != 0x11223344 {
+		t.Fatalf("queued %#x, want 0x11223344", got)
+	}
+
+	// RX direction parks and wakes symmetrically.
+	c2 := New()
+	c2.CPU0.Parked = true
+	c2.CPU1.Parked = true
+	dst := uint32(SRAMBase + 0x100)
+	dmaConfigure(c2, 0, pioBase0+0x20, dst, 4,
+		dmaCtrlINCRWrit|2<<2|4<<17) // word, DREQ_PIO0_RX0
+	c2.Write32(dmaBase+0x450, 1)
+	c2.dma.tick()
+	if c2.dma.runnable&1 != 0 || c2.dma.pioRXWait[0][0]&1 == 0 {
+		t.Fatal("RX channel not parked/registered")
+	}
+	c2.pio[0].sm[0].pushRx(0x55667788)
+	if c2.dma.runnable&1 == 0 {
+		t.Fatal("pushRx did not re-arm the channel")
+	}
+	c2.dma.tick()
+	if c2.dma.ch[0].count != 3 {
+		t.Fatalf("RX count = %d, want 3 after wakeup", c2.dma.ch[0].count)
+	}
+}
+
 // TestDMAPIORXPacing: a DMA read from a PIO RX FIFO waits for a word.
 func TestDMAPIORXPacing(t *testing.T) {
 	c := New()

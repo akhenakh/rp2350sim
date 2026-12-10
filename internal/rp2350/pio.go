@@ -451,6 +451,11 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 						slog.Int("block", p.id), slog.Int("sm", int(i)))
 				}
 				p.updateIRQ()
+				// Capacities just changed (and the FIFOs flushed): a
+				// channel parked on this SM may now have space.
+				if dma := p.chip.dma; dma != nil {
+					dma.wakePIOSM(p.id, int(i))
+				}
 			}
 		case 0x0C: // ADDR is read-only
 			return
@@ -745,6 +750,9 @@ func (s *pioSM) popTx() (uint32, bool) {
 	copy(s.tx[:], s.tx[1:s.txN])
 	s.txN--
 	s.p.updateIRQ()
+	if dma := s.p.chip.dma; dma != nil {
+		dma.wakePIOTX(s.p.id, s.idx)
+	}
 	return v, true
 }
 
@@ -756,6 +764,9 @@ func (s *pioSM) pushRx(v uint32) {
 	s.rx[s.rxN] = v
 	s.rxN++
 	s.p.updateIRQ()
+	if dma := s.p.chip.dma; dma != nil {
+		dma.wakePIORX(s.p.id, s.idx)
+	}
 }
 
 func (s *pioSM) popRx() uint32 {
