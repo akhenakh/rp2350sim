@@ -69,6 +69,10 @@ type pioBlock struct {
 	// including bursts that tick at a frozen chip.Cycles. Parking
 	// elapsed is measured in ticks, never chip cycles.
 	tickCount uint64
+	// fuseGen bumps on any config/instruction write that could change
+	// a fused template match (EXECCTRL/SHIFTCTRL/PINCTRL/INSTR_MEM),
+	// reset and snapshot restore. Fused state caches key on it.
+	fuseGen uint64
 	// wakeGen bumps at every generation-counter site above (including
 	// neighbours' IRQ generations, for cross-block waits), so one
 	// compare detects any state a parked SM waits on changing.
@@ -233,6 +237,10 @@ type pioSM struct {
 	sideDirs   bool
 	sideValMsk uint32
 	delayMask  int
+
+	// hsSched caches the extracted hsync line schedule (fused scanline
+	// spike; nil until built, rebuilt on fuseGen/Y change).
+	hsSched *hsyncSched
 }
 
 const (
@@ -279,7 +287,7 @@ const (
 func pioFuncSel(id int) uint8 { return uint8(6 + id) }
 
 func newPIO(c *Chip, base uint32, id int) *pioBlock {
-	p := &pioBlock{chip: c, block: newRegBlock(base, 0x1000), id: id}
+	p := &pioBlock{chip: c, block: newRegBlock(base, 0x1000), id: id, fuseGen: 1}
 	p.block.resetFn = func(c *Chip) { p.reset() }
 	p.block.clearFn = func(c *Chip, off, v uint32) {
 		switch off {
@@ -335,6 +343,7 @@ func (p *pioBlock) reset() {
 	p.irqGen, p.inputGen, p.txGen, p.rxGen = 0, 0, 0, 0
 	p.wakeGen = 0
 	p.tickCount = 0
+	p.fuseGen++
 	p.parkedMask = 0
 	p.parkStampValid = false
 	p.parkNextWake = 0
@@ -492,6 +501,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off >= 0x048 && off < 0x048+32*4:
 		p.mem[(off-0x048)/4] = uint16(v)
+		p.fuseGen++
 		// A stalled SM may resume on the rewritten instruction.
 		for i := range p.sm {
 			p.sm[i].clearPark()
@@ -541,6 +551,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			s.execctrl = v &^ (uint32(1) << 31)
 			s.stallFastValid = false
 			s.clearPark()
+			p.fuseGen++
 			s.refreshSideCache()
 			if oldSticky && s.execctrl&(1<<17) == 0 {
 				s.clearSticky()
@@ -550,6 +561,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			s.shiftctrl = normalizePIOFIFOJoin(v)
 			s.stallFastValid = false
 			s.clearPark()
+			p.fuseGen++
 			if pioTrace {
 				p.chip.Logger.Debug("pio shiftctrl",
 					slog.Uint64("cycle", p.chip.Cycles),
@@ -578,6 +590,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			s.pinctrl = v
 			s.stallFastValid = false
 			s.clearPark()
+			p.fuseGen++
 			s.refreshSideCache()
 		}
 	}
@@ -1307,6 +1320,124 @@ func (s *pioSM) instructionDelay(instr uint16) int {
 	return int(instr>>8) & s.delayMask
 }
 
+// fusedPulse is one pulse of a fused line schedule: the side-set value
+// driven at that pulse and an IRQ flag to set (or -1).
+type fusedPulse struct {
+	sideV   uint32
+	irqFlag int
+}
+
+// hsyncSched is one full wrap iteration of a side-set metronome SM
+// (the hsync shape): counted NOP/JMP segments with constant side
+// values, optional IRQ-set instructions between segments. Built by
+// hsyncSchedule and cached per SM keyed by (fuseGen, y, wrap bounds).
+type hsyncSched struct {
+	pulses []fusedPulse
+	gen    uint64
+	y      uint32
+	bottom int
+	top    int
+}
+
+// isPIOAllNOP reports the NOP encoding (MOV Y,Y with op 0).
+func isPIOAllNOP(instr uint16) bool {
+	return instr>>13 == 5 && (instr>>5)&7 == 2 && (instr>>3)&3 == 0 && instr&7 == 2
+}
+
+// hsyncSchedule extracts the line schedule if this SM's wrap loop has
+// the metronome shape: segments of [SET X,n | MOV X,Y] setup followed
+// by (NOP, JMP X--)*count pulse pairs, IRQ-set instructions, and
+// straight-line NOPs — every instruction zero-delay with a constant
+// side-set value (value mode, dirs off). Returns nil for any other
+// shape. The schedule is cached on the SM and rebuilt only when the
+// fuse generation or Y changes.
+func (s *pioSM) hsyncSchedule() *hsyncSched {
+	p := s.p
+	bottom := int((s.execctrl >> 7) & 0x1F)
+	top := int((s.execctrl >> 12) & 0x1F)
+	if bottom > top || top >= 32 || s.sideCount == 0 {
+		return nil
+	}
+	if c := s.hsSched; c != nil && c.gen == p.fuseGen && c.y == s.y && c.bottom == bottom && c.top == top {
+		return c
+	}
+	sideOf := func(instr uint16) (uint32, bool) {
+		base, count, v, dirs, enabled := s.sideSet(instr)
+		if !enabled || dirs || base != s.sideBase || count != s.sideCount {
+			return 0, false
+		}
+		if s.instructionDelay(instr) != 0 {
+			return 0, false
+		}
+		return v, true
+	}
+	var pulses []fusedPulse
+	for pc := bottom; pc <= top; {
+		w := p.mem[pc]
+		kind := w >> 13
+		switch {
+		case kind == 7 && (w>>5)&7 == 1 || kind == 5 && (w>>5)&7 == 1 && (w>>3)&3 == 0 && w&7 == 2:
+			// SET X,n or MOV X,Y setup, then (NOP, JMP X--)* pairs.
+			setupSide, ok := sideOf(w)
+			if !ok || pc+2 > top {
+				return nil
+			}
+			nopW, jmpW := p.mem[pc+1], p.mem[pc+2]
+			if !isPIOAllNOP(nopW) || jmpW>>13 != 0 || (jmpW>>5)&7 != 2 || int(jmpW&0x1F) != pc+1 {
+				return nil
+			}
+			nopSide, ok1 := sideOf(nopW)
+			jmpSide, ok2 := sideOf(jmpW)
+			if !ok1 || !ok2 {
+				return nil
+			}
+			count := int(w & 0x1F)
+			if kind == 5 {
+				count = int(s.y)
+			}
+			pulses = append(pulses, fusedPulse{sideV: setupSide, irqFlag: -1})
+			for i := 0; i < count+1; i++ {
+				pulses = append(pulses, fusedPulse{sideV: nopSide, irqFlag: -1})
+				pulses = append(pulses, fusedPulse{sideV: jmpSide, irqFlag: -1})
+			}
+			pc += 3
+		case kind == 6 && (w>>5)&7 == 0:
+			// IRQ set (nowait): self-block flag only in this template.
+			sideV, ok := sideOf(w)
+			if !ok {
+				return nil
+			}
+			idx := int(w & 0x1F)
+			if mode := (idx >> 3) & 3; mode != 0 {
+				return nil
+			}
+			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: idx & 7})
+			pc++
+		case isPIOAllNOP(w):
+			sideV, ok := sideOf(w)
+			if !ok {
+				return nil
+			}
+			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: -1})
+			pc++
+		default:
+			return nil
+		}
+	}
+	sched := &hsyncSched{pulses: pulses, gen: p.fuseGen, y: s.y, bottom: bottom, top: top}
+	s.hsSched = sched
+	return sched
+}
+
+// pulseCycle returns the absolute cycle of pulse k (0-indexed) of a
+// line starting just after cycle from with divider accumulator acc0
+// (the state after from's clockTick): the first cycle whose +256
+// increment reaches (k+1)*divThr.
+func pulseCycle(from, acc0, divThr uint64, k int) uint64 {
+	need := uint64(k+1)*divThr - acc0
+	return from + (need+255)/256
+}
+
 // ---- pin access ----
 
 // gpioBase is the block-wide PIO GPIO base (PIO_GPIOBASE, values 0 or 16).
@@ -2029,7 +2160,19 @@ func (c *Chip) pioInputStable() bool {
 	return c.pioInputValid && pwmStatic && c.pioInputPinsGen == p.pinsGen
 }
 
-func (c *Chip) pioInputLevels() uint64 {
+// rawObs is one distinct observed input-level word and the virtual
+// cycle whose pioInputLevels call first returned it.
+type rawObs struct {
+	cycle  uint64
+	levels uint64
+}
+
+func (c *Chip) pioInputLevels() uint64 { return c.pioInputLevelsAt(c.Cycles) }
+
+// pioInputLevelsAt is pioInputLevels with an explicit observation cycle
+// for callers ticking at a frozen chip.Cycles (advancePIO/advanceBurst
+// loops): the stamp is the virtual cycle being processed.
+func (c *Chip) pioInputLevelsAt(obsCycle uint64) uint64 {
 	p := c.Pins
 	if c.pioInputStable() {
 		return c.pioInputCacheLevels
@@ -2078,6 +2221,7 @@ func (c *Chip) pioInputLevels() uint64 {
 	c.pioInputValid = true
 	c.pioInputPinsGen = p.pinsGen
 	c.pioInputCacheLevels = levels
+	c.logRawLevels(obsCycle, levels)
 	// Bound the PWM-override validity: levels cannot change before the
 	// next counter pulse of any enabled slice. divCounter counts down
 	// to the pulse (a pulse fires on the tick after it reaches 0), so
@@ -2096,6 +2240,77 @@ func (c *Chip) pioInputLevels() uint64 {
 		c.pioPWMValidUntil = c.Cycles + until
 	}
 	return levels
+}
+
+// logRawLevels appends a newly observed input-level word to the ring.
+// A non-monotonic stamp (frozen-Cycles direct ticking) breaks the log:
+// reconstruction is then unavailable and callers fall back to shifting.
+func (c *Chip) logRawLevels(cycle, levels uint64) {
+	if c.DisableSMFusion || c.rawLogBroken {
+		return
+	}
+	if c.rawLogValid && levels == c.rawLastLevels {
+		return
+	}
+	if c.rawLogValid && cycle <= c.rawLastCycle {
+		c.rawLogBroken = true
+		return
+	}
+	c.rawLog[c.rawHead] = rawObs{cycle: cycle, levels: levels}
+	c.rawHead = (c.rawHead + 1) % len(c.rawLog)
+	if c.rawCount < len(c.rawLog) {
+		c.rawCount++
+	}
+	c.rawLastLevels = levels
+	c.rawLastCycle = cycle
+	c.rawLogValid = true
+}
+
+// levelsAtObs returns the observed levels in effect at cycle t: the
+// last logged change at or before t (the oldest retained entry when t
+// predates the ring).
+func (c *Chip) levelsAtObs(t uint64) uint64 {
+	for k := 1; k <= c.rawCount; k++ {
+		e := c.rawLog[(c.rawHead-k+len(c.rawLog))%len(c.rawLog)]
+		if e.cycle <= t {
+			return e.levels
+		}
+	}
+	return c.rawLog[(c.rawHead-c.rawCount+2*len(c.rawLog))%len(c.rawLog)].levels
+}
+
+// clearRawLog empties the observation ring (reset, snapshot restore).
+func (c *Chip) clearRawLog() {
+	c.rawHead = 0
+	c.rawCount = 0
+	c.rawLastLevels = 0
+	c.rawLastCycle = 0
+	c.rawLogValid = false
+	c.rawLogBroken = false
+}
+
+// reconstructSync lazily rebuilds this block's synchronizer state for
+// cycle now from the observation log, exactly as per-cycle syncInputs
+// shifts would have produced it: sync1 = obs[now], sync2 = obs[now-1]
+// on non-bypass pins and obs[now] on bypass pins. Returns false when
+// the log is unavailable (broken or never started), leaving state alone.
+func (p *pioBlock) reconstructSync(now uint64) bool {
+	c := p.chip
+	if c.rawLogBroken || !c.rawLogValid || now == 0 {
+		return false
+	}
+	obsNow := c.levelsAtObs(now)
+	obsPrev := c.levelsAtObs(now - 1)
+	bypass := uint64(p.inputBypass) << uint(p.gpioBaseVal)
+	sync2 := (obsPrev &^ bypass) | (obsNow & bypass)
+	if p.inputSync2 != sync2 {
+		p.inputGen++
+		p.wakeGen++
+	}
+	p.inputSync1 = obsNow
+	p.inputSync2 = sync2
+	p.inputLast = obsNow
+	return true
 }
 
 // syncInputs clocks the two-stage input synchronizer. Every PIO cycle shifts

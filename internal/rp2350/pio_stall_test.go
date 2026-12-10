@@ -272,6 +272,125 @@ func TestPixelLoopRunEquivalence(t *testing.T) {
 	}
 }
 
+// TestHsyncScheduleMatchesInterpreter extracts the lcd4 hsync line
+// schedule and compares its predicted per-cycle side-pin levels (and
+// IRQ-set cycle) against the interpreter's actual trace over two lines.
+func TestHsyncScheduleMatchesInterpreter(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	p := c.pio[0]
+	s := &p.sm[0]
+	prog := []uint16{
+		0x80a0, 0xa047, 0xfc3f, 0xb442, 0x1c43, 0xfc3f, 0xb442, 0x1c46,
+		0xd402, 0xf827, 0xb042, 0x184a, 0xf429, 0xbc42, 0x144d, 0xbc22,
+		0xb442, 0x1c50,
+	}
+	copy(p.mem[:], prog)
+	for pin := 6; pin < 9; pin++ {
+		c.Write32(0x40028000+4+uint32(pin*8), uint32(pioFuncSel(0)))
+	}
+	// PINCTRL: sideset count 3, base 6. EXECCTRL: wrap 2..17, value mode.
+	c.Write32(pioBase0+pioSMBase+0x14, (3<<29)|(6<<10))
+	c.Write32(pioBase0+pioSMBase+0x04, (17<<12)|(2<<7))
+	c.Write32(pioBase0+pioSMBase, 7<<16|128<<8) // CLKDIV 7.5
+	s.pushTx(479)
+	c.Write32(pioBase0, 1)
+	// Step until the mov y,osr at pc1 has executed (pc now wrap_bottom=2).
+	for s.pc != 2 {
+		c.Step()
+		if c.Cycles > 100000 {
+			t.Fatal("hsync SM never reached wrap bottom")
+		}
+	}
+	t0, acc0 := c.Cycles, uint64(s.acc)
+	sched := s.hsyncSchedule()
+	if sched == nil {
+		t.Fatal("hsync program did not match the schedule template")
+	}
+	// Expected pulses: 65 + 65 + irq + 17 + 21 + (mov setup + 480*2).
+	if len(sched.pulses) != 65+65+1+17+21+961 {
+		t.Fatalf("schedule pulses = %d, want %d", len(sched.pulses), 65+65+1+17+21+961)
+	}
+	// Predicted level per cycle for two full lines.
+	endCycle := pulseCycle(t0, acc0, uint64(s.divThr), 2*len(sched.pulses)-1)
+	predicted := make([]uint32, 0, endCycle-t0+1)
+	level := uint32(c.Pins.Out>>6) & 7
+	predicted = append(predicted, level)
+	nextPulse := 0
+	irqAt := uint64(0)
+	for cyc := t0 + 1; cyc <= endCycle; cyc++ {
+		if nextPulse < 2*len(sched.pulses) && pulseCycle(t0, acc0, uint64(s.divThr), nextPulse) == cyc {
+			level = sched.pulses[nextPulse%len(sched.pulses)].sideV
+			if sched.pulses[nextPulse%len(sched.pulses)].irqFlag >= 0 && irqAt == 0 {
+				irqAt = cyc
+			}
+			nextPulse++
+		}
+		predicted = append(predicted, level)
+	}
+	// Observe two lines from the interpreter.
+	observed := []uint32{uint32(c.Pins.Out>>6) & 7}
+	obsIrqAt := uint64(0)
+	for c.Cycles < endCycle {
+		c.Step()
+		observed = append(observed, uint32(c.Pins.Out>>6)&7)
+		if obsIrqAt == 0 && p.irq&(1<<2) != 0 {
+			obsIrqAt = c.Cycles
+		}
+	}
+	if len(observed) != len(predicted) {
+		t.Fatalf("trace lengths %d vs %d", len(observed), len(predicted))
+	}
+	for i := range predicted {
+		if predicted[i] != observed[i] {
+			t.Fatalf("cycle %d (t+%d): predicted side %d, observed %d", t0+uint64(i), i, predicted[i], observed[i])
+		}
+	}
+	if irqAt != obsIrqAt {
+		t.Fatalf("irq set cycle: predicted %d, observed %d", irqAt, obsIrqAt)
+	}
+}
+
+// TestSyncReconstructionEquivalence: block 1's synchronizers are never
+// shifted per-cycle; reconstructSync(now) must reproduce exactly the
+// state block 0 (shifted normally) reaches at the same cycle, including
+// bypass-pin handling on block 1.
+func TestSyncReconstructionEquivalence(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	// GP3 pad input enable so external drives reach pioInputLevels.
+	c.Write32(padsBase+4+3*4, 1<<6)
+	// Block 1: pin 3 (window offset 3, gpioBase 0) is sync-bypassed.
+	c.Write32(pioBase1+0x38, 1<<3)
+	a, b := c.pio[0], c.pio[1]
+	bypassMask := uint64(1) << 3
+	level := false
+	for cyc := range 600 {
+		c.Step()
+		if cyc%17 == 0 {
+			level = !level
+			c.Pins.SetExternal(3, level)
+		}
+		if cyc%13 == 0 && c.Cycles > 2 {
+			if !b.reconstructSync(c.Cycles) {
+				t.Fatalf("cycle %d: reconstruction unavailable (broken=%v)", c.Cycles, c.rawLogBroken)
+			}
+			if a.inputSync1 != b.inputSync1 || a.inputLast != b.inputLast {
+				t.Fatalf("cycle %d: sync1/last mismatch a=(%x,%x) b=(%x,%x)",
+					c.Cycles, a.inputSync1, a.inputLast, b.inputSync1, b.inputLast)
+			}
+			if a.inputSync2&^bypassMask != b.inputSync2&^bypassMask {
+				t.Fatalf("cycle %d: sync2 (non-bypass) mismatch a=%x b=%x", c.Cycles, a.inputSync2, b.inputSync2)
+			}
+			if b.inputSync2&bypassMask != b.inputSync1&bypassMask {
+				t.Fatalf("cycle %d: bypass sync2 bit = %x, want sync1 bit %x", c.Cycles, b.inputSync2&bypassMask, b.inputSync1&bypassMask)
+			}
+		}
+	}
+}
+
 // A divider-bound SM driven by Run (which jumps between wake cycles)
 // must land on exactly the per-cycle Step state: same executions, same
 // final accumulator.

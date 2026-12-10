@@ -195,6 +195,20 @@ type Chip struct {
 	// burstRetryAt gates burst-bound evaluation in Run (see advanceBurst).
 	burstRetryAt uint64
 
+	// Raw input-level observation log (fused scanline spike): one entry
+	// per distinct pioInputLevels result, stamped with the virtual
+	// cycle that observed it. Lets a parked block reconstruct its
+	// synchronizer state lazily (pioBlock.reconstructSync) instead of
+	// shifting every cycle. Non-monotonic stamps (frozen-Cycles direct
+	// ticking in tests) mark the log broken and disable reconstruction.
+	rawLog        [1024]rawObs
+	rawHead       int
+	rawCount      int
+	rawLastLevels uint64
+	rawLastCycle  uint64
+	rawLogValid   bool
+	rawLogBroken  bool
+
 	regs          []*regBlock
 	byBase        map[uint32]*regBlock
 	qmi           *qmiBlock
@@ -1184,8 +1198,8 @@ func (c *Chip) advancePIO(cycles uint64) {
 		}
 		return
 	}
-	for range cycles {
-		raw := c.pioInputLevels()
+	for i := range cycles {
+		raw := c.pioInputLevelsAt(c.Cycles + 1 + i)
 		for _, p := range c.pio {
 			if p != nil {
 				p.tickWithInputs(raw)
@@ -1209,14 +1223,14 @@ func (c *Chip) advanceBurst(cycles uint64) {
 	// active channel to complete — dma.tick below handles those).
 	pwmBusy := c.pwm != nil && c.pwm.busy()
 	dmaBusy := c.dma != nil && c.dma.busy()
-	for range cycles {
+	for i := range cycles {
 		if pwmBusy {
 			c.pwm.tick()
 		}
 		if dmaBusy {
 			c.dma.tick()
 		}
-		raw := c.pioInputLevels()
+		raw := c.pioInputLevelsAt(c.Cycles + 1 + i)
 		for _, p := range c.pio {
 			if p != nil {
 				p.tickWithInputs(raw)
@@ -1609,6 +1623,7 @@ func (c *Chip) Reset() {
 	}
 	c.io.afterReset(c)
 	c.pioInputValid = false
+	c.clearRawLog()
 	if c.Debug != nil {
 		c.Debug.Reset()
 	}

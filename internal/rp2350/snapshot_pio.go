@@ -106,6 +106,7 @@ func (p *pioBlock) restore(s PIOState) {
 	p.parkedMask = 0 // per-SM restore clears parked; mask follows
 	p.parkStampValid = false
 	p.parkNextWake = 0
+	p.fuseGen++ // fused schedules are rebuilt lazily, never serialized
 	for i := range p.sm {
 		p.sm[i].restore(s.SM[i])
 	}
