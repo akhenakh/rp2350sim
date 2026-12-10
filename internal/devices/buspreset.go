@@ -33,7 +33,7 @@ type PresetOptions struct {
 	Volts []float64
 	// File is an optional persistence path (AT24Cxx).
 	File string
-	// Epoch is the DS3231 time base; zero means 2024-01-01 UTC.
+	// Epoch is the RTC time base (DS3231/PCF85063); zero means 2024-01-01 UTC.
 	Epoch time.Time
 	// Inputs and Pullups seed the MCP23017 ports.
 	Inputs  uint16
@@ -105,6 +105,10 @@ var busPresets = []BusPresetInfo{
 		Description: "Maxim DS3231 high-accuracy I2C RTC with alarms",
 	},
 	{
+		Name: "pcf85063", Kind: BusI2C, Addresses: []uint8{0x51},
+		Description: "NXP PCF85063 RTC/calendar with alarm (RP2350-Touch-LCD-4)",
+	},
+	{
 		Name: "mcp23017", Kind: BusI2C, Addresses: []uint8{
 			0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
 		},
@@ -172,6 +176,8 @@ func NewI2CPreset(name string, addr int, opts PresetOptions) (rp2350.I2CDevice, 
 		return newPCA9685(), uint8(addr), nil
 	case "ds3231":
 		return newDS3231(opts.Chip, opts), uint8(addr), nil
+	case "pcf85063":
+		return newPCF85063(opts.Chip, opts), uint8(addr), nil
 	case "mcp23017":
 		return newMCP23017(opts.Chip, opts), uint8(addr), nil
 	}
