@@ -247,6 +247,11 @@ func isFusedWaiter(s *pioSM) bool {
 				return false
 			}
 		case 5: // MOV
+		case 6: // IRQ nowait self-set only (e.g. vsync frame marker)
+			idx := int(w & 0x1F)
+			if int(w>>5)&7 != 0 || (idx>>3)&3 != 0 {
+				return false
+			}
 		case 7: // SET X/Y only
 			if dest := int(w>>5) & 7; dest != 1 && dest != 2 {
 				return false
