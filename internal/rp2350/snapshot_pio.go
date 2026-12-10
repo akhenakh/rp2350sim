@@ -103,6 +103,9 @@ func (p *pioBlock) restore(s PIOState) {
 	p.inputSync2 = s.InputSync2
 	p.inputLast = s.InputLast
 	p.irqLinesOK = false
+	p.parkedMask = 0 // per-SM restore clears parked; mask follows
+	p.parkStampValid = false
+	p.parkNextWake = 0
 	for i := range p.sm {
 		p.sm[i].restore(s.SM[i])
 	}

@@ -722,7 +722,7 @@ func (c *Chip) Run(n uint64) uint64 {
 		// With both cores asleep and nothing that needs per-cycle attention,
 		// only timers can make progress; jump to the next microsecond tick
 		// instead of executing 150 empty cycles.
-		if c.Cycles&7 == 0 && c.canIdleSkip() {
+		if c.Cycles&7 == 0 && c.jumpPrecheck() && c.canIdleSkip() {
 			skip := cyclesPerMicrosecond - c.Cycles%cyclesPerMicrosecond
 			skip = min(skip, n-done)
 			// A SysTick wrap is the only other reason a sleeping core has to
@@ -911,6 +911,25 @@ func (c *Chip) hangSample(core int, pc uint32) {
 	if c.OnHang != nil {
 		c.OnHang(*c.Hang)
 	}
+}
+
+// jumpPrecheck is the cheap gate before canIdleSkip at Run boundaries:
+// no DMA channel can progress and every active PIO block's cached next
+// wake is in the future (parkNextWake==0 means something is unparked or
+// due). canIdleSkip remains the authority when this passes.
+func (c *Chip) jumpPrecheck() bool {
+	if c.dma != nil && c.dma.canProgress() {
+		return false
+	}
+	for _, p := range c.pio {
+		if p == nil || p.active == 0 {
+			continue
+		}
+		if p.parkNextWake == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // canIdleSkip reports whether a jump to the next microsecond tick cannot

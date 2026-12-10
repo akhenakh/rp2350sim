@@ -69,6 +69,18 @@ type pioBlock struct {
 	// including bursts that tick at a frozen chip.Cycles. Parking
 	// elapsed is measured in ticks, never chip cycles.
 	tickCount uint64
+	// wakeGen bumps at every generation-counter site above (including
+	// neighbours' IRQ generations, for cross-block waits), so one
+	// compare detects any state a parked SM waits on changing.
+	// parkedMask mirrors parked SMs; parkStampGen/parkNextWake/
+	// parkNextTick cache the all-parked fast-path stamp (set at loop
+	// end when every visited SM is parked, invalidated on any unpark).
+	wakeGen        uint64
+	parkedMask     uint8
+	parkStampGen   uint64
+	parkNextWake   uint64
+	parkNextTick   uint64
+	parkStampValid bool
 
 	// stats, when non-nil (Chip.EnablePIOStats), collects tickWithInputs
 	// visit classification for scheduler telemetry. Nil in normal runs:
@@ -273,7 +285,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 		switch off {
 		case 0x30: // IRQ is write-1-to-clear
 			p.irq &^= v & 0xFF
-			p.irqGen++
+			p.bumpIRQGen()
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
 		case 0x08: // FDEBUG is write-1-to-clear
@@ -321,7 +333,11 @@ func (p *pioBlock) reset() {
 	p.gpioBaseVal = 0
 	p.irqLines, p.irqLinesOK = 0, false
 	p.irqGen, p.inputGen, p.txGen, p.rxGen = 0, 0, 0, 0
+	p.wakeGen = 0
 	p.tickCount = 0
+	p.parkedMask = 0
+	p.parkStampValid = false
+	p.parkNextWake = 0
 	for i := range p.sm {
 		s := &p.sm[i]
 		s.enabled = false
@@ -455,13 +471,13 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off == 0x030: // IRQ, write 1 to clear
 		p.irq &^= v & 0xFF
-		p.irqGen++
+		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		return
 	case off == 0x034: // IRQ_FORCE
 		p.irq |= v & 0xFF
-		p.irqGen++
+		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		return
@@ -831,6 +847,7 @@ func (s *pioSM) pushTx(v uint32) {
 	s.tx[s.txN] = v
 	s.txN++
 	s.p.txGen++
+	s.p.wakeGen++
 	s.p.updateIRQ()
 }
 
@@ -850,6 +867,7 @@ func (s *pioSM) popTx() (uint32, bool) {
 	}
 	s.txN--
 	s.p.txGen++
+	s.p.wakeGen++
 	s.p.updateIRQ()
 	if dma := s.p.chip.dma; dma != nil {
 		dma.wakePIOTX(s.p.id, s.idx)
@@ -865,6 +883,7 @@ func (s *pioSM) pushRx(v uint32) {
 	s.rx[s.rxN] = v
 	s.rxN++
 	s.p.rxGen++
+	s.p.wakeGen++
 	s.p.updateIRQ()
 	if dma := s.p.chip.dma; dma != nil {
 		dma.wakePIORX(s.p.id, s.idx)
@@ -882,6 +901,7 @@ func (s *pioSM) popRx() uint32 {
 	}
 	s.rxN--
 	s.p.rxGen++
+	s.p.wakeGen++
 	s.p.updateIRQ()
 	return v
 }
@@ -1619,7 +1639,7 @@ func (s *pioSM) execWait(instr uint16) bool {
 		}
 		if pol {
 			p.irq &^= 1 << uint(flag)
-			p.irqGen++
+			p.bumpIRQGen()
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
 		}
@@ -1934,7 +1954,7 @@ func (s *pioSM) execIrq(instr uint16) bool {
 	switch action {
 	case 0: // set
 		p.irq |= 1 << uint(flag)
-		p.irqGen++
+		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 	case 1: // set and wait for software to clear
@@ -1942,14 +1962,14 @@ func (s *pioSM) execIrq(instr uint16) bool {
 			return p.irq&(1<<uint(flag)) == 0
 		}
 		p.irq |= 1 << uint(flag)
-		p.irqGen++
+		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		s.beginStall(pioStallIRQ, instr, s.instructionSource)
 		return false
 	case 2, 3: // clear (Clear overrides Wait)
 		p.irq &^= 1 << uint(flag)
-		p.irqGen++
+		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 	}
@@ -2087,6 +2107,7 @@ func (p *pioBlock) syncInputs(raw uint64) {
 	p.inputLast = raw
 	if p.inputSync2 != old2 {
 		p.inputGen++
+		p.wakeGen++
 	}
 }
 
@@ -2163,6 +2184,21 @@ func (s *pioSM) parkKind() (uint8, *pioBlock) {
 	return wakeNone, nil
 }
 
+// bumpIRQGen records an IRQ flag-word change on this block and wakes
+// stamps on neighbouring blocks (cross-block WAIT IRQ waits).
+func (p *pioBlock) bumpIRQGen() {
+	p.irqGen++
+	p.wakeGen++
+	if p.chip != nil {
+		if q := p.chip.pio[(p.id+1)%3]; q != nil {
+			q.wakeGen++
+		}
+		if q := p.chip.pio[(p.id+2)%3]; q != nil {
+			q.wakeGen++
+		}
+	}
+}
+
 // genPtr returns the generation counter a wake kind waits on, or nil
 // for time-only wakes.
 func (s *pioSM) genPtr(kind uint8, blk *pioBlock) *uint64 {
@@ -2188,6 +2224,8 @@ func (s *pioSM) genPtr(kind uint8, blk *pioBlock) *uint64 {
 // block's tickCount.
 func (s *pioSM) parkSM(now, wakeCycle uint64) {
 	s.parked = true
+	s.p.parkedMask |= 1 << uint(s.idx)
+	s.p.parkStampValid = false
 	s.parkTick = s.p.tickCount
 	s.wakeCycle = wakeCycle
 	s.wakeKind, s.wakeBlock = s.parkKind()
@@ -2217,19 +2255,27 @@ func (s *pioSM) wakeSM() {
 	if elapsed := s.p.tickCount - s.parkTick; elapsed > 0 {
 		s.advanceClock(elapsed - 1)
 	}
-	s.parked = false
+	s.unpark()
 }
 
 // clearPark unparks outside a tick visit (config writes, snapshot):
 // the accumulator advances through the last completed cycle.
 func (s *pioSM) clearPark() {
 	if !s.parked {
+		s.p.parkStampValid = false
 		return
 	}
 	if elapsed := s.p.tickCount - s.parkTick; elapsed > 0 {
 		s.advanceClock(elapsed)
 	}
+	s.unpark()
+}
+
+func (s *pioSM) unpark() {
 	s.parked = false
+	s.p.parkedMask &^= 1 << uint(s.idx)
+	s.p.parkStampValid = false
+	s.p.parkNextWake = 0 // Run pre-check conservatism: something is due
 }
 
 // cyclesToNextPulse returns the cycles from now (just after a clockTick
@@ -2296,6 +2342,20 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 	}
 	p.tickCount++
 	now := p.chip.Cycles
+	// All-parked fast path: every SM this visit would touch is parked,
+	// no wake is due by cycle or visit budget, and the single wake
+	// generation stamp is unchanged (every state a parked SM waits on
+	// bumps it). syncInputs above already ran, so pin wakes are seen.
+	if p.parkStampValid && mask&^p.parkedMask == 0 && now < p.parkNextWake &&
+		p.tickCount < p.parkNextTick && p.wakeGen == p.parkStampGen {
+		if st != nil {
+			for m := p.parkedMask & mask; m != 0; m &= m - 1 {
+				st.ParkedSkips[bits.TrailingZeros8(m)]++
+			}
+		}
+		return
+	}
+	fullMask := mask
 	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
@@ -2342,6 +2402,26 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		}
 		s.tickPulsed(pulsed)
 	}
+	// Cache the all-parked stamp (and maintain parkNextWake for Run's
+	// jump pre-check: 0 whenever anything visited is unparked).
+	if fullMask&^p.parkedMask == 0 {
+		next, nextTick := ^uint64(0), ^uint64(0)
+		for m := fullMask; m != 0; m &= m - 1 {
+			s := &p.sm[bits.TrailingZeros8(m)]
+			if s.wakeCycle < next {
+				next = s.wakeCycle
+			}
+			if t := s.parkTick + s.parkBudget; t < nextTick {
+				nextTick = t
+			}
+		}
+		p.parkNextWake = next
+		p.parkNextTick = nextTick
+		p.parkStampGen = p.wakeGen
+		p.parkStampValid = true
+	} else {
+		p.parkNextWake = 0
+	}
 }
 
 func (p *pioBlock) advanceCycles(cycles uint64, raw uint64) {
@@ -2366,6 +2446,7 @@ func (p *pioBlock) advanceCycles(cycles uint64, raw uint64) {
 	// skipped interval, so both pipeline stages have settled on the new value.
 	if p.inputSync2 != raw {
 		p.inputGen++
+		p.wakeGen++
 	}
 	p.inputSync1 = raw
 	p.inputSync2 = raw
