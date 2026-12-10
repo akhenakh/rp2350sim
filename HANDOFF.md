@@ -142,3 +142,48 @@ it after optimisation.
 - Measured speed improvement reported per workload (headless
   continuous, UI-paced), with the perf-gate exception noted if
   continuous streaming still cannot reach ~1×.
+
+## Resolution (2026-12-10)
+
+Done in `37788d1` (PIO/DMA fast paths), `2abb5a5` (panel caching) and
+`01b6923` (lint), on top of `22babf7`. Local branch is 4 commits ahead
+of origin and ready to push; not pushed yet.
+
+§2 implemented candidates 1–4 in cycle-exact form: a stall's condition
+is decoded once at stall entry and `tickWithInputs` skips the full tick
+while it provably cannot pass (divider still advanced; sticky/autopull
+side effects gate the skip; config writes invalidate the decode);
+inactive blocks skip settled synchronizers; GPIOBASE and the
+side-set/delay decode are cached fields; level writes bulk-update when
+all pins route to the block; DMA tick walks active channels by mask;
+`aliasTarget` caches per page/address. §3: ST7701 generation moves per
+completed scan, ST7789 per CS-rise flush, both with dirty-row cached
+conversion. `Framebuffer()` still returns an independent copy —
+Shirei's `UseImage` does not detect in-place Pix mutation, so returning
+the cached buffer would freeze the UI texture.
+
+Measured on this workstation (headless CLI unless noted):
+
+| Workload | Before | After |
+|---|---|---|
+| navwx continuous, 3s virtual | 23.6s wall (~0.09× streaming) | 15.2s wall (~0.13× streaming), PNG bit-identical |
+| navwx `task sim`, 12s virtual | — | 98.3s wall (0.12×), scenario complete |
+| navwx `task sim:lossy`, 12s | — | 104.3s wall (0.12×), scenario complete |
+| navwx `task sim:tap`, 8s | — | 60.7s wall (0.13×), scenario complete |
+| C demo `lcd4`, 6s virtual | ~73s wall (0.08×) | 50.0s wall (0.12×), pattern clean, no drift |
+
+`task sim`, `task sim:lossy`, `task sim:tap` and `task ui:png` in
+`rp23504pexp` all pass; the UI screenshot shows the clean weather
+screen. `go test ./...` (including the PIO conformance corpus) and the
+simui tests are green.
+
+Continuous streaming remains far below the ~1.0× perf gate and below
+the 0.5× stretch target: of the remaining wall time, the bulk is
+executing ~10⁸ SM instructions per virtual second cycle-by-cycle plus
+per-cycle DMA/peripheral ceremony, which §4 forbids batching (any
+deferred WAIT evaluation drifts pixel placement). This is the
+deliberately-saturated-PIO exception to the perf gate. Closing the
+rest needs exact next-event cycle skipping (bounded to a few cycles
+by the hsync metronome, so limited headroom) or a block-translation
+effort — both left as future work rather than risking the cycle
+exactness the firmware now depends on.
