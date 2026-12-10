@@ -67,6 +67,36 @@ func TestST7789Framebuffer(t *testing.T) {
 	}
 }
 
+// TestST7789VisualGenerationOnCS checks the generation contract the
+// machine image cache relies on: pixels alone do not move the generation,
+// the CS rise ending a flush does.
+func TestST7789VisualGenerationOnCS(t *testing.T) {
+	c := rp2350.New()
+	d := NewST7789(c, 9, 8, 12, 240, 320)
+	d.sendCmd(0x11)
+	d.sendCmd(0x29)
+	d.sendCmd(0x2A, 0, 0, 0, 0)
+	d.sendCmd(0x2B, 0, 0, 0, 0)
+	gen := d.VisualGeneration()
+	d.sendCmd(0x2C)
+	d.data(0xF8)
+	d.data(0x00)
+	if got := d.VisualGeneration(); got != gen {
+		t.Fatalf("generation moved per pixel: %d -> %d", gen, got)
+	}
+	c.Pins.SetExternal(9, false)
+	c.Pins.SetExternal(9, true)
+	if got := d.VisualGeneration(); got != gen+1 {
+		t.Fatalf("generation after CS rise = %d, want %d", got, gen+1)
+	}
+	// A CS rise with no pixels since the last one must not bump again.
+	c.Pins.SetExternal(9, false)
+	c.Pins.SetExternal(9, true)
+	if got := d.VisualGeneration(); got != gen+1 {
+		t.Fatalf("idle CS rise bumped generation to %d", got)
+	}
+}
+
 func TestST7789Reset(t *testing.T) {
 	d := newTestDisplay()
 	d.sendCmd(0x29)

@@ -68,6 +68,18 @@ type ST7789 struct {
 	// Used window, for rendering.
 	minX, minY, maxX, maxY int
 
+	// Cached RGBA conversion backing Framebuffer: only dirty visible rows
+	// are reconverted, and Framebuffer copies the cache out (callers
+	// retain the returned image; the UI image cache keys on fresh backing).
+	img           *image.RGBA
+	imgBrightness float32
+	dirtyAll      bool
+	dirtyMinY     int
+	dirtyMaxY     int // -1 when no row range is dirty
+	// dirtyPending marks pixels written since the last CS rise; the rise
+	// bumps visualGen once per flush instead of once per pixel.
+	dirtyPending bool
+
 	// Logger, when non-nil, records commands and a few data bytes.
 	Logger *slog.Logger
 	logN   int
@@ -88,7 +100,17 @@ func NewST7789(chip *rp2350.Chip, cs, dc, rst, width, height int) *ST7789 {
 	}
 	d.gram = make([]uint16, d.gramWidth*d.gramHeight)
 	d.reset()
+	chip.Pins.AddChangeListener(d.onPinChange)
 	return d
+}
+
+// onPinChange bumps the visual generation when CS rises after pixel data:
+// one generation step per completed flush, not one per pixel.
+func (d *ST7789) onPinChange(pin int, level bool) {
+	if pin == d.CS && level && d.dirtyPending {
+		d.dirtyPending = false
+		d.visualGen++
+	}
 }
 
 // reset restores the post-reset controller state.
@@ -111,6 +133,11 @@ func (d *ST7789) reset() {
 	d.visibleWindowSet = false
 	d.updateVisibleOrigin()
 	d.minX, d.minY, d.maxX, d.maxY = -1, -1, -1, -1
+	d.img = nil
+	d.imgBrightness = -1
+	d.dirtyAll = true
+	d.dirtyMinY, d.dirtyMaxY = 0, -1
+	d.dirtyPending = false
 }
 
 func (d *ST7789) addressSize() (width, height int) {
@@ -133,19 +160,22 @@ func (d *ST7789) visibleSize() (width, height int) {
 // offset-aware drivers use the physical GEEK window at (40,53). Partial writes
 // retain the origin selected by the last full-frame window.
 func (d *ST7789) updateVisibleOrigin() {
+	oldX, oldY := d.visibleOriginX, d.visibleOriginY
 	width, height := d.visibleSize()
 	fullWindow := d.casetX[1]-d.casetX[0]+1 == width && d.casetY[1]-d.casetY[0]+1 == height
 	if fullWindow {
 		d.visibleOriginX, d.visibleOriginY = d.casetX[0], d.casetY[0]
 		d.visibleWindowSet = true
-		return
+	} else if !d.visibleWindowSet {
+		addressWidth, addressHeight := d.addressSize()
+		d.visibleOriginX = max(0, (addressWidth-width+1)/2)
+		d.visibleOriginY = max(0, (addressHeight-height+1)/2)
 	}
-	if d.visibleWindowSet {
-		return
+	if d.visibleOriginX != oldX || d.visibleOriginY != oldY {
+		// The exported window moved: every cached row is stale.
+		d.visualGen++
+		d.dirtyAll = true
 	}
-	addressWidth, addressHeight := d.addressSize()
-	d.visibleOriginX = max(0, (addressWidth-width+1)/2)
-	d.visibleOriginY = max(0, (addressHeight-height+1)/2)
 }
 
 func (d *ST7789) visibleGeometry() (width, height, originX, originY int) {
@@ -259,6 +289,7 @@ func (d *ST7789) data(b byte) {
 				d.updateVisibleOrigin()
 			}
 			d.visualGen++
+			d.dirtyAll = true
 		}
 	}
 }
@@ -281,7 +312,18 @@ func (d *ST7789) putPixel(px uint16) {
 	if x >= 0 && x < maxX && y >= 0 && y < maxY {
 		d.gram[d.gramOffset(x, y)] = px
 		d.pixels++
-		d.visualGen++
+		d.dirtyPending = true
+		if !d.dirtyAll {
+			_, vh := d.visibleSize()
+			if vy := y - d.visibleOriginY; vy >= 0 && vy < vh {
+				if d.dirtyMaxY < 0 || vy < d.dirtyMinY {
+					d.dirtyMinY = vy
+				}
+				if vy > d.dirtyMaxY {
+					d.dirtyMaxY = vy
+				}
+			}
+		}
 		if d.minX < 0 || x < d.minX {
 			d.minX = x
 		}
@@ -363,22 +405,58 @@ func (d *ST7789) Sleeping() bool { return d.sleeping }
 // VisualGeneration changes whenever the exported framebuffer can change.
 func (d *ST7789) VisualGeneration() uint64 { return d.visualGen }
 
+// effectiveBrightness applies the sleep/display gate and clamps the
+// configured backlight to [0,1].
+func (d *ST7789) effectiveBrightness() float32 {
+	b := d.Brightness
+	if !d.on || d.sleeping {
+		b = 0
+	}
+	if b < 0 {
+		b = 0
+	}
+	if b > 1 {
+		b = 1
+	}
+	return b
+}
+
 // Framebuffer renders the visible panel rectangle as RGBA, in driver
 // (address) order. With MADCTL MV the panel is addressed with rows and columns
-// exchanged. Sleep blanks the output without discarding GRAM.
+// exchanged. Sleep blanks the output without discarding GRAM. The conversion
+// is cached in the device with only dirty visible rows reconverted; each
+// call returns an independent copy (callers retain it, and the UI image
+// cache keys on fresh backing).
 func (d *ST7789) Framebuffer() *image.RGBA {
 	w, h, originX, originY := d.visibleGeometry()
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	brightness := d.Brightness
-	if !d.on || d.sleeping {
-		brightness = 0
+	brightness := d.effectiveBrightness()
+	if d.img == nil || d.img.Bounds().Dx() != w || d.img.Bounds().Dy() != h {
+		d.img = image.NewRGBA(image.Rect(0, 0, w, h))
+		d.dirtyAll = true
+		d.imgBrightness = -1
 	}
-	if brightness < 0 {
-		brightness = 0
+	if brightness != d.imgBrightness {
+		d.dirtyAll = true
 	}
-	if brightness > 1 {
-		brightness = 1
+	y0, y1 := 0, -1
+	if d.dirtyAll {
+		y0, y1 = 0, h-1
+	} else if d.dirtyMaxY >= d.dirtyMinY {
+		y0, y1 = max(0, d.dirtyMinY), min(h-1, d.dirtyMaxY)
 	}
+	if y1 >= y0 {
+		d.convertRows(y0, y1, w, originX, originY, brightness)
+		d.dirtyAll = false
+		d.dirtyMinY, d.dirtyMaxY = 0, -1
+	}
+	d.imgBrightness = brightness
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	copy(out.Pix, d.img.Pix)
+	return out
+}
+
+// convertRows renders visible rows y0..y1 of the cached image from GRAM.
+func (d *ST7789) convertRows(y0, y1, w, originX, originY int, brightness float32) {
 	// Per-channel lookup tables apply the backlight once instead of doing a
 	// float multiply for every pixel.
 	var rTab [32]uint8
@@ -396,8 +474,8 @@ func (d *ST7789) Framebuffer() *image.RGBA {
 	bgr := d.madctl&0x08 != 0
 	addressWidth, addressHeight := d.addressSize()
 	mv := d.madctl&0x20 != 0
-	pix := img.Pix
-	for y := range h {
+	pix := d.img.Pix
+	for y := y0; y <= y1; y++ {
 		gramY := originY + y
 		o := y * w * 4
 		for x := range w {
@@ -426,7 +504,6 @@ func (d *ST7789) Framebuffer() *image.RGBA {
 			o += 4
 		}
 	}
-	return img
 }
 
 // WritePNG saves the current framebuffer.

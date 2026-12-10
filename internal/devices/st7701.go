@@ -52,6 +52,21 @@ type ST7701RGB struct {
 	visualGen uint64
 	draws     uint64 // completed scans (DE falling past the last line)
 	pixels    uint64
+
+	// Cached RGBA conversion backing Framebuffer: only dirty rows are
+	// reconverted, and Framebuffer copies the cache out (callers retain
+	// the returned image; the UI image cache also keyes on fresh backing).
+	img           *image.RGBA
+	imgBrightness float32
+	dirtyMinY     int
+	dirtyMaxY     int // -1 when no row is dirty
+
+	// Cached RGB565 tables for the last effective brightness.
+	tabBrightness float32
+	tabValid      bool
+	rTab          [32]uint8
+	gTab          [64]uint8
+	bTab          [32]uint8
 }
 
 // NewST7701RGB creates a panel model for the given wiring and visible size.
@@ -62,8 +77,9 @@ func NewST7701RGB(chip *rp2350.Chip, pins ST7701Pins, width, height int) *ST7701
 	d := &ST7701RGB{
 		Chip: chip, Pins: pins,
 		Width: width, Height: height, Brightness: 1,
-		frame:    make([]uint16, width*height),
-		sleeping: true,
+		frame:     make([]uint16, width*height),
+		sleeping:  true,
+		dirtyMinY: 0, dirtyMaxY: height - 1,
 	}
 	chip.Pins.AddChangeListener(d.onPin)
 	return d
@@ -78,6 +94,7 @@ func (d *ST7701RGB) resetCmd() {
 	d.on, d.sleeping = false, true
 	d.x, d.y = 0, 0
 	clear(d.frame)
+	d.dirtyMinY, d.dirtyMaxY = 0, d.Height-1
 	d.visualGen++
 }
 
@@ -94,6 +111,10 @@ func (d *ST7701RGB) onPin(pin int, level bool) {
 			if d.y >= d.Height {
 				d.y = 0
 				d.draws++
+				// Frame completion is the generation boundary: the
+				// machine-level image cache reconverts at most once
+				// per completed scan instead of on every pixel.
+				d.visualGen++
 			}
 		}
 	case d.Pins.VSYNC:
@@ -133,7 +154,12 @@ func (d *ST7701RGB) capturePixel() {
 	if d.x >= 0 && d.x < d.Width && d.y >= 0 && d.y < d.Height {
 		d.frame[d.y*d.Width+d.x] = px
 		d.pixels++
-		d.visualGen++
+		if d.y < d.dirtyMinY {
+			d.dirtyMinY = d.y
+		}
+		if d.y > d.dirtyMaxY {
+			d.dirtyMaxY = d.y
+		}
 	}
 	d.x++
 }
@@ -164,8 +190,9 @@ func (d *ST7701RGB) unit(dc, b byte) {
 		return
 	}
 	d.params = append(d.params, b)
-	if d.cmd == 0x3A { // COLMOD pixel format
+	if d.cmd == 0x3A && d.colmod != b { // COLMOD pixel format
 		d.colmod = b
+		d.visualGen++
 	}
 }
 
@@ -204,17 +231,23 @@ func (d *ST7701RGB) brightness() float32 {
 	return b
 }
 
-func rgb565Tables(brightness float32) (rTab [32]uint8, gTab [64]uint8, bTab [32]uint8) {
-	for i := range rTab {
-		rTab[i] = uint8(float32(uint8(i)<<3) * brightness)
+// tables returns the cached RGB565 expansion for the current effective
+// brightness, recomputing only when that brightness changes.
+func (d *ST7701RGB) tables() {
+	b := d.brightness()
+	if d.tabValid && d.tabBrightness == b {
+		return
 	}
-	for i := range gTab {
-		gTab[i] = uint8(float32(uint8(i)<<2) * brightness)
+	d.tabValid, d.tabBrightness = true, b
+	for i := range d.rTab {
+		d.rTab[i] = uint8(float32(uint8(i)<<3) * b)
 	}
-	for i := range bTab {
-		bTab[i] = uint8(float32(uint8(i)<<3) * brightness)
+	for i := range d.gTab {
+		d.gTab[i] = uint8(float32(uint8(i)<<2) * b)
 	}
-	return rTab, gTab, bTab
+	for i := range d.bTab {
+		d.bTab[i] = uint8(float32(uint8(i)<<3) * b)
+	}
 }
 
 // PixelAt implements Display.
@@ -222,25 +255,45 @@ func (d *ST7701RGB) PixelAt(x, y int) (r, g, b uint8, ok bool) {
 	if x < 0 || y < 0 || x >= d.Width || y >= d.Height {
 		return 0, 0, 0, false
 	}
+	d.tables()
 	px := d.frame[y*d.Width+x]
-	rTab, gTab, bTab := rgb565Tables(d.brightness())
-	return rTab[(px>>11)&0x1f], gTab[(px>>5)&0x3f], bTab[px&0x1f], true
+	return d.rTab[(px>>11)&0x1f], d.gTab[(px>>5)&0x3f], d.bTab[px&0x1f], true
 }
 
 // Framebuffer implements Display. Sleep blanks the output without
-// discarding the captured scan.
+// discarding the captured scan. The conversion is cached in the device and
+// only dirty rows are reconverted; each call returns an independent copy
+// (callers retain it, and the UI image cache keys on fresh backing).
 func (d *ST7701RGB) Framebuffer() *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, d.Width, d.Height))
-	rTab, gTab, bTab := rgb565Tables(d.brightness())
-	pix := img.Pix
-	for i, px := range d.frame {
-		o := i * 4
-		pix[o] = rTab[(px>>11)&0x1f]
-		pix[o+1] = gTab[(px>>5)&0x3f]
-		pix[o+2] = bTab[px&0x1f]
-		pix[o+3] = 255
+	b := d.brightness()
+	if d.img == nil {
+		d.img = image.NewRGBA(image.Rect(0, 0, d.Width, d.Height))
+		d.dirtyMinY, d.dirtyMaxY = 0, d.Height-1
+		d.imgBrightness = -1 // force the brightness compare below to miss
 	}
-	return img
+	if b != d.imgBrightness {
+		d.dirtyMinY, d.dirtyMaxY = 0, d.Height-1
+	}
+	d.tables()
+	if d.dirtyMaxY >= d.dirtyMinY {
+		pix := d.img.Pix
+		for y := d.dirtyMinY; y <= d.dirtyMaxY; y++ {
+			base := y * d.Width
+			o := base * 4
+			for _, px := range d.frame[base : base+d.Width] {
+				pix[o] = d.rTab[(px>>11)&0x1f]
+				pix[o+1] = d.gTab[(px>>5)&0x3f]
+				pix[o+2] = d.bTab[px&0x1f]
+				pix[o+3] = 255
+				o += 4
+			}
+		}
+		d.dirtyMinY, d.dirtyMaxY = d.Height, -1
+	}
+	d.imgBrightness = b
+	out := image.NewRGBA(d.img.Rect)
+	copy(out.Pix, d.img.Pix)
+	return out
 }
 
 // WritePNG implements Display.

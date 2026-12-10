@@ -91,6 +91,7 @@ func BenchmarkST7789Framebuffer(b *testing.B) {
 	d.Brightness = 0.7
 	b.ReportAllocs()
 	for b.Loop() {
+		d.dirtyAll = true // measure a full reconversion, not the cache copy
 		img := d.Framebuffer()
 		if img.Bounds().Dx() != 240 {
 			b.Fatal("bad framebuffer")

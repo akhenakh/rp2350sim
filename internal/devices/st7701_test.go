@@ -108,6 +108,66 @@ func TestST7701RGBFrame(t *testing.T) {
 	}
 }
 
+// TestST7701VisualGeneration checks the generation contract the machine
+// image cache relies on: pixels alone do not move the generation, a
+// completed scan does, and Framebuffer still converts the rows written
+// since the previous call.
+func TestST7701VisualGeneration(t *testing.T) {
+	c := rp2350.New()
+	pins := ST7701Pins{CS: 18, SCK: 2, SDA: 3, RST: 19, DE: 20, VSYNC: 21, HSYNC: 22, PCLK: 23, Data0: 24}
+	d := NewST7701RGB(c, pins, 3, 2)
+	st7701Unit(c, pins, false, 0x11)
+	st7701Unit(c, pins, false, 0x29)
+
+	px := func(v uint16) {
+		st7701Pin(c, pins.DE, true)
+		for i := range 16 {
+			st7701Pin(c, pins.Data0+i, v>>uint(i)&1 != 0)
+		}
+		st7701Pin(c, pins.PCLK, true)
+		st7701Pin(c, pins.PCLK, false)
+	}
+	st7701Pin(c, pins.VSYNC, true)
+	st7701Pin(c, pins.VSYNC, false)
+	gen := d.VisualGeneration()
+	for range 3 {
+		px(0xF800)
+	}
+	st7701Pin(c, pins.DE, false)
+	if got := d.VisualGeneration(); got != gen {
+		t.Fatalf("generation moved mid-frame: %d -> %d", gen, got)
+	}
+	for range 3 {
+		px(0x07E0)
+	}
+	st7701Pin(c, pins.DE, false) // second line fall completes the scan
+	if got := d.VisualGeneration(); got != gen+1 {
+		t.Fatalf("generation after completed scan = %d, want %d", got, gen+1)
+	}
+
+	img := d.Framebuffer()
+	if got := img.RGBAAt(0, 0); got.R != 248 || got.G != 0 || got.B != 0 {
+		t.Fatalf("framebuffer red pixel = %v", got)
+	}
+	if got := img.RGBAAt(0, 1); got.G != 252 {
+		t.Fatalf("framebuffer green pixel = %v", got)
+	}
+
+	// Rewrite only the first row, then reconvert: the dirty row must
+	// update and the untouched row must be retained.
+	st7701Pin(c, pins.VSYNC, true)
+	st7701Pin(c, pins.VSYNC, false)
+	px(0x001F)
+	st7701Pin(c, pins.DE, false)
+	img = d.Framebuffer()
+	if got := img.RGBAAt(0, 0); got.B != 248 || got.R != 0 {
+		t.Fatalf("rewritten pixel = %v, want blue", got)
+	}
+	if got := img.RGBAAt(0, 1); got.G != 252 {
+		t.Fatalf("retained pixel = %v, want green", got)
+	}
+}
+
 func gt911Read16(dev interface {
 	Write(byte)
 	Read() byte
