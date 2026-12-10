@@ -797,17 +797,13 @@ func (s *pioSM) advanceClock(cycles uint64) {
 	s.acc = uint32((uint64(s.acc) + cycles*256) % thr)
 }
 
-func (s *pioSM) tick() {
-	// The divider is free-running, even while the SM is disabled. An
-	// instruction written to SMx_INSTR executes at sys_clk and ignores it,
-	// so a stalled forced instruction completes on any cycle, before another
-	// SMx_INSTR write can replace it (piolib's SetX followed by SetY).
-	pulsed := s.clockTick()
-	s.tickPulsed(pulsed)
-}
-
-// tickPulsed is tick() with the divider already advanced by the caller, so
-// the per-cycle loop can skip the call entirely on non-pulsed cycles.
+// tickPulsed advances the SM by one cycle with the divider already ticked
+// by the caller (clockTick), so the per-cycle loop can skip the call
+// entirely on non-pulsed cycles. The divider is free-running, even while
+// the SM is disabled. An instruction written to SMx_INSTR executes at
+// sys_clk and ignores it, so a stalled forced instruction completes on any
+// cycle, before another SMx_INSTR write can replace it (piolib's SetX
+// followed by SetY).
 func (s *pioSM) tickPulsed(pulsed bool) {
 	if s.stalled && s.stallSource == pioSourceForced {
 		s.resumeStalled()
@@ -928,8 +924,8 @@ func (s *pioSM) decodeStallFast(kind uint8, instr uint16) {
 	s.stallFastValid = false
 	s.waitIRQBlock = nil
 	s.waitIRQBit = 0
-	s.stallFastNoSide = !(s.sticky() && (s.stickyLevelMask != 0 || s.stickyDirMask != 0)) &&
-		!(s.autopull() && s.outCount >= s.pullThresh())
+	s.stallFastNoSide = (!s.sticky() || (s.stickyLevelMask == 0 && s.stickyDirMask == 0)) &&
+		(!s.autopull() || s.outCount < s.pullThresh())
 	switch kind {
 	case pioStallWait:
 		s.waitPol = instr&(1<<7) != 0
@@ -1087,10 +1083,7 @@ func (s *pioSM) refreshSideCache() {
 	s.sideDirs = s.execctrl&(1<<29) != 0
 	s.sideCount = sc
 	if s.sideOpt {
-		s.sideCount = sc - 1
-		if s.sideCount < 0 {
-			s.sideCount = 0
-		}
+		s.sideCount = max(0, sc-1)
 	}
 	if s.sideCount > 0 {
 		s.sideValMsk = 1<<uint(s.sideCount) - 1
@@ -1976,7 +1969,7 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 			continue
 		}
 		pulsed := s.clockTick()
-		if !pulsed && !(s.stalled && s.stallSource == pioSourceForced) {
+		if !pulsed && (!s.stalled || s.stallSource != pioSourceForced) {
 			continue
 		}
 		s.tickPulsed(pulsed)
