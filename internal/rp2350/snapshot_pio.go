@@ -102,6 +102,7 @@ func (p *pioBlock) restore(s PIOState) {
 	p.inputSync1 = s.InputSync1
 	p.inputSync2 = s.InputSync2
 	p.inputLast = s.InputLast
+	p.irqLinesOK = false
 	for i := range p.sm {
 		p.sm[i].restore(s.SM[i])
 	}
@@ -166,6 +167,7 @@ func (m *pioSM) restore(s PIOSMState) {
 	m.execctrl = s.ExecCtrl
 	m.shiftctrl = s.ShiftCtrl
 	m.pinctrl = s.PinCtrl
+	m.refreshSideCache()
 	m.tx = s.TX
 	m.txN = s.TXCount
 	m.rx = s.RX
@@ -174,6 +176,7 @@ func (m *pioSM) restore(s PIOSMState) {
 	m.execPending = s.ExecPending
 	m.execInstr = s.ExecInstr
 	m.stalled = s.Stalled
+	m.stallFastValid = false
 	m.stallKind = s.StallKind
 	m.stallInstr = s.StallInstr
 	m.stallDelay = s.StallDelay

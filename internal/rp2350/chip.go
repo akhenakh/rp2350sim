@@ -208,6 +208,19 @@ type Chip struct {
 	lastPage  uint32
 	lastBlock *regBlock
 
+	// aliasTarget's one-page cache. A cached miss is only stored when every
+	// alias-eligible block is page-aligned with a full 4 KiB window
+	// (aliasPageExact), so a miss anywhere on the page is a page-wide miss.
+	aliasOK        bool
+	aliasPage      uint32
+	aliasBlock     *regBlock
+	aliasDelta     uint32
+	aliasPageExact bool
+	// aliasMissAddr caches one exact address the scan proved unaliased
+	// (DMA FIFO writes hit the same TXF address every transfer).
+	aliasMissAddr uint32
+	aliasMissOK   bool
+
 	// OnDMA reports DMA transfers (diagnostics).
 	OnDMA func(ch int, readAddr, writeAddr, count, ctrl uint32)
 
@@ -335,6 +348,7 @@ func New() *Chip {
 		packageSel:         1, // QFN-60 / RP2350A
 		preferredPartition: -1,
 		xipLatency:         DefaultXIPLatency,
+		aliasPageExact:     true,
 	}
 	c.rom = installBootROM(c)
 	c.Pins = NewPinState()
@@ -425,6 +439,10 @@ func (c *Chip) addRegBlock(b *regBlock) {
 	c.regs = append(c.regs, b)
 	c.byBase[b.base] = b
 	c.lastBlock = nil
+	c.aliasOK, c.aliasMissOK = false, false
+	if !b.noAliases && b.size <= 0x1000 && (b.size != 0x1000 || b.base&0xFFF != 0) {
+		c.aliasPageExact = false
+	}
 	sort.Slice(c.regs, func(i, j int) bool { return c.regs[i].base < c.regs[j].base })
 }
 
@@ -2089,8 +2107,37 @@ func (c *Chip) readMMIO(addr uint32) uint32 {
 }
 
 // aliasTarget resolves the RP2350 atomic register aliases: XOR at +0x1000,
-// SET at +0x2000 and CLR at +0x3000 of a 4 KB register block.
+// SET at +0x2000 and CLR at +0x3000 of a 4 KB register block. The scan is
+// cached per page: DMA FIFO writes resolve the same address every transfer.
 func (c *Chip) aliasTarget(addr uint32) (uint32, *regBlock, bool) {
+	if c.aliasMissOK && addr == c.aliasMissAddr {
+		return 0, nil, false
+	}
+	page := addr &^ 0xFFF
+	if c.aliasOK && page == c.aliasPage {
+		if c.aliasBlock == nil {
+			return 0, nil, false
+		}
+		b := c.aliasBlock
+		if start := b.base + c.aliasDelta; addr >= start && addr < start+b.size {
+			return addr - start, b, true
+		}
+		// Another block may own this address in the same page; rescan.
+	}
+	off, b, ok := c.aliasScan(addr)
+	if ok {
+		c.aliasOK, c.aliasPage, c.aliasBlock = true, page, b
+		c.aliasDelta = (addr - b.base) &^ 0xFFF
+	} else {
+		c.aliasMissAddr, c.aliasMissOK = addr, true
+		if c.aliasPageExact {
+			c.aliasOK, c.aliasPage, c.aliasBlock = true, page, nil
+		}
+	}
+	return off, b, ok
+}
+
+func (c *Chip) aliasScan(addr uint32) (uint32, *regBlock, bool) {
 	for _, b := range c.regs {
 		if b.noAliases || b.size > 0x1000 {
 			continue

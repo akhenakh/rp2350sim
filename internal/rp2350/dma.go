@@ -398,12 +398,25 @@ func (d *dmaBlock) tick() {
 	if mask == 0 {
 		return
 	}
-	start := int(d.next)
-	for i := range 16 {
-		ch := (start + i) & 15
-		if mask&(1<<uint(ch)) == 0 {
+	// Visit the active channels in round-robin order by walking the mask
+	// bits from `next` upward, then wrapping. The plain 16-channel scan
+	// costs sixteen iterations per cycle even for a single channel.
+	lo := mask &^ ((uint16(1) << d.next) - 1)
+	for m := lo; m != 0; {
+		b := m & -m
+		m &^= b
+		ch := bits.TrailingZeros16(b)
+		d.next = uint8((ch + 1) & 15)
+		if !d.dreq(ch) {
 			continue
 		}
+		d.step(ch, &d.ch[ch])
+		return
+	}
+	for m := mask &^ lo; m != 0; {
+		b := m & -m
+		m &^= b
+		ch := bits.TrailingZeros16(b)
 		d.next = uint8((ch + 1) & 15)
 		if !d.dreq(ch) {
 			continue

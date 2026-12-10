@@ -337,6 +337,11 @@ func (c *Chip) Restore(s ChipSnapshot) {
 			copy(b.regs, regs)
 		}
 	}
+	for _, p := range c.pio {
+		if p != nil {
+			p.gpioBaseVal = int(p.block.regs[0x168/4] & 0x10)
+		}
+	}
 	c.io.restore(c)
 	c.partTable = ParsePartitionTable(c.Flash)
 	c.memGen++
@@ -353,6 +358,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.pioInputValid = false
 	c.lastPage = 0
 	c.lastBlock = nil
+	c.aliasOK, c.aliasMissOK = false, false
 	c.core = 0
 	c.writeCore = -1
 	c.inCPU = false

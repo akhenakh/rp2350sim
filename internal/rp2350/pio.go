@@ -43,6 +43,17 @@ type pioBlock struct {
 	inputSync1  uint64
 	inputSync2  uint64
 	inputLast   uint64
+
+	// gpioBaseVal caches GPIOBASE (0 or 16); gpioBase() is called on every
+	// pin access and every synchronizer shift, so it must not re-read the
+	// register file. Updated by GPIOBASE writes, reset and snapshot restore.
+	gpioBaseVal int
+
+	// irqLines caches the last driven INTE/INTF-masked levels so updateIRQ
+	// only pends/clears on an actual transition (FIFO push/pop call it per
+	// word).
+	irqLines   uint8
+	irqLinesOK bool
 }
 
 type pioSM struct {
@@ -85,6 +96,20 @@ type pioSM struct {
 	stallSource uint8
 	execStalled bool
 
+	// Decoded stall condition for the fast blocked check in tickWithInputs,
+	// filled by beginStall and invalidated by any config write that could
+	// change the decode (EXECCTRL/SHIFTCTRL/PINCTRL/GPIOBASE/
+	// INPUT_SYNC_BYPASS). While stalled, sticky masks and outCount cannot
+	// change (only execution changes them), so stallFastNoSide stays exact.
+	stallFastValid  bool
+	stallFastNoSide bool
+	waitPol         bool
+	waitPin         int
+	waitInRange     bool
+	waitBypassBit   uint32
+	waitIRQBlock    *pioBlock
+	waitIRQBit      uint32
+
 	// The source of the instruction currently being attempted.
 	instructionSource uint8
 
@@ -102,6 +127,17 @@ type pioSM struct {
 	sideLastCount int
 	sideLastV     uint32
 	sideLastDirs  bool
+
+	// Decoded side-set/delay configuration, refreshed by PINCTRL/EXECCTRL
+	// writes, reset and snapshot restore. sideSet and instructionDelay ran
+	// these shifts on every instruction.
+	sideBase   int
+	sideCount  int // data pins; 0 means no side-set
+	sideSC     int // raw SIDESET_COUNT field (includes the opt enable bit)
+	sideOpt    bool
+	sideDirs   bool
+	sideValMsk uint32
+	delayMask  int
 }
 
 const (
@@ -172,6 +208,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
+		s.refreshSideCache()
 		s.outCount = 32 // OSR starts empty; PULL ifempty then loads it
 		base := uint32(pioSMBase + i*pioSMStride)
 		p.block.regs[base/4] = s.clkdiv
@@ -197,6 +234,8 @@ func (p *pioBlock) reset() {
 	p.inputSync1 = 0
 	p.inputSync2 = 0
 	p.inputLast = 0
+	p.gpioBaseVal = 0
+	p.irqLines, p.irqLinesOK = 0, false
 	for i := range p.sm {
 		s := &p.sm[i]
 		s.enabled = false
@@ -219,6 +258,7 @@ func (p *pioBlock) reset() {
 		s.stallDelay = 0
 		s.stallSource = pioSourceMemory
 		s.execStalled = false
+		s.stallFastValid = false
 		s.instructionSource = pioSourceMemory
 		s.stickyLevelMask = 0
 		s.stickyLevelVal = 0
@@ -230,6 +270,7 @@ func (p *pioBlock) reset() {
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
+		s.refreshSideCache()
 		base := uint32(pioSMBase + i*pioSMStride)
 		p.block.regs[base/4] = s.clkdiv
 		p.block.regs[(base+4)/4] = s.execctrl
@@ -337,6 +378,9 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off == 0x038: // INPUT_SYNC_BYPASS
 		p.inputBypass = v
+		for i := range p.sm {
+			p.sm[i].stallFastValid = false
+		}
 		return
 	case off == 0x03C || off == 0x040: // debug pad registers are read-only
 		return
@@ -353,10 +397,12 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off == 0x168: // GPIOBASE, only bit 4 is writable
 		p.block.regs[off/4] = v & 0x10
+		p.gpioBaseVal = int(v & 0x10)
 		// The side-set cache holds only the PIO-relative value. A base change
 		// moves every window pin, so force the next side-set to re-drive.
 		for i := range p.sm {
 			p.sm[i].sideLastValid = false
+			p.sm[i].stallFastValid = false
 		}
 		return
 	case off == pioIRQ0INTE, off == pioIRQ0INTF, off == pioIRQ1INTE, off == pioIRQ1INTF:
@@ -381,12 +427,15 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		case 0x04: // EXECCTRL
 			oldSticky := s.execctrl&(1<<17) != 0
 			s.execctrl = v &^ (uint32(1) << 31)
+			s.stallFastValid = false
+			s.refreshSideCache()
 			if oldSticky && s.execctrl&(1<<17) == 0 {
 				s.clearSticky()
 			}
 		case 0x08: // SHIFTCTRL
 			old := s.shiftctrl
 			s.shiftctrl = normalizePIOFIFOJoin(v)
+			s.stallFastValid = false
 			if pioTrace {
 				p.chip.Logger.Debug("pio shiftctrl",
 					slog.Uint64("cycle", p.chip.Cycles),
@@ -408,6 +457,8 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			s.forceInstruction(uint16(v))
 		case 0x14: // PINCTRL
 			s.pinctrl = v
+			s.stallFastValid = false
+			s.refreshSideCache()
 		}
 	}
 }
@@ -428,12 +479,23 @@ func normalizePIOFIFOJoin(v uint32) uint32 {
 // force registers and enables.
 func (p *pioBlock) updateIRQ() {
 	raw := p.intr()
+	var lines uint8
 	for i := range 2 {
 		inte := p.block.regs[(pioIRQ0INTE+uint32(i)*0xC)/4]
 		intf := p.block.regs[(pioIRQ0INTF+uint32(i)*0xC)/4]
-		active := (raw | intf) & inte
+		if (raw|intf)&inte != 0 {
+			lines |= 1 << uint(i)
+		}
+	}
+	// FIFO push/pop call this per word; only a level transition needs to
+	// reach the NVICs.
+	if p.irqLinesOK && lines == p.irqLines {
+		return
+	}
+	p.irqLines, p.irqLinesOK = lines, true
+	for i := range 2 {
 		irq := 15 + 2*p.id + i
-		if active != 0 {
+		if lines&(1<<uint(i)) != 0 {
 			p.chip.PendIRQ(irq)
 		} else {
 			p.chip.ClearPendingIRQ(irq)
@@ -595,6 +657,7 @@ func (s *pioSM) restart() {
 	s.stallInstr = 0
 	s.stallDelay = 0
 	s.execStalled = false
+	s.stallFastValid = false
 	// OSR, X/Y and the free-running clock divider are deliberately preserved.
 }
 
@@ -740,6 +803,12 @@ func (s *pioSM) tick() {
 	// so a stalled forced instruction completes on any cycle, before another
 	// SMx_INSTR write can replace it (piolib's SetX followed by SetY).
 	pulsed := s.clockTick()
+	s.tickPulsed(pulsed)
+}
+
+// tickPulsed is tick() with the divider already advanced by the caller, so
+// the per-cycle loop can skip the call entirely on non-pulsed cycles.
+func (s *pioSM) tickPulsed(pulsed bool) {
 	if s.stalled && s.stallSource == pioSourceForced {
 		s.resumeStalled()
 		return
@@ -850,6 +919,77 @@ func (s *pioSM) beginStall(kind uint8, instr uint16, source uint8) {
 	s.stallInstr = instr
 	s.stallDelay = s.instructionDelay(instr)
 	s.stallSource = source
+	s.decodeStallFast(kind, instr)
+}
+
+// decodeStallFast pre-decodes the stall condition so the per-cycle blocked
+// check is a couple of loads instead of a fresh instruction decode.
+func (s *pioSM) decodeStallFast(kind uint8, instr uint16) {
+	s.stallFastValid = false
+	s.waitIRQBlock = nil
+	s.waitIRQBit = 0
+	s.stallFastNoSide = !(s.sticky() && (s.stickyLevelMask != 0 || s.stickyDirMask != 0)) &&
+		!(s.autopull() && s.outCount >= s.pullThresh())
+	switch kind {
+	case pioStallWait:
+		s.waitPol = instr&(1<<7) != 0
+		index := int(instr & 0x1F)
+		switch int(instr>>5) & 3 {
+		case 0:
+			s.waitInRange = true
+			s.waitPinOffset(index)
+		case 1:
+			s.waitInRange = index < s.inCountPins()
+			s.waitPinOffset(int((s.pinctrl>>15)&0x1F) + index)
+		case 2:
+			flag := index & 7
+			p := s.p
+			switch (index >> 3) & 3 {
+			case 2:
+				flag = (flag &^ 3) | ((flag + s.idx) & 3)
+			case 1:
+				p = s.p.chip.pio[(s.p.id+2)%3]
+			case 3:
+				p = s.p.chip.pio[(s.p.id+1)%3]
+			}
+			if p == nil {
+				return
+			}
+			s.waitIRQBlock, s.waitIRQBit = p, 1<<uint(flag)
+		default:
+			s.waitInRange = true
+			s.waitPinOffset(int((s.execctrl>>24)&0x1F) + index)
+		}
+		s.stallFastValid = true
+	case pioStallIRQ:
+		if int(instr>>5)&7 != 1 {
+			return
+		}
+		index := int(instr & 0x1F)
+		flag := index & 7
+		p := s.p
+		switch (index >> 3) & 3 {
+		case 1:
+			p = s.p.chip.pio[(s.p.id+2)%3]
+		case 2:
+			flag = (flag &^ 3) | ((flag + s.idx) & 3)
+		case 3:
+			p = s.p.chip.pio[(s.p.id+1)%3]
+		}
+		if p == nil {
+			return
+		}
+		s.waitIRQBlock, s.waitIRQBit = p, 1<<uint(flag)
+		s.stallFastValid = true
+	case pioStallPush, pioStallInPush:
+		s.stallFastValid = true
+	}
+}
+
+func (s *pioSM) waitPinOffset(offset int) {
+	offset &= 31
+	s.waitPin = s.p.gpioBaseVal + offset
+	s.waitBypassBit = 1 << uint(offset)
 }
 
 func (s *pioSM) resumeStall() bool {
@@ -935,35 +1075,49 @@ func (s *pioSM) advance() {
 	}
 }
 
-func (s *pioSM) sideSet(instr uint16) (base, count int, v uint32, dirs, enabled bool) {
-	// PINCTRL.SIDESET_COUNT counts field MSBs including the optional
-	// enable bit (EXECCTRL.SIDE_EN), so opt leaves count-1 data bits
-	// below the enable bit at instruction bit 12.
+// refreshSideCache decodes the side-set and delay shapes from PINCTRL/
+// EXECCTRL. PINCTRL.SIDESET_COUNT counts field MSBs including the optional
+// enable bit (EXECCTRL.SIDE_EN), so opt leaves count-1 data bits below the
+// enable bit at instruction bit 12.
+func (s *pioSM) refreshSideCache() {
 	sc := int((s.pinctrl >> 29) & 7)
-	opt := s.execctrl&(1<<30) != 0
-	dataCount := sc
-	if opt {
-		if sc == 0 {
-			return 0, 0, 0, false, false
+	s.sideSC = sc
+	s.sideOpt = s.execctrl&(1<<30) != 0
+	s.sideBase = int((s.pinctrl >> 10) & 0x1F)
+	s.sideDirs = s.execctrl&(1<<29) != 0
+	s.sideCount = sc
+	if s.sideOpt {
+		s.sideCount = sc - 1
+		if s.sideCount < 0 {
+			s.sideCount = 0
 		}
-		dataCount = sc - 1
 	}
-	if dataCount == 0 {
+	if s.sideCount > 0 {
+		s.sideValMsk = 1<<uint(s.sideCount) - 1
+	} else {
+		s.sideValMsk = 0
+	}
+	if sc >= 5 {
+		s.delayMask = 0
+	} else {
+		s.delayMask = 1<<uint(5-sc) - 1
+	}
+}
+
+func (s *pioSM) sideSet(instr uint16) (base, count int, v uint32, dirs, enabled bool) {
+	if s.sideCount == 0 {
 		return 0, 0, 0, false, false
 	}
-	base = int((s.pinctrl >> 10) & 0x1F)
-	dirs = s.execctrl&(1<<29) != 0
-	if opt {
-		enabled = (instr>>12)&1 != 0
+	if s.sideOpt {
+		enabled = instr>>12&1 != 0
 		if enabled {
-			v = uint32(instr>>uint(13-sc)) & (1<<uint(dataCount) - 1)
+			v = uint32(instr>>uint(13-s.sideSC)) & s.sideValMsk
 		}
 	} else {
 		enabled = true
-		v = uint32(instr>>uint(13-sc)) & (1<<uint(sc) - 1)
+		v = uint32(instr>>uint(13-s.sideSC)) & s.sideValMsk
 	}
-	count = dataCount
-	return base, count, v, dirs, enabled
+	return s.sideBase, s.sideCount, v, s.sideDirs, enabled
 }
 
 func (s *pioSM) applySide(instr uint16) {
@@ -983,20 +1137,19 @@ func (s *pioSM) applySide(instr uint16) {
 }
 
 func (s *pioSM) instructionDelay(instr uint16) int {
-	// The count is inclusive of the opt enable bit, so the delay is the
-	// low 5-count field bits in both modes.
-	sc := int((s.pinctrl >> 29) & 7)
-	if sc >= 5 {
-		return 0
-	}
-	return int(instr>>8) & (1<<uint(5-sc) - 1)
+	// The delayMask is precomputed in refreshSideCache: the count is
+	// inclusive of the opt enable bit, so the delay is the low 5-count
+	// field bits in both modes, and zero when the count reaches 5.
+	return int(instr>>8) & s.delayMask
 }
 
 // ---- pin access ----
 
 // gpioBase is the block-wide PIO GPIO base (PIO_GPIOBASE, values 0 or 16).
-// On RP2350B it shifts PIO's 32-pin window to GPIO 16..47.
-func (p *pioBlock) gpioBase() int { return int(p.block.regs[0x168/4] & 0x10) }
+// On RP2350B it shifts PIO's 32-pin window to GPIO 16..47. The value is
+// cached in gpioBaseVal (kept in step by the GPIOBASE write path, reset and
+// snapshot restore) because pin access reads it per pin.
+func (p *pioBlock) gpioBase() int { return p.gpioBaseVal }
 
 // pinAt maps a PIO pin offset to a system GPIO using GPIOBASE.
 func (p *pioBlock) pinAt(offset int) int { return p.gpioBase() + (offset & 31) }
@@ -1012,8 +1165,50 @@ func (s *pioSM) writePinRange(base, count int, v uint32, dirs bool) {
 	s.writePinMask(base, 1<<uint(count)-1, v, dirs)
 }
 
+// writePinMaskBulk is the level-write fast path for writePinMask: when
+// every pin in the mask is routed to this PIO block (the streaming case:
+// a 16-bit pixel word per PCLK), update the output latch in bulk and fire
+// change notifications only for pins whose resolved level actually flipped.
+// It reports false when any pin needs the per-pin path (routed elsewhere, or
+// owned by a peripheral level override), leaving the latches untouched.
+func (s *pioSM) writePinMaskBulk(base int, mask, v uint32) bool {
+	p := s.p
+	pins64 := uint64(bits.RotateLeft32(mask, base&31)) << uint(p.gpioBaseVal)
+	sel := pioFuncSel(p.id)
+	for m := pins64; m != 0; m &= m - 1 {
+		if int(p.chip.Pins.Func[bits.TrailingZeros64(m)]) != int(sel) {
+			return false
+		}
+	}
+	pins := p.chip.Pins
+	if pins.LevelOverride != nil && (!pins.LevelOverridePWM || pins.pwmPins&pins64 != 0) {
+		return false
+	}
+	val64 := uint64(bits.RotateLeft32(v, base&31)) << uint(p.gpioBaseVal)
+	p.outVal = p.outVal&^pins64 | val64&pins64
+	oldOut := pins.Out
+	pins.Out = oldOut&^pins64 | val64&pins64
+	if pins.OnChange != nil || pins.irqChange != nil || len(pins.changeListeners) != 0 {
+		// Only a pin the pad actually drives (OE set, not isolated, not
+		// output-disabled) changes on the wire when its latch flips; the
+		// override-owned pins were excluded above.
+		changed := (oldOut ^ pins.Out) & pins.OE &^ pins.padISO &^ pins.padOD & pins64
+		for changed != 0 {
+			pin := bits.TrailingZeros64(changed)
+			changed &^= 1 << uint(pin)
+			pins.fireChange(pin, pins.Out&(1<<uint(pin)) != 0)
+		}
+	}
+	return true
+}
+
 func (s *pioSM) writePinMask(base int, mask, v uint32, dirs bool) {
-	pioBase := s.p.gpioBase()
+	if !dirs {
+		if s.writePinMaskBulk(base, mask, v) {
+			return
+		}
+	}
+	pioBase := s.p.gpioBaseVal
 	for mask != 0 {
 		i := bits.TrailingZeros32(mask)
 		mask &= mask - 1
@@ -1059,14 +1254,10 @@ func (s *pioSM) pinMask(base, count int) uint32 {
 // sideMask is the configured side-set pin window in PIO pin space. It does
 // not depend on the instruction, only on PINCTRL.
 func (s *pioSM) sideMask() uint32 {
-	count := int((s.pinctrl >> 29) & 7)
-	if s.execctrl&(1<<30) != 0 && count > 0 {
-		count-- // the count includes the opt enable bit, not a pin
-	}
-	if count == 0 {
+	if s.sideCount == 0 {
 		return 0
 	}
-	return s.pinMask(int((s.pinctrl>>10)&0x1F), count)
+	return s.pinMask(s.sideBase, s.sideCount)
 }
 
 // noteMainMask drops the side-set cache when a main or sticky pin write can
@@ -1719,19 +1910,76 @@ func (c *Chip) pioInputLevels() uint64 {
 // cycle still reaches inputSync2 exactly one cycle after inputSync1. Pins
 // marked in INPUT_SYNC_BYPASS take the raw level in both stages.
 func (p *pioBlock) syncInputs(raw uint64) {
-	bypass := uint64(p.inputBypass) << uint(p.gpioBase())
+	bypass := uint64(p.inputBypass) << uint(p.gpioBaseVal)
 	old1 := p.inputSync1
 	p.inputSync1 = raw
 	p.inputSync2 = (old1 &^ bypass) | (raw & bypass)
 	p.inputLast = raw
 }
 
+// stallBlocked reports this cycle whether a stalled SM provably cannot
+// progress and the full tick() would have no side effect beyond advancing
+// its clock divider. The condition is the one decoded at stall entry: a
+// tick may be skipped only when that decode is still valid, when no sticky
+// drive or autopull refill would have happened before the re-test, and
+// when the decoded condition itself is still false. The wait is therefore
+// re-evaluated every cycle and passes on the same cycle the full tick
+// would have resumed it.
+func (s *pioSM) stallBlocked() bool {
+	if !s.stalled || s.delay != 0 || s.stallSource != pioSourceMemory ||
+		!s.stallFastValid || !s.stallFastNoSide {
+		return false
+	}
+	switch s.stallKind {
+	case pioStallWait:
+		if s.waitIRQBlock != nil {
+			return (s.waitIRQBlock.irq&s.waitIRQBit != 0) != s.waitPol
+		}
+		if s.p.inputBypass&s.waitBypassBit != 0 {
+			return false // bypass pins read the raw pad; let tick() decide
+		}
+		level := s.waitInRange && s.p.inputSync2&(uint64(1)<<uint(s.waitPin)) != 0
+		return level != s.waitPol
+	case pioStallIRQ:
+		return s.waitIRQBlock.irq&s.waitIRQBit != 0
+	case pioStallPush, pioStallInPush:
+		return s.rxFull()
+	default:
+		return false
+	}
+}
+
 func (p *pioBlock) tickWithInputs(raw uint64) {
-	p.syncInputs(raw)
-	for mask := p.active | p.clocking | p.forced; mask != 0; {
+	mask := p.active | p.clocking | p.forced
+	settled := p.inputLast == raw && p.inputSync1 == p.inputSync2
+	if mask == 0 && settled {
+		// No SM to clock and the synchronizer has settled on the current
+		// levels: syncing again would be the identity.
+		return
+	}
+	if !settled {
+		p.syncInputs(raw)
+	}
+	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
-		p.sm[i].tick()
+		s := &p.sm[i]
+		if s.stallBlocked() {
+			// The instruction cannot complete this cycle and tick()
+			// would only advance the divider before re-testing it;
+			// keep the divider exact and skip the rest. The wait is
+			// re-evaluated every cycle, so it passes on the same
+			// cycle it would have through the full tick.
+			if s.divThr != 256 {
+				s.clockTick()
+			}
+			continue
+		}
+		pulsed := s.clockTick()
+		if !pulsed && !(s.stalled && s.stallSource == pioSourceForced) {
+			continue
+		}
+		s.tickPulsed(pulsed)
 	}
 }
 

@@ -320,27 +320,39 @@ func (p *PinState) fireChange(pin int, level bool) {
 
 func (p *PinState) setOutput(pin int, level bool) {
 	bit := uint64(1) << uint(pin)
+	// The latch already holds the level: the resolved level cannot change,
+	// and PIO side-set/sticky paths re-drive unchanged pins constantly.
+	if p.Out&bit != 0 == level {
+		return
+	}
 	before := p.rawLevel(pin)
 	if level {
 		p.Out |= bit
 	} else {
 		p.Out &^= bit
 	}
-	if p.rawLevel(pin) != before && (p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0) {
-		p.fireChange(pin, p.rawLevel(pin))
+	if p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0 {
+		if after := p.rawLevel(pin); after != before {
+			p.fireChange(pin, after)
+		}
 	}
 }
 
 func (p *PinState) setOE(pin int, oe bool) {
 	bit := uint64(1) << uint(pin)
+	if p.OE&bit != 0 == oe {
+		return
+	}
 	before := p.rawLevel(pin)
 	if oe {
 		p.OE |= bit
 	} else {
 		p.OE &^= bit
 	}
-	if p.rawLevel(pin) != before && (p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0) {
-		p.fireChange(pin, p.rawLevel(pin))
+	if p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0 {
+		if after := p.rawLevel(pin); after != before {
+			p.fireChange(pin, after)
+		}
 	}
 }
 
