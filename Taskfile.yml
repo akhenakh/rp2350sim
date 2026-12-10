@@ -198,6 +198,7 @@ tasks:
       - firmware:debugvars
       - firmware:lcd
       - firmware:touchlcd
+      - firmware:touchlcd4
       - firmware:piotest
       - firmware:pico2w
       - firmware:pico2wnet
@@ -1020,6 +1021,25 @@ tasks:
     deps: [build, firmware:touchlcd]
     cmds:
       - '{{.EMU}} -fw {{.BUILD}}/touchlcd.elf -seconds 3 -touch-lcd2 -touch 120,200 -touch-at 1s -touch-hold 500ms'
+
+  firmware:touchlcd4:
+    desc: Build the RP2350-Touch-LCD-4 example firmware
+    dir: firmware/touchlcd4
+    sources:
+      - main.go
+      - go.mod
+      - go.sum
+    generates:
+      - '../../{{.BUILD}}/touchlcd4.elf'
+    cmds:
+      - mkdir -p ../../{{.BUILD}}
+      - '{{.TINYGO}} build -target=pico-plus2 -o ../../{{.BUILD}}/touchlcd4.elf .'
+
+  run:touchlcd4:
+    desc: Run the Touch-LCD-4 example with a deterministic touch
+    deps: [build, firmware:touchlcd4]
+    cmds:
+      - '{{.EMU}} -fw {{.BUILD}}/touchlcd4.elf -seconds 4 -board touch-lcd4 -touch 240,240 -touch-at 2s -touch-hold 800ms -expect "touchlcd4 ready" -expect "touchlcd4 touch x=240 y=240" -expect "touchlcd4 can rx id=292 len=4"'
 
   touchlcd:
     desc: Run the Touch-LCD-2 example and export its framebuffer

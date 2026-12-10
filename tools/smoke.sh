@@ -157,6 +157,14 @@ else
 fi
 contains "scenario console report" "touchlcd touch" "$out"
 
+# --- RP2350-Touch-LCD-4 -----------------------------------------------------
+out=$("$EMU" -fw "$BUILD/touchlcd4.elf" -seconds 4 -quiet -board touch-lcd4 \
+	-touch 240,240 -touch-at 2s -touch-hold 800ms 2>&1)
+contains "GT911 touch" "touchlcd4 touch x=240 y=240" "$out"
+contains "QMI8658 IMU (LCD-4)" "touchlcd4 imu ax=0 ay=0 az=-1000" "$out"
+contains "PCF85063 RTC" "touchlcd4 rtc 2024-11-22 10:15:" "$out"
+contains "XL2515 CAN via TinyGo mcp2515" "touchlcd4 can rx id=292 len=4" "$out"
+
 # --- SD card backed by a host directory -------------------------------------
 mkdir -p "$BUILD/sdhost"
 printf 'host file\n' >"$BUILD/sdhost/HOST.TXT"
