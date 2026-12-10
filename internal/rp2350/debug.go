@@ -105,7 +105,7 @@ func (d *Debugger) Reset() {
 }
 
 func (d *Debugger) checkPC(core int, pc uint32, cycle uint64) bool {
-	if d.Stopped || !d.Breakpoints[pc] {
+	if d.Stopped || len(d.Breakpoints) == 0 || !d.Breakpoints[pc] {
 		return false
 	}
 	if d.skipValid && pc == d.skipPC && core == d.skipCore {
