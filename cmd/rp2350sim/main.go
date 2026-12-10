@@ -308,6 +308,7 @@ func main() {
 		profileTop   = flag.Int("profile-top", 0, "log the N hottest functions at exit")
 		allowHalt    = flag.Bool("allow-halt", false, "exit 0 even when a core halts")
 		hangCycles   = flag.Uint64("hang-cycles", 30_000_000, "tight-loop detection threshold in cycles (0 disables)")
+		noSMFusion   = flag.Bool("no-sm-fusion", false, "disable the fused scanline fast path (spike bisection switch; results identical)")
 		keepAfter    = flag.Bool("continue-after-halt", false, "keep peripherals running after a core halts (PIO/PWM keep driving)")
 		serialTCP    = flag.String("serial-tcp", "", "bridge UARTs to TCP: uart:addr[,uart:addr] (use 127.0.0.1:0 for an automatic port)")
 		cpuProfile   = flag.String("cpuprofile", "", "write a CPU profile to this path")
@@ -807,6 +808,7 @@ func main() {
 		dbgInfo, _ = debug.Load(*path)
 	}
 	c := rp2350.New()
+	c.DisableSMFusion = *noSMFusion
 	c.Logger = log
 	if *rp2350b {
 		c.SetPackage(rp2350.PackageQFN80)

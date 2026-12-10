@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
+	"os"
 	"sort"
 	"strings"
 
@@ -258,6 +259,11 @@ type Chip struct {
 	// runs leave it nil.
 	Debug *Debugger
 
+	// DisableSMFusion turns off the fused scanline fast path (spike
+	// branch). Host-side only; results are identical either way, this
+	// is purely a speed/bisection switch. RP2350SIM_NO_FUSE also sets it.
+	DisableSMFusion bool
+
 	// IRQCount counts delivered exceptions (diagnostics).
 	IRQCount uint64
 	usbPoll  int
@@ -350,6 +356,7 @@ func New() *Chip {
 		xipLatency:         DefaultXIPLatency,
 		aliasPageExact:     true,
 	}
+	c.DisableSMFusion = os.Getenv("RP2350SIM_NO_FUSE") != ""
 	c.rom = installBootROM(c)
 	c.Pins = NewPinState()
 	c.io.init(c)

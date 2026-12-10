@@ -194,6 +194,84 @@ func TestParkUnpulsedDivider(t *testing.T) {
 	}
 }
 
+// TestPixelLoopRunEquivalence is the differential harness for the
+// streaming pixel loop: a side-set PCLK generator SM plus a
+// pull/wait/out/wait/jmp pixel SM, driven per-cycle (Step) vs batched
+// (Run with jumps/bursts). Per-cycle data-pin traces and final SM state
+// must match exactly. This is the gate any fused/event-driven
+// reimplementation of this loop must keep green.
+func TestPixelLoopRunEquivalence(t *testing.T) {
+	setup := func() (*Chip, *pioSM, *pioSM, *[]uint16) {
+		c := New()
+		c.CPU0.Sleeping = true
+		c.CPU1.Parked = true
+		p := c.pio[0]
+		c.Write32(padsBase+4+5*4, 1<<6) // GP5 IE on
+		c.Write32(0x40028000+4+5*8, uint32(pioFuncSel(0)))
+		for pin := range 16 {
+			c.Write32(0x40028000+4+uint32(pin*8), uint32(pioFuncSel(0)))
+		}
+		c.Pins.OE |= 1 << 5 // generator side-set drives values; OE on
+		gen := &p.sm[0]
+		p.mem[0] = 0xB042                                   // nop side 1
+		p.mem[1] = 0xA042                                   // nop side 0
+		c.Write32(pioBase0+pioSMBase+0x04, 1<<12)           // EXECCTRL wrap_top=1
+		c.Write32(pioBase0+pioSMBase+0x14, (1<<29)|(5<<10)) // PINCTRL sideset count1 base5
+		c.Write32(pioBase0+pioSMBase, 4<<16)                // CLKDIV 4
+		rgb := &p.sm[1]
+		p.mem[2] = 0x80A0 // pull block
+		p.mem[3] = 0x2005 // wait 0 pin 5
+		p.mem[4] = 0x6010 // out pins, 16
+		p.mem[5] = 0x2085 // wait 1 pin 5
+		p.mem[6] = 0x0042 // jmp x--, 2
+		p.mem[7] = 0x0007 // spin after last pixel
+		rgb.x = 40
+		c.Write32(pioBase0+pioSMBase+pioSMStride+0x14, 16<<20) // PINCTRL out_count=16
+		c.Write32(pioBase0, 0b11)
+		trace := []uint16{}
+		next := uint32(0)
+		c.AddPeriodicHook(1, func() {
+			trace = append(trace, uint16(c.Pins.Out&0xFFFF))
+			for rgb.txN < 4 {
+				rgb.pushTx(next<<8 | next)
+				next++
+			}
+		})
+		return c, gen, rgb, &trace
+	}
+
+	ref, genA, rgbA, traceA := setup()
+	for range 4000 {
+		ref.Step()
+	}
+	got, genB, rgbB, traceB := setup()
+	got.Run(4000)
+
+	if len(*traceA) != len(*traceB) {
+		t.Fatalf("trace lengths %d vs %d", len(*traceA), len(*traceB))
+	}
+	for i := range *traceA {
+		if (*traceA)[i] != (*traceB)[i] {
+			t.Fatalf("trace diverged at cycle %d: ref %#06x run %#06x", i, (*traceA)[i], (*traceB)[i])
+		}
+	}
+	genA.clearPark()
+	genB.clearPark()
+	rgbA.clearPark()
+	rgbB.clearPark()
+	if rgbA.x != rgbB.x || rgbA.pc != rgbB.pc || rgbA.osr != rgbB.osr ||
+		rgbA.outCount != rgbB.outCount || rgbA.txN != rgbB.txN {
+		t.Fatalf("rgb SM diverged: ref x=%d pc=%d osr=%#x out=%d txN=%d, run x=%d pc=%d osr=%#x out=%d txN=%d",
+			rgbA.x, rgbA.pc, rgbA.osr, rgbA.outCount, rgbA.txN, rgbB.x, rgbB.pc, rgbB.osr, rgbB.outCount, rgbB.txN)
+	}
+	if genA.acc != genB.acc || genA.pc != genB.pc {
+		t.Fatalf("generator diverged: ref acc=%d pc=%d, run acc=%d pc=%d", genA.acc, genA.pc, genB.acc, genB.pc)
+	}
+	if rgbA.x != 0xFFFFFFFF {
+		t.Fatalf("pixel loop did not run to completion: x=%#x, want wrapped -1 after 41 pixels", rgbA.x)
+	}
+}
+
 // A divider-bound SM driven by Run (which jumps between wake cycles)
 // must land on exactly the per-cycle Step state: same executions, same
 // final accumulator.
