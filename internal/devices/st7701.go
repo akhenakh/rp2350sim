@@ -50,6 +50,8 @@ type ST7701RGB struct {
 	sleeping bool
 
 	visualGen uint64
+	de        bool
+	dataMask  uint64
 	draws     uint64 // completed scans (DE falling past the last line)
 	pixels    uint64
 
@@ -81,7 +83,11 @@ func NewST7701RGB(chip *rp2350.Chip, pins ST7701Pins, width, height int) *ST7701
 		sleeping:  true,
 		dirtyMinY: 0, dirtyMaxY: height - 1,
 	}
-	chip.Pins.AddChangeListener(d.onPin)
+	d.dataMask = uint64(0xFFFF) << uint(pins.Data0)
+	d.de = chip.Pins.Level(pins.DE)
+	mask := uint64(1<<uint(pins.CS) | 1<<uint(pins.SCK) | 1<<uint(pins.SDA) |
+		1<<uint(pins.RST) | 1<<uint(pins.DE) | 1<<uint(pins.VSYNC) | 1<<uint(pins.PCLK))
+	chip.Pins.AddMaskChangeListener(mask, d.onPin)
 	return d
 }
 
@@ -105,6 +111,7 @@ func (d *ST7701RGB) onPin(pin int, level bool) {
 			d.capturePixel()
 		}
 	case d.Pins.DE:
+		d.de = level
 		if !level {
 			d.x = 0
 			d.y++
@@ -146,11 +153,15 @@ func (d *ST7701RGB) onPin(pin int, level bool) {
 
 // capturePixel stores one RGB565 word at the scan position when DE is high.
 func (d *ST7701RGB) capturePixel() {
-	levels := d.Chip.Pins.Levels()
-	if levels>>uint(d.Pins.DE)&1 == 0 {
+	if !d.de {
 		return
 	}
-	px := uint16((levels >> uint(d.Pins.Data0)) & 0xFFFF)
+	var px uint16
+	if v, ok := d.Chip.Pins.DataWordFast(d.Pins.Data0); ok {
+		px = v
+	} else {
+		px = uint16((d.Chip.Pins.Levels() >> uint(d.Pins.Data0)) & 0xFFFF)
+	}
 	if d.x >= 0 && d.x < d.Width && d.y >= 0 && d.y < d.Height {
 		d.frame[d.y*d.Width+d.x] = px
 		d.pixels++

@@ -100,7 +100,7 @@ func NewST7789(chip *rp2350.Chip, cs, dc, rst, width, height int) *ST7789 {
 	}
 	d.gram = make([]uint16, d.gramWidth*d.gramHeight)
 	d.reset()
-	chip.Pins.AddChangeListener(d.onPinChange)
+	chip.Pins.AddMaskChangeListener(1<<uint(d.CS)|1<<uint(d.DC)|1<<uint(d.RST), d.onPinChange)
 	return d
 }
 

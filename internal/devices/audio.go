@@ -94,11 +94,11 @@ func NewAudio(chip *rp2350.Chip, cfg AudioConfig) *AudioDecoder {
 	}
 	switch cfg.Kind {
 	case AudioI2S:
-		chip.Pins.AddChangeListener(d.onPin)
+		chip.Pins.AddMaskChangeListener(1<<uint(cfg.BCLK), d.onPin)
 	case AudioPDM:
-		chip.Pins.AddChangeListener(d.onPin)
+		chip.Pins.AddMaskChangeListener(1<<uint(cfg.Clock), d.onPin)
 	case AudioPWM:
-		chip.Pins.AddChangeListener(d.onPin)
+		chip.Pins.AddMaskChangeListener(1<<uint(cfg.Pin), d.onPin)
 		d.pwmHighSince = chip.Cycles
 		d.pwmHighLevel = chip.Pins.Level(cfg.Pin)
 		chip.AddPeriodicHook(d.pwmWindow, d.samplePWMWindow)

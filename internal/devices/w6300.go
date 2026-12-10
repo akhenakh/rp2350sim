@@ -174,7 +174,7 @@ func NewW6300(chip *rp2350.Chip, cs int) *W6300 {
 	w.common[w6CIDR2] = 0x11
 	w.common[w6SYCR0] = 0x80
 	w.common[w6SYCR1] = 0x80
-	chip.Pins.AddChangeListener(w.csEdge)
+	chip.Pins.AddMaskChangeListener(1<<uint(w.CS), w.csEdge)
 	return w
 }
 

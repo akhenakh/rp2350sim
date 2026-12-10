@@ -267,7 +267,7 @@ func NewNRF24(c *rp2350.Chip, cfg NRF24Config) *NRF24 {
 	}
 	n.deadline = c.AddDeadline(n.onDeadline)
 	n.reset()
-	c.Pins.AddChangeListener(func(pin int, level bool) {
+	c.Pins.AddMaskChangeListener(1<<uint(n.cs)|1<<uint(n.ce), func(pin int, level bool) {
 		switch pin {
 		case n.cs:
 			if !level {

@@ -115,6 +115,7 @@ type PinStateSnapshot struct {
 	LatchedPullUp uint64
 	PullUpMask    uint64
 	PwmPins       uint64
+	PioPinsMask   [3]uint64
 	ExtLevel      uint64
 	ExtValid      uint64
 	Analog        [48]float32
@@ -425,6 +426,7 @@ func (p *PinState) snapshot() PinStateSnapshot {
 		LatchedPullUp: p.latchedPullUp,
 		PullUpMask:    p.pullUpMask,
 		PwmPins:       p.pwmPins,
+		PioPinsMask:   p.pioPinsMask,
 		ExtLevel:      p.ExtLevel,
 		ExtValid:      p.ExtValid,
 		Analog:        p.Analog,
@@ -447,6 +449,7 @@ func (p *PinState) restore(s PinStateSnapshot) {
 	p.latchedPullUp = s.LatchedPullUp
 	p.pullUpMask = s.PullUpMask
 	p.pwmPins = s.PwmPins
+	p.pioPinsMask = s.PioPinsMask
 	p.ExtLevel = s.ExtLevel
 	p.ExtValid = s.ExtValid
 	p.Analog = s.Analog

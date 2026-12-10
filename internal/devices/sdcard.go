@@ -70,7 +70,7 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir string) (*SDCard, error
 		// Transfer never observes the deassertion. Reset the frame state on
 		// the rising edge instead of leaking a partial command into the next
 		// selection.
-		chip.Pins.AddChangeListener(func(pin int, level bool) {
+		chip.Pins.AddMaskChangeListener(1<<uint(cs), func(pin int, level bool) {
 			if pin == cs && level {
 				card.deselect()
 			}

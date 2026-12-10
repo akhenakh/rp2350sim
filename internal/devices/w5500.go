@@ -148,7 +148,7 @@ func NewW5500(chip *rp2350.Chip, cs int) *W5500 {
 		w.txMem[i] = make([]byte, 16*1024)
 		w.rxMem[i] = make([]byte, 16*1024)
 	}
-	chip.Pins.AddChangeListener(w.csEdge)
+	chip.Pins.AddMaskChangeListener(1<<uint(w.CS), w.csEdge)
 	return w
 }
 

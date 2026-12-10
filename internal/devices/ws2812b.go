@@ -47,7 +47,7 @@ const (
 // NewWS2812B creates a monitor for the strip wired to pin.
 func NewWS2812B(chip *rp2350.Chip, pin int) *WS2812B {
 	w := &WS2812B{Chip: chip, Pin: pin}
-	chip.Pins.AddChangeListener(w.onPin)
+	chip.Pins.AddMaskChangeListener(1<<uint(w.Pin), w.onPin)
 	w.deadline = chip.AddDeadline(w.latchIfReset)
 	return w
 }

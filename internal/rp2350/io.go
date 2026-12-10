@@ -44,8 +44,15 @@ type PinState struct {
 	OnChange func(pin int, level bool)
 	// changeListeners are additional edge observers (decoders, bus models).
 	// They are kept separate so an application can use OnChange for its own
-	// chaining without dropping device listeners.
-	changeListeners []func(pin int, level bool)
+	// chaining without dropping device listeners. Each carries a pin mask
+	// so hot paths (PIO bulk writes) can skip listeners that do not care
+	// about the pins being driven; watchedMask is their union (all pins
+	// when OnChange/irqChange is installed).
+	changeListeners []pinListener
+	watchedMask     uint64
+	// pioPinsMask[b] is the set of pins currently routed to PIO block b,
+	// maintained on FUNCSEL writes for the bulk level-write fast path.
+	pioPinsMask [3]uint64
 	// irqChange is the GPIO interrupt bank's optional hot-path observer. It is
 	// installed only after firmware first reads or enables GPIO interrupts.
 	irqChange func(pin int, level bool)
@@ -75,6 +82,7 @@ func (p *PinState) reset() {
 	p.PullDown = [48]bool{}
 	p.pullUpMask = 0
 	p.pwmPins = 0
+	p.pioPinsMask = [3]uint64{}
 	p.padIE = 0
 	p.padOD = 0
 	p.padISO = 1<<48 - 1
@@ -301,8 +309,48 @@ func (p *PinState) notifyChange(pin int, before bool) {
 // added by any number of devices independently.
 func (p *PinState) AddChangeListener(fn func(pin int, level bool)) {
 	if fn != nil {
-		p.changeListeners = append(p.changeListeners, fn)
+		p.changeListeners = append(p.changeListeners, pinListener{mask: ^uint64(0), fn: fn})
+		p.watchedMask = ^uint64(0)
 	}
+}
+
+// AddMaskChangeListener registers an edge observer for only the pins in
+// mask; other pins' transitions do not invoke it.
+func (p *PinState) AddMaskChangeListener(mask uint64, fn func(pin int, level bool)) {
+	if fn != nil && mask != 0 {
+		p.changeListeners = append(p.changeListeners, pinListener{mask: mask, fn: fn})
+		p.watchedMask |= mask
+	}
+}
+
+type pinListener struct {
+	mask uint64
+	fn   func(pin int, level bool)
+}
+
+// watchedMask64 is the union of pins any edge observer can fire for:
+// all pins while OnChange/irqChange (unmasked observers) are installed.
+func (p *PinState) watchedMask64() uint64 {
+	if p.OnChange != nil || p.irqChange != nil {
+		return ^uint64(0)
+	}
+	return p.watchedMask
+}
+
+// DataWordFast returns the 16 bits on pins [data0, data0+16) directly from
+// the output latch when the pad view for those pins is the identity (all
+// driven outputs, no isolation/output-disable/input-gate bits, and no
+// peripheral level override on them). ok=false means the caller must fall
+// back to Levels().
+func (p *PinState) DataWordFast(data0 int) (uint16, bool) {
+	mask := uint64(0xFFFF) << uint(data0)
+	if p.OE&mask != mask || (p.padISO|p.padOD|p.pwmPins)&mask != 0 || p.padIE&mask != mask {
+		return 0, false
+	}
+	if p.LevelOverride != nil && (!p.LevelOverridePWM || p.pwmPins&mask != 0) {
+		return 0, false
+	}
+	return uint16(p.Out >> uint(data0)), true
 }
 
 // fireChange reports one resolved-level transition to every observer.
@@ -313,8 +361,11 @@ func (p *PinState) fireChange(pin int, level bool) {
 	if p.irqChange != nil {
 		p.irqChange(pin, level)
 	}
-	for _, fn := range p.changeListeners {
-		fn(pin, level)
+	bit := uint64(1) << uint(pin)
+	for _, l := range p.changeListeners {
+		if l.mask&bit != 0 {
+			l.fn(pin, level)
+		}
 	}
 }
 
@@ -416,6 +467,13 @@ func (io *ioBank) init(c *Chip) {
 				c.Pins.pwmPins |= bit
 			} else {
 				c.Pins.pwmPins &^= bit
+			}
+			for id := range c.Pins.pioPinsMask {
+				if int(c.Pins.Func[pin]) == 6+id {
+					c.Pins.pioPinsMask[id] |= bit
+				} else {
+					c.Pins.pioPinsMask[id] &^= bit
+				}
 			}
 			if c.pwm != nil {
 				if old == pwmFuncSel && c.Pins.Func[pin] != pwmFuncSel {
