@@ -37,6 +37,44 @@ func TestMCP2515LoopbackPeer(t *testing.T) {
 	_ = peer
 }
 
+// TestMCP2515TxreqWrite drives a frame the XL2515 BSP way: registers are
+// written with WRITE and transmission is requested by setting TXREQ in
+// TXBnCTRL, with no RTS command.
+func TestMCP2515TxreqWrite(t *testing.T) {
+	c := rp2350.New()
+	bus := NewCANBus(c)
+	NewCANPeer(bus, 0x123, 0x124, false)
+	m := NewMCP2515(c, bus, 5, 44)
+
+	write := func(reg byte, vals ...byte) {
+		m.Select()
+		m.Transfer(0x02)
+		m.Transfer(reg)
+		for _, v := range vals {
+			m.Transfer(v)
+		}
+	}
+	// CANINTE.RX0IE on, then TXB0: ID 0x123, DLC 2, data.
+	write(0x2B, 0x01)
+	write(0x31, 0x24, 0x60, 0, 0, 2)
+	write(0x36, 0xAB, 0xCD)
+	write(0x30, 0x08) // TXREQ
+
+	if m.regs[0x30]&0x08 != 0 {
+		t.Fatal("TXREQ not cleared after transmit")
+	}
+	if m.regs[0x2C]&0x01 == 0 {
+		t.Fatal("RX0IF not set after peer reply")
+	}
+	if c.Pins.Level(44) {
+		t.Fatal("INT not asserted low after RX")
+	}
+	frames := bus.Frames()
+	if len(frames) == 0 || frames[0].ID != 0x123 || len(frames[0].Data) != 2 || frames[0].Data[1] != 0xCD {
+		t.Fatalf("TX frames = %+v", frames)
+	}
+}
+
 func TestMCP2515BitModify(t *testing.T) {
 	c := rp2350.New()
 	m := NewMCP2515(c, NewCANBus(c), 17, -1)
@@ -70,14 +108,41 @@ func TestMCP2515ModeMirror(t *testing.T) {
 	}
 }
 
+// TestMCP2515BitModifyModeMirror checks that a BIT MODIFY of CANCTRL's
+// mode bits reaches CANSTAT, the sequence the TinyGo mcp2515 driver's
+// setMode performs.
+func TestMCP2515BitModifyModeMirror(t *testing.T) {
+	c := rp2350.New()
+	m := NewMCP2515(c, NewCANBus(c), 17, -1)
+	bitModify := func(mask, value byte) {
+		m.Select()
+		m.Transfer(0x05)
+		m.Transfer(0x0F)
+		m.Transfer(mask)
+		m.Transfer(value)
+	}
+	bitModify(0xE0, 0x00) // normal mode
+	if got := m.Info().CANSTAT; got != 0 {
+		t.Fatalf("CANSTAT after bit-modify normal = %#x, want 0", got)
+	}
+	bitModify(0xE0, 0x80) // configuration mode
+	if got := m.Info().CANSTAT; got != 0x80 {
+		t.Fatalf("CANSTAT after bit-modify config = %#x, want 0x80", got)
+	}
+}
+
 func TestMCP2515ReadStatus(t *testing.T) {
 	c := rp2350.New()
 	m := NewMCP2515(c, NewCANBus(c), 17, -1)
 	m.regs[0x2C] = 0x01 | 0x02 | 0x04 | 0x08 // RX0, RX1, TX0IF, TX1IF
 	m.regs[0x30] = 0x08                      // TX0REQ
 	m.Select()
-	if got := m.Transfer(0xA0); got != 0x01|0x02|0x04|0x08|0x20 {
+	m.Transfer(0xA0) // instruction byte; the status follows it
+	if got := m.Transfer(0x00); got != 0x01|0x02|0x04|0x08|0x20 {
 		t.Fatalf("READ STATUS = %#x", got)
+	}
+	if got := m.Transfer(0x00); got != 0x01|0x02|0x04|0x08|0x20 {
+		t.Fatalf("READ STATUS repeat = %#x", got)
 	}
 }
 
@@ -145,13 +210,15 @@ func TestMCP2515RxStatus(t *testing.T) {
 	m := NewMCP2515(c, NewCANBus(c), 17, -1)
 	m.Receive(CANFrame{ID: 0x1ABCDE, Ext: true})
 	m.Select()
-	got := m.Transfer(0xB0)
+	m.Transfer(0xB0) // instruction byte; the status follows it
+	got := m.Transfer(0x00)
 	if got&0x40 == 0 || got&0x20 == 0 {
 		t.Fatalf("RX STATUS = %#x, want RXB0 and extended", got)
 	}
 	m.regs[0x62] |= 0x10 // RTR
 	m.Select()
-	got = m.Transfer(0xB0)
+	m.Transfer(0xB0)
+	got = m.Transfer(0x00)
 	if got&0x18 != 0x18 {
 		t.Fatalf("RX STATUS RTR = %#x", got)
 	}

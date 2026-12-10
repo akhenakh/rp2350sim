@@ -83,10 +83,11 @@ func (m *MCP2515) Transfer(tx byte) byte {
 			}
 			m.state = 2
 			return m.regs[m.addr]
-		case tx == 0xA0: // READ STATUS
-			return m.status()
-		case tx == 0xB0: // RX STATUS
-			return m.rxStatus()
+		case tx == 0xA0 || tx == 0xB0: // READ STATUS / RX STATUS: the
+			// status byte follows the instruction byte on every
+			// subsequent clock, it is not returned during it.
+			m.state = 8
+			return 0xFF
 		case tx == 0x05: // BIT MODIFY
 			m.state = 7
 			return 0xFF
@@ -127,8 +128,14 @@ func (m *MCP2515) Transfer(tx byte) byte {
 		if addr == 0x2B || addr == 0x2C || addr == 0x2D {
 			m.updateIRQ()
 		}
+		m.maybeTransmit(addr)
 		m.addr = (m.addr + 1) & 0x7F
 		return 0xFF
+	case 8: // READ STATUS / RX STATUS data: repeat the status byte
+		if m.cmd == 0xA0 {
+			return m.status()
+		}
+		return m.rxStatus()
 	case 7: // BIT MODIFY address
 		m.addr = tx
 		m.data = m.data[:0]
@@ -140,8 +147,12 @@ func (m *MCP2515) Transfer(tx byte) byte {
 		} else {
 			mask, value := m.data[0], tx
 			m.regs[m.addr] = (m.regs[m.addr] &^ mask) | (value & mask)
+			if m.addr == 0x0F { // CANCTRL: mirror mode into CANSTAT, as WRITE does
+				m.regs[0x0E] = m.regs[0x0E]&0x1F | m.regs[0x0F]&0xE0
+			}
 			m.state = 3
 			m.updateIRQ()
+			m.maybeTransmit(m.addr)
 		}
 		return 0xFF
 	}
@@ -237,11 +248,22 @@ func (m *MCP2515) writeRX(base byte, f CANFrame) {
 	}
 }
 
-func (m *MCP2515) transmit(n int) {
-	base := byte(0x30 + n*0x10)
-	if m.regs[base]&0x08 == 0 { // TXREQ
-		return
+// maybeTransmit sends a buffer whose TXREQ bit was just set by a register
+// write, the alternative to the RTS command that some drivers (the XL2515
+// BSP) use.
+func (m *MCP2515) maybeTransmit(addr byte) {
+	for n := range 3 {
+		if addr == 0x30+byte(n*0x10) && m.regs[addr]&0x08 != 0 {
+			m.transmit(n)
+			return
+		}
 	}
+}
+
+func (m *MCP2515) transmit(n int) {
+	// Reached via RTS (which sets TXREQ in hardware) or via a TXREQ
+	// register write (maybeTransmit checks the bit first).
+	base := byte(0x30 + n*0x10)
 	m.regs[base] &^= 0x08
 	f := CANFrame{
 		ID:  uint32(m.regs[base+1])<<3 | uint32(m.regs[base+2])>>5,
