@@ -358,6 +358,9 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.sramCodeAny = false
 	c.pioInputValid = false
 	c.clearRawLog()
+	c.fused = nil
+	c.fusedMatchCache = nil
+	c.cfgGen++
 	c.lastPage = 0
 	c.lastBlock = nil
 	c.aliasOK, c.aliasMissOK = false, false

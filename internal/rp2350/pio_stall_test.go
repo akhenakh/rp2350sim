@@ -272,6 +272,302 @@ func TestPixelLoopRunEquivalence(t *testing.T) {
 	}
 }
 
+// lcd4Like builds the four lcd4 SMs at their firmware offsets
+// (PIO1: hsync@0, vsync@18; PIO2: rgb_de@0, rgb@17; GPIOBASE 16) with
+// the rgb TX FIFO fed by a per-cycle hook. Events records every pin
+// change on GP20..39 with its cycle.
+func lcd4Like(t *testing.T) (c *Chip, events *[][3]uint64) {
+	return lcd4LikeN(t, -1)
+}
+
+// lcd4LikeN is lcd4Like with the pixel feed capped at feedLimit words
+// (-1 = unlimited) for TX-empty fault injection.
+func lcd4LikeN(t *testing.T, feedLimit int) (c *Chip, events *[][3]uint64) {
+	t.Helper()
+	c = New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	hsyncProg := []uint16{
+		0x80a0, 0xa047, 0xfc3f, 0xb442, 0x1c43, 0xfc3f, 0xb442, 0x1c46,
+		0xd402, 0xf827, 0xb042, 0x184a, 0xf429, 0xbc42, 0x144d, 0xbc22, 0xb442, 0x1c50,
+	}
+	vsyncProg := []uint16{
+		0x98a0, 0xb827, 0xf847, 0x38c2, 0x1883, 0xf042, 0x30c2, 0x1086,
+		0xf851, 0x38c2, 0x1889, 0xb841, 0x38c2, 0x188c,
+	}
+	deProg := []uint16{
+		0x90a0, 0xb047, 0x3025, 0x30a5, 0xf031, 0x3026, 0x30a6, 0x1045,
+		0x3026, 0x30a6, 0xf029, 0x3027, 0x30a7, 0x104b, 0x38a7, 0x3826, 0x1088,
+	}
+	rgbProg := []uint16{
+		0x80a0, 0xa047, 0xa022, 0x2024, 0x20a4, 0x80a0, 0x2027, 0x6010,
+		0x20a7, 0x0045, 0xc000,
+	}
+	relocate := func(dst []uint16, at int, src []uint16) {
+		for i, w := range src {
+			if w>>13 == 0 {
+				w += uint16(at)
+			}
+			dst[at+i] = w
+		}
+	}
+	relocate(c.pio[1].mem[:], 0, hsyncProg)
+	relocate(c.pio[1].mem[:], 18, vsyncProg)
+	relocate(c.pio[2].mem[:], 0, deProg)
+	relocate(c.pio[2].mem[:], 17, rgbProg)
+	for _, base := range []uint32{pioBase1, pioBase2} {
+		c.Write32(base+0x168, 0x10) // GPIOBASE 16
+	}
+	smReg := func(base uint32, idx int, off, v uint32) {
+		c.Write32(base+pioSMBase+uint32(idx*pioSMStride)+off, v)
+	}
+	// EXECCTRL: wrap bounds + SIDE_EN.
+	smReg(pioBase1, 0, 0x04, 1<<30|17<<12|2<<7)
+	smReg(pioBase1, 1, 0x04, 1<<30|31<<12|20<<7)
+	smReg(pioBase2, 0, 0x04, 1<<30|16<<12|1<<7)
+	smReg(pioBase2, 1, 0x04, 27<<12|19<<7)
+	// PINCTRL.
+	smReg(pioBase1, 0, 0x14, 3<<29|6<<10)
+	smReg(pioBase1, 1, 0x14, 2<<29|5<<10)
+	smReg(pioBase2, 0, 0x14, 2<<29|4<<10)
+	smReg(pioBase2, 1, 0x14, 16<<20|8)
+	// SHIFTCTRL: FJOIN_TX on the timing SMs.
+	for i := range 2 {
+		smReg(pioBase1, i, 0x08, pioShiftctrlReset|1<<30)
+	}
+	smReg(pioBase2, 0, 0x08, pioShiftctrlReset|1<<30)
+	// CLKDIV: hsync at 150MHz/(16MHz*2) = 4.6875, others div 1.
+	smReg(pioBase1, 0, 0x00, 4<<16|11<<8)
+	// Pin routing, input enables, output enables.
+	for pin := 20; pin < 40; pin++ {
+		fn := pioFuncSel(2)
+		if pin >= 21 && pin <= 23 {
+			fn = pioFuncSel(1)
+		}
+		c.Write32(0x40028000+4+uint32(pin*8), uint32(fn))
+		c.Write32(padsBase+4+uint32(pin*4), 1<<6)
+		c.Pins.OE |= 1 << uint(pin)
+	}
+	ev := [][3]uint64{}
+	mask := uint64(0xFFFFF) << 20
+	c.Pins.AddMaskChangeListener(mask, func(pin int, level bool) {
+		lv := uint64(0)
+		if level {
+			lv = 1
+		}
+		ev = append(ev, [3]uint64{c.Cycles, uint64(pin), lv})
+	})
+	// Initial PCs, as pio_sm_init does via SMx_INSTR jumps.
+	smReg(pioBase1, 1, 0x10, 18)
+	smReg(pioBase2, 1, 0x10, 17)
+	c.pio[1].sm[0].pushTx(479)
+	c.pio[1].sm[1].pushTx(479)
+	c.pio[2].sm[0].pushTx(479)
+	rgb := &c.pio[2].sm[1]
+	rgb.pushTx(479)
+	next := uint32(0)
+	c.AddPeriodicHook(1, func() {
+		for rgb.txN < rgb.txCap() && (feedLimit < 0 || int(next) < feedLimit) {
+			rgb.pushTx(next)
+			next++
+		}
+	})
+	c.Write32(pioBase1, 0b11)
+	c.Write32(pioBase2, 0b11)
+	return c, &ev
+}
+
+// TestFusedScanlineEquivalence drives the synthetic lcd4 four-SM
+// setup per-cycle (Step) and through fused Run and compares every
+// pin event on GP20..39 (cycle, pin, level) plus final SM state.
+func TestFusedScanlineEquivalence(t *testing.T) {
+	got, evGot := lcd4Like(t)
+	got.Run(200000)
+	lines, pulses, pixels, eng, bails := got.FusedStats()
+	t.Logf("fused: lines=%d pulses=%d pixels=%d engagements=%d bails=%d cycles=%d",
+		lines, pulses, pixels, eng, bails, got.Cycles)
+	if eng == 0 || pixels == 0 {
+		t.Fatalf("fusion never engaged: lines=%d pulses=%d pixels=%d", lines, pulses, pixels)
+	}
+	ref, evRef := lcd4Like(t)
+	for range got.Cycles {
+		ref.Step()
+	}
+	for i := range min(len(*evRef), len(*evGot)) {
+		if (*evRef)[i] != (*evGot)[i] {
+			r, g := (*evRef)[i], (*evGot)[i]
+			t.Fatalf("event %d diverged: ref (cycle %d pin %d level %d) got (cycle %d pin %d level %d)",
+				i, r[0], r[1], r[2], g[0], g[1], g[2])
+		}
+	}
+	if len(*evRef) != len(*evGot) {
+		t.Fatalf("event counts ref=%d got=%d (ref cycles=%d got cycles=%d) first extra: %v",
+			len(*evRef), len(*evGot), ref.Cycles, got.Cycles,
+			(*evRef)[min(len(*evRef), len(*evGot))])
+	}
+	// Final SM state (clearPark syncs parked accumulators).
+	pairs := [][2]*pioSM{
+		{&ref.pio[1].sm[0], &got.pio[1].sm[0]},
+		{&ref.pio[1].sm[1], &got.pio[1].sm[1]},
+		{&ref.pio[2].sm[0], &got.pio[2].sm[0]},
+		{&ref.pio[2].sm[1], &got.pio[2].sm[1]},
+	}
+	for _, pr := range pairs {
+		a, b := pr[0], pr[1]
+		a.clearPark()
+		b.clearPark()
+		if a.pc != b.pc || a.x != b.x || a.y != b.y || a.acc != b.acc ||
+			a.osr != b.osr || a.outCount != b.outCount || a.stalled != b.stalled {
+			t.Fatalf("SM diverged: ref pc=%d x=%d y=%d acc=%d osr=%#x out=%d stalled=%v | got pc=%d x=%d y=%d acc=%d osr=%#x out=%d stalled=%v",
+				a.pc, a.x, a.y, a.acc, a.osr, a.outCount, a.stalled,
+				b.pc, b.x, b.y, b.acc, b.osr, b.outCount, b.stalled)
+		}
+	}
+}
+
+func assertFusedEventsEqual(t *testing.T, ref, got *[][3]uint64) {
+	t.Helper()
+	for i := range min(len(*ref), len(*got)) {
+		if (*ref)[i] != (*got)[i] {
+			r, g := (*ref)[i], (*got)[i]
+			t.Fatalf("event %d diverged: ref (cycle %d pin %d level %d) got (cycle %d pin %d level %d)",
+				i, r[0], r[1], r[2], g[0], g[1], g[2])
+		}
+	}
+	if len(*ref) != len(*got) {
+		t.Fatalf("event counts ref=%d got=%d", len(*ref), len(*got))
+	}
+}
+
+func assertFusedSMsEqual(t *testing.T, ref, got *Chip) {
+	t.Helper()
+	pairs := [][2]*pioSM{
+		{&ref.pio[1].sm[0], &got.pio[1].sm[0]},
+		{&ref.pio[1].sm[1], &got.pio[1].sm[1]},
+		{&ref.pio[2].sm[0], &got.pio[2].sm[0]},
+		{&ref.pio[2].sm[1], &got.pio[2].sm[1]},
+	}
+	for _, pr := range pairs {
+		a, b := pr[0], pr[1]
+		a.clearPark()
+		b.clearPark()
+		if a.pc != b.pc || a.x != b.x || a.y != b.y || a.acc != b.acc ||
+			a.osr != b.osr || a.outCount != b.outCount || a.stalled != b.stalled ||
+			a.stallKind != b.stallKind {
+			t.Fatalf("SM diverged: ref pc=%d x=%d y=%d acc=%d osr=%#x out=%d stalled=%v kind=%d | got pc=%d x=%d y=%d acc=%d osr=%#x out=%d stalled=%v kind=%d",
+				a.pc, a.x, a.y, a.acc, a.osr, a.outCount, a.stalled, a.stallKind,
+				b.pc, b.x, b.y, b.acc, b.osr, b.outCount, b.stalled, b.stallKind)
+		}
+	}
+}
+
+// TestFusedBailOnConfigWrite: a config-register write on both chips
+// mid-stream must bail fused execution at the next line boundary and
+// leave the pin trace identical to the interpreter.
+func TestFusedBailOnConfigWrite(t *testing.T) {
+	got, evGot := lcd4Like(t)
+	ref, evRef := lcd4Like(t)
+	got.Run(60000)
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	for _, c := range []*Chip{got, ref} {
+		c.Write32(pioBase1+pioSMBase+0x14, 3<<29|6<<10) // hsync PINCTRL rewrite
+	}
+	got.Run(120000)
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	if _, _, _, _, bails := got.FusedStats(); bails == 0 {
+		t.Fatal("config write did not bail fused execution")
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
+}
+
+// TestFusedStepDisengage: a bare Step() after fused Run chunks must
+// disengage cleanly and continue identically to the interpreter.
+func TestFusedStepDisengage(t *testing.T) {
+	got, evGot := lcd4Like(t)
+	ref, evRef := lcd4Like(t)
+	got.Run(160000)
+	if _, _, pixels, _, _ := got.FusedStats(); pixels == 0 {
+		t.Fatal("fusion never engaged")
+	}
+	for range 30000 {
+		got.Step()
+	}
+	if got.FusedActive() {
+		t.Fatal("Step did not disengage fused execution")
+	}
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
+}
+
+// TestFusedSnapshotRestore: a snapshot taken while fused is engaged
+// restores cleanly (fusion cleared) and replays identical events.
+func TestFusedSnapshotRestore(t *testing.T) {
+	got, ev := lcd4Like(t)
+	got.Run(80000)
+	snap := got.Snapshot()
+	mark := len(*ev)
+	cyc := got.Cycles
+	got.Run(60000)
+	// Compare timing pins only (GP20..23): the feed hook's word
+	// counter is host state and is not rewound by Restore, so data
+	// values legitimately differ between the original segment and
+	// the replay. (On the real board the feed is DMA, in-chip.)
+	var segA [][3]uint64
+	for _, e := range (*ev)[mark:] {
+		if e[1] <= 23 {
+			segA = append(segA, e)
+		}
+	}
+	endCyc := got.Cycles
+	got.Restore(snap)
+	if got.FusedActive() {
+		t.Fatal("restore left fused execution engaged")
+	}
+	mark2 := len(*ev)
+	for got.Cycles < endCyc {
+		got.Run(endCyc - got.Cycles)
+	}
+	var segB [][3]uint64
+	for _, e := range (*ev)[mark2:] {
+		if e[1] <= 23 {
+			segB = append(segB, e)
+		}
+	}
+	if len(segA) != len(segB) {
+		t.Fatalf("replay events %d vs %d (cycles %d..%d)", len(segA), len(segB), cyc, endCyc)
+	}
+	for i := range segA {
+		if segA[i] != segB[i] {
+			t.Fatalf("replay event %d diverged: %v vs %v", i, segA[i], segB[i])
+		}
+	}
+}
+
+// TestFusedTXEmptyEquivalence: with a finite pixel feed the TX FIFO
+// empties mid-row; fused execution must bail with the rgb SM synced
+// to its PULL stall and the trace must match the interpreter.
+func TestFusedTXEmptyEquivalence(t *testing.T) {
+	got, evGot := lcd4LikeN(t, 3000)
+	ref, evRef := lcd4LikeN(t, 3000)
+	got.Run(200000)
+	if _, _, pixels, eng, _ := got.FusedStats(); eng == 0 || pixels == 0 || pixels > 3000 {
+		t.Fatalf("unexpected fused stats pixels=%d eng=%d", pixels, eng)
+	}
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
+}
+
 // TestHsyncScheduleMatchesInterpreter extracts the lcd4 hsync line
 // schedule and compares its predicted per-cycle side-pin levels (and
 // IRQ-set cycle) against the interpreter's actual trace over two lines.

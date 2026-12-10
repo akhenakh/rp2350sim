@@ -2265,7 +2265,14 @@ func (c *Chip) logRawLevels(cycle, levels uint64) {
 	if c.rawLogValid && levels == c.rawLastLevels {
 		return
 	}
-	if c.rawLogValid && cycle <= c.rawLastCycle {
+	if c.rawLogValid && cycle == c.rawLastCycle {
+		// Multiple writers in one cycle (a fused pulse plus a
+		// companion tick): the final levels are the observation.
+		c.rawLog[(c.rawHead-1+len(c.rawLog))%len(c.rawLog)].levels = levels
+		c.rawLastLevels = levels
+		return
+	}
+	if c.rawLogValid && cycle < c.rawLastCycle {
 		c.rawLogBroken = true
 		return
 	}

@@ -1,0 +1,1205 @@
+package rp2350
+
+import "math/bits"
+
+// Fused scanline execution (spike branch, killable via
+// Chip.DisableSMFusion / RP2350SIM_NO_FUSE / -no-sm-fusion).
+//
+// When the chip matches the lcd4 streaming template — a counted-loop
+// side-set hsync SM, a pull/wait/out/wait/jmp pixel SM fed (optionally)
+// by one DMA channel, and WAIT-loop companions (rgb_de, vsync) — Run
+// advances whole hsync pulses analytically instead of ticking every SM
+// on every system cycle:
+//
+//   - hsync side-set edges are written at their Bresenham pulse cycles
+//     (pulseCycle over the captured divider accumulator) and its IRQ
+//     flag is set at the scheduled pulse, exactly as the interpreter
+//     would at those cycles.
+//   - Companion WAIT SMs are ticked by the interpreter itself, but
+//     only at the cycles their condition can change: pin waits at
+//     pulse+2 (the synchronizer latency), IRQ waits at the flag pulse,
+//     and one tick at completion+1 for the following instruction.
+//     Their synchronizers are rebuilt from the raw-level observation
+//     log (reconstructSync) at that cycle.
+//   - The pixel SM executes its semantic step (popTx, shift-out, pin
+//     write) at fall+3 — the cycle its OUT would execute after the
+//     PCLK-fall WAIT completes at fall+2 — with analytic DMA refill
+//     batched at the pull.
+//   - Between events only the clock moves: microsecond boundaries,
+//     SysTick, PWM pulses, deadlines and periodic hooks are serviced
+//     at the first event at or after their cycle.
+//
+// SM architectural fields (pc/x/osr/outCount/sticky-free state) are
+// synced at every pulse/pixel boundary and on exit, so snapshots,
+// the debugger and a later interpreter takeover see consistent
+// state. Any config write (cfgGen), CPU wake, NVIC pend, ADC/USB/
+// HSTX/SHA activity or unexpected stall disengages at the next line
+// boundary; the interpreter then resumes from the synced state.
+
+// fusedMatch is the cached template identification for one cfgGen.
+type fusedMatch struct {
+	hsBlock int
+	hsIdx   int
+	sched   *hsyncSched // template schedule (for the PCLK bit and y key)
+	schedY  uint32
+	pclkBit int // side-set bit that toggles on every hsync pulse
+
+	rgbBlock   int
+	rgbIdx     int
+	rgbOutBase int
+	rgbWait0DE uint8
+	rgbWait1DE uint8
+	rgbPullPC  uint8
+	rgbWait0PC uint8
+	rgbWait1PC uint8
+	rgbJmpPC   uint8
+	deGpio     int
+	pclkGpio   int
+
+	waiters  []*pioSM // companion WAIT SMs, in (block, idx) order
+	deWaiter *pioSM
+
+	dmaCh int // bound DMA channel, or -1
+
+	pulseIndex map[uint64]int // (pcBefore,xBefore) -> schedule idx+1; -1 = ambiguous
+
+	hsPinsMask uint64 // absolute GPIO masks
+	dataMask   uint64
+	fusedMask  uint64 // every pin fused writes may change
+	waitedMask uint64 // pins WAITs read (padIE must be set)
+	cfgGen     uint64
+}
+
+// fusedState is one engaged fused run. Crossing Run chunks keeps it.
+type fusedState struct {
+	m *fusedMatch
+
+	hs  *pioSM
+	rgb *pioSM
+
+	sched       *hsyncSched
+	schedIdx    int    // next pulse to execute
+	pulseN      uint64 // pulses executed since engage
+	engageCycle uint64
+	engageAcc   uint64
+	divThr      uint64
+	nextPulse   uint64
+	prevSideV   uint32
+
+	raw uint64 // fused mirror of pioInputLevels
+
+	waiterAt []uint64 // next tick cycle per match.waiters entry
+
+	// rgb mirror
+	rowActive   bool
+	freshRow    bool // no pixel output yet this row (pull latency applies)
+	pixelsLeft  int  // pixels not yet output in the current row
+	prevDE      uint32
+	deRiseCycle uint64
+	lastFall    uint64
+	lastRise    uint64
+	lastOut     uint64
+	pixelAt     uint64 // scheduled OUT cycle, ^0 = none
+	pullAt      uint64 // scheduled PULL cycle, ^0 = none
+	pulled      bool   // PULL executed for the next pixel (OSR loaded)
+
+	cfgGen      uint64
+	pwmNext     uint64 // cached absolute next PWM pulse cycle
+	bail        bool   // finish the line, then disengage
+	bailWhy     int    // reason for bail (see bail* consts)
+	txEmpty     bool   // a pixel pull found the TX FIFO empty
+	justWrapped bool
+}
+
+const fusedNever = ^uint64(0)
+
+// Bail reasons, indexed into Chip.fusedBailWhy.
+const (
+	bailCfg = iota
+	bailCPUWake
+	bailTXEmpty
+	bailWake // unsupported waiter wake (foreign pin, delay, stall kind)
+	bailSync // raw-level log unavailable at a waiter tick
+	bailGate // ADC/SHA/USB/HSTX/paused gate
+	bailStep // disengaged via Step/StepDebug/snapshot (host action)
+	bailN
+)
+
+// noteCfgWrite bumps the config generation for writes that could
+// change a fused template match or that must force a bail. PIO FIFO
+// register writes (TXF/RXF) are excluded: DMA refill and firmware
+// FIFO pushes are part of normal streaming.
+func (c *Chip) noteCfgWrite(addr uint32) {
+	if isFusedCfgAddr(addr) {
+		c.cfgGen++
+	}
+}
+
+func isFusedCfgAddr(addr uint32) bool {
+	switch {
+	case addr >= 0x50000000 && addr < 0x50001000: // DMA
+		return true
+	case addr >= pwmBase && addr < pwmBase+0x1000: // PWM
+		return true
+	case addr >= 0x40028000 && addr < 0x40029000: // IO_BANK0
+		return true
+	case addr >= padsBase && addr < padsBase+0x1000: // PADS_BANK0
+		return true
+	case addr >= SIOBase && addr < SIOBase+0x8000: // SIO
+		return true
+	case addr >= pioBase0 && addr < pioBase2+0x1000: // PIO0/1/2 (0x100000 apart)
+		off := addr & 0xFFFFF
+		if off >= 0x10 && off < 0x30 {
+			return false // TXF/RXF
+		}
+		return true
+	}
+	return false
+}
+
+// FusedStats reports whole-run fused counters (lines completed, hsync
+// pulses executed, pixels output, engagements, disengagements).
+func (c *Chip) FusedStats() (lines, pulses, pixels, engagements, bails uint64) {
+	return c.fusedLines, c.fusedPulses, c.fusedPixels, c.fusedEngage, c.fusedBails
+}
+
+// FusedActive reports whether fused scanline execution is engaged.
+func (c *Chip) FusedActive() bool { return c.fused != nil }
+
+// disengageFused drops fused execution. Architectural fields were
+// synced when the last fused line segment returned.
+func (c *Chip) disengageFused() {
+	if c.fused != nil {
+		why := c.fused.bailWhy
+		if why == 0 && c.fused.txEmpty {
+			why = bailTXEmpty
+		}
+		if why == 0 {
+			why = bailStep
+		}
+		c.fusedBailWhy[why]++
+		c.fused = nil
+		c.fusedBails++
+	}
+}
+
+// FusedBailWhy returns the per-reason disengage counts (index by the
+// bail* constants, unexported order documented in fused.go).
+func (c *Chip) FusedBailWhy() [bailN]uint64 { return c.fusedBailWhy }
+
+// FusedBlockWhy returns tryEngageFused gate-failure counts by gate:
+// 0 cheap gates, 1 no match, 2 hs.y, 3 hs state, 4 rgb alignment,
+// 5 hs pulse match, 6 waiter delay, 7 foreign pin.
+func (c *Chip) FusedBlockWhy() [8]uint64 { return c.fusedBlockWhy }
+
+type fusedMatchCache struct {
+	m      *fusedMatch
+	cfgGen uint64
+	nilAt  uint64 // cycle a nil match was cached (retry window)
+}
+
+func (c *Chip) fusedMatchFor() *fusedMatch {
+	if c.fusedMatchCache != nil && c.fusedMatchCache.cfgGen == c.cfgGen {
+		if c.fusedMatchCache.m != nil || c.Cycles < c.fusedMatchCache.nilAt+4096 {
+			return c.fusedMatchCache.m
+		}
+	}
+	m := c.detectFusedMatch()
+	// A nil result can predate firmware init (e.g. hsync Y not yet
+	// loaded); retry it on a coarse cycle window instead of pinning
+	// it to cfgGen. Non-nil matches are exact per cfgGen.
+	c.fusedMatchCache = &fusedMatchCache{m: m, cfgGen: c.cfgGen, nilAt: c.Cycles}
+	return m
+}
+
+// pulseCycleAt returns the absolute cycle of the n-th pulse (0-based)
+// since engagement, from the divider accumulator captured then.
+func (f *fusedState) pulseCycleAt(n uint64) uint64 {
+	need := (n+1)*f.divThr - f.engageAcc
+	return f.engageCycle + (need+255)/256
+}
+
+func wrapBottomTop(s *pioSM) (int, int) {
+	return int((s.execctrl >> 7) & 0x1F), int((s.execctrl >> 12) & 0x1F)
+}
+
+// isFusedWaiter reports the companion-SM template: a divider-1,
+// side-set WAIT/JMP/SET/MOV loop with zero instruction delay, no
+// sticky/autopull — ticking it sparsely at wake cycles is exact.
+func isFusedWaiter(s *pioSM) bool {
+	bottom, top := wrapBottomTop(s)
+	if bottom > top || top >= 32 || s.sideCount == 0 || s.divThr != 256 ||
+		s.sticky() || s.autopull() {
+		return false
+	}
+	for pc := bottom; pc <= top; pc++ {
+		w := s.p.mem[pc]
+		if s.instructionDelay(w) != 0 {
+			return false
+		}
+		switch w >> 13 {
+		case 0: // JMP (not pin/pull-threshold conditions)
+			if cond := int(w>>5) & 7; cond > 5 {
+				return false
+			}
+		case 1: // WAIT (GPIO/PIN/IRQ; not JMPPIN)
+			if src := int(w>>5) & 3; src == 3 {
+				return false
+			}
+		case 5: // MOV
+		case 7: // SET X/Y only
+			if dest := int(w>>5) & 7; dest != 1 && dest != 2 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// matchPixelSM reports the rgb template at the SM's wrap bottom and
+// records the loop positions. It returns the DE and PCLK window pin
+// offsets. The loop must be exactly: mov x,y; wait0 DE; wait1 DE;
+// pull block; wait0 PCLK; out pins,16; wait1 PCLK; jmp x-- pull;
+// irq set nowait — with the irq at wrap top.
+func (m *fusedMatch) matchPixelSM(s *pioSM) bool {
+	bottom, top := wrapBottomTop(s)
+	if bottom > top || top >= 32 || s.sideCount != 0 || s.divThr != 256 ||
+		s.sticky() || s.autopull() {
+		return false
+	}
+	if top-bottom != 8 {
+		return false
+	}
+	at := func(i int) uint16 { return s.p.mem[bottom+i] }
+	mov := at(0)
+	if mov>>13 != 5 || int(mov>>5)&7 != 1 || int(mov>>3)&3 != 0 || int(mov&7) != 2 {
+		return false
+	}
+	waitPin := func(i int, pol bool) (int, bool) {
+		w := at(i)
+		// pioasm "wait pin" is source 1 (PIN, IN_BASE-relative).
+		if w>>13 != 1 || int(w>>5)&3 != 1 || (w&(1<<7) != 0) != pol {
+			return 0, false
+		}
+		idx := int(w & 0x1F)
+		if idx >= s.inCountPins() {
+			return 0, false
+		}
+		return int((s.pinctrl>>15)&0x1F) + idx, true
+	}
+	de0, ok1 := waitPin(1, false)
+	de1, ok2 := waitPin(2, true)
+	if !ok1 || !ok2 || de0 != de1 {
+		return false
+	}
+	pull := at(3)
+	if pull>>13 != 4 || pull&(1<<7) == 0 || pull&(1<<5) == 0 || pull&(1<<6) != 0 {
+		return false
+	}
+	pc0, ok3 := waitPin(4, false)
+	pc1, ok4 := waitPin(6, true)
+	if !ok3 || !ok4 || pc0 != pc1 {
+		return false
+	}
+	out := at(5)
+	if out>>13 != 3 || int(out>>5)&7 != 0 || int(out&0x1F) != 16 {
+		return false
+	}
+	jmp := at(7)
+	if jmp>>13 != 0 || int(jmp>>5)&7 != 2 || int(jmp&0x1F) != bottom+3 {
+		return false
+	}
+	irq := at(8)
+	if irq>>13 != 6 || int(irq>>5)&7 != 0 || int(irq>>3)&3 != 0 {
+		return false
+	}
+	if s.outCountPins() != 16 {
+		return false
+	}
+	m.rgbWait0DE = uint8(bottom + 1)
+	m.rgbWait1DE = uint8(bottom + 2)
+	m.rgbPullPC = uint8(bottom + 3)
+	m.rgbWait0PC = uint8(bottom + 4)
+	m.rgbWait1PC = uint8(bottom + 6)
+	m.rgbJmpPC = uint8(bottom + 7)
+	m.rgbOutBase = int(s.pinctrl & 0x1F)
+	m.deGpio = s.p.gpioBaseVal + de0
+	m.pclkGpio = s.p.gpioBaseVal + pc0
+	return true
+}
+
+// detectFusedMatch identifies the streaming template, or nil. It runs
+// only behind the cheap engagement gates and is cached per cfgGen.
+func (c *Chip) detectFusedMatch() *fusedMatch {
+	m := &fusedMatch{dmaCh: -1}
+	var hs *pioSM
+	for bi, p := range c.pio {
+		if p == nil {
+			continue
+		}
+		for i := range p.sm {
+			s := &p.sm[i]
+			if !s.enabled || s.divThr == 0 {
+				continue
+			}
+			sched := s.hsyncSchedule()
+			if sched == nil || s.y == 0 {
+				continue
+			}
+			if hs != nil {
+				return nil
+			}
+			hs = s
+			m.hsBlock, m.hsIdx, m.sched, m.schedY = bi, i, sched, s.y
+		}
+	}
+	if hs == nil {
+		return nil
+	}
+	m.pulseIndex = make(map[uint64]int, len(m.sched.pulses))
+	for i, pu := range m.sched.pulses {
+		key := uint64(pu.pcBefore)<<32 | uint64(pu.xBefore)
+		if _, dup := m.pulseIndex[key]; dup {
+			m.pulseIndex[key] = -1
+		} else {
+			m.pulseIndex[key] = i + 1
+		}
+	}
+	// Pixel SM. (The PCLK side bit is derived from its wait pin
+	// below; it does not toggle on segment-boundary pulses.)
+	var rgb *pioSM
+	for bi, p := range c.pio {
+		if p == nil || p.inputBypass != 0 {
+			continue
+		}
+		for i := range p.sm {
+			s := &p.sm[i]
+			if !s.enabled || s == hs {
+				continue
+			}
+			if m.matchPixelSM(s) {
+				if rgb != nil {
+					return nil
+				}
+				rgb = s
+				m.rgbBlock, m.rgbIdx = bi, i
+			}
+		}
+	}
+	if rgb == nil {
+		return nil
+	}
+	// The rgb PCLK wait pin must be one of the hsync side pins; that
+	// pin's side bit is the PCLK bit.
+	hsGpioBase := hs.p.gpioBaseVal
+	m.pclkBit = m.pclkGpio - (hsGpioBase + hs.sideBase)
+	if m.pclkBit < 0 || m.pclkBit >= hs.sideCount {
+		return nil
+	}
+	// Every other enabled SM must be a waiter; find the DE driver.
+	for _, p := range c.pio {
+		if p == nil {
+			continue
+		}
+		for i := range p.sm {
+			s := &p.sm[i]
+			if !s.enabled || s == hs || s == rgb {
+				continue
+			}
+			if p.inputBypass != 0 || !isFusedWaiter(s) {
+				return nil
+			}
+			m.waiters = append(m.waiters, s)
+			base := s.p.gpioBaseVal + s.sideBase
+			for b := range s.sideCount {
+				if base+b == m.deGpio {
+					if m.deWaiter != nil {
+						return nil
+					}
+					m.deWaiter = s
+				}
+			}
+		}
+	}
+	if m.deWaiter == nil || len(m.waiters) == 0 {
+		return nil
+	}
+	// No forced instructions anywhere.
+	for _, p := range c.pio {
+		if p != nil && p.forced != 0 {
+			return nil
+		}
+	}
+	// Static gates: sys-clock timers, ADC, HSTX, SHA, USB.
+	for _, t := range c.tmr {
+		if t.source&1 != 0 {
+			return nil
+		}
+	}
+	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
+		return nil
+	}
+	if c.hstx != nil && c.hstx.active() {
+		return nil
+	}
+	if c.sha != nil && c.sha.pending {
+		return nil
+	}
+	if c.usb != nil && !c.usb.idleForSkip() {
+		return nil
+	}
+	// PWM: enabled slices must be mode 0 (event-steppable).
+	if c.pwm != nil {
+		for msk := c.pwm.enabled; msk != 0; msk &^= msk & -msk {
+			slice := bits.TrailingZeros16(msk)
+			if csr := c.pwm.block.regs[slice*pwmStride/4]; (csr>>4)&3 != 0 {
+				return nil
+			}
+		}
+	}
+	// Pin masks and pad conditions.
+	pins := c.Pins
+	hsBase := hsGpioBase + hs.sideBase
+	for b := range hs.sideCount {
+		bit := uint64(1) << uint(hsBase+b)
+		m.hsPinsMask |= bit
+		m.waitedMask |= bit
+		m.fusedMask |= bit
+	}
+	rgbBase := rgb.p.gpioBaseVal + m.rgbOutBase
+	for b := range 16 {
+		bit := uint64(1) << uint(rgbBase+b)
+		m.dataMask |= bit
+		m.fusedMask |= bit
+	}
+	for _, w := range m.waiters {
+		base := w.p.gpioBaseVal + w.sideBase
+		for b := range w.sideCount {
+			bit := uint64(1) << uint(base+b)
+			m.fusedMask |= bit
+			m.waitedMask |= bit
+		}
+	}
+	m.waitedMask |= 1 << uint(m.deGpio)
+	if pins.padISO&m.fusedMask != 0 || pins.padOD&m.fusedMask != 0 ||
+		pins.OE&m.fusedMask != m.fusedMask || pins.padIE&m.waitedMask != m.waitedMask ||
+		pins.pwmPins&m.fusedMask != 0 {
+		return nil
+	}
+	// DMA: at most one active channel, bound to the rgb TX FIFO with a
+	// fixed write address (the streaming shape). None is allowed
+	// (hook-fed synthetic setups); a mismatched one is not.
+	if c.dma != nil {
+		txfAddr := uint32(pioBases[rgb.p.id]) + 0x10 + uint32(rgb.idx)*4
+		treq := rgb.p.id*8 + rgb.idx
+		for ch := range c.dma.ch {
+			dch := &c.dma.ch[ch]
+			if !dch.active {
+				continue
+			}
+			if int((dch.ctrl>>17)&0x3F) != treq || dch.write != txfAddr ||
+				dch.ctrl&dmaCtrlINCRWrit != 0 || c.dma.active != 1<<uint(ch) {
+				return nil
+			}
+			m.dmaCh = ch
+		}
+	}
+	m.cfgGen = c.cfgGen
+	return m
+}
+
+var pioBases = [3]int{pioBase0, pioBase1, pioBase2}
+
+// fusedCanContinue re-checks the dynamic engagement gates. It
+// returns false (with the bail reason) to disengage at the next line
+// boundary.
+func (f *fusedState) fusedCanContinue() (bool, int) {
+	c := f.hs.p.chip
+	if c.cfgGen != f.cfgGen {
+		return false, bailCfg
+	}
+	if c.Paused {
+		return false, bailGate
+	}
+	if !coreIdle(c.CPU0) || !coreIdle(c.CPU1) {
+		return false, bailCPUWake
+	}
+	if c.ppb[0].hasPending() || c.ppb[1].hasPending() {
+		return false, bailCPUWake
+	}
+	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
+		return false, bailGate
+	}
+	if c.hstx != nil && c.hstx.active() {
+		return false, bailGate
+	}
+	if c.sha != nil && c.sha.pending {
+		return false, bailGate
+	}
+	if c.usb != nil && !c.usb.idleForSkip() {
+		return false, bailGate
+	}
+	return true, 0
+}
+
+// tryEngageFused starts fused execution when the template matches and
+// the SMs sit at a line-phase alignment the mirror can start from:
+// rgb stalled on a DE wait with x==y (its row-start position), hsync
+// at a unique schedule pulse boundary.
+func (c *Chip) tryEngageFused() bool {
+	if c.DisableSMFusion || c.fused != nil || c.Paused {
+		return false
+	}
+	if c.Debug != nil && c.Debug.Stopped {
+		return false
+	}
+	if !coreIdle(c.CPU0) || !coreIdle(c.CPU1) ||
+		c.ppb[0].hasPending() || c.ppb[1].hasPending() ||
+		(c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0)) ||
+		(c.hstx != nil && c.hstx.active()) ||
+		(c.sha != nil && c.sha.pending) ||
+		(c.usb != nil && !c.usb.idleForSkip()) {
+		c.fusedBlockWhy[0]++
+		return false
+	}
+	for _, u := range c.uart {
+		if u != nil && u.irqPending.Load() {
+			c.fusedBlockWhy[0]++
+			return false
+		}
+	}
+	m := c.fusedMatchFor()
+	if m == nil {
+		c.fusedBlockWhy[1]++
+		return false
+	}
+	hs := &c.pio[m.hsBlock].sm[m.hsIdx]
+	rgb := &c.pio[m.rgbBlock].sm[m.rgbIdx]
+	if hs.y != m.schedY {
+		c.fusedMatchCache = nil // y moved since detect; rematch next try
+		c.fusedBlockWhy[2]++
+		return false
+	}
+	if hs.stalled || hs.delay > 0 || hs.execPending {
+		c.fusedBlockWhy[3]++
+		return false
+	}
+	if !rgb.stalled || rgb.stallKind != pioStallWait ||
+		(rgb.pc != m.rgbWait0DE && rgb.pc != m.rgbWait1DE) || rgb.x != rgb.y {
+		c.fusedBlockWhy[4]++
+		return false
+	}
+	for _, w := range m.waiters {
+		if w.delay > 0 {
+			c.fusedBlockWhy[6]++
+			return false
+		}
+		// A waiter stalled on a pin neither the hsync schedule nor
+		// a companion waiter drives cannot be woken; wait until
+		// it reaches its steady loop. (rgb_de's init VSYNC waits
+		// are driven by the vsync waiter and are allowed.)
+		if w.stalled && w.stallKind == pioStallWait && w.stallFastValid &&
+			w.waitIRQBlock == nil && w.waitInRange && !m.pinWakeable(w.waitPin) {
+			c.fusedBlockWhy[7]++
+			return false
+		}
+	}
+	// Unique schedule pulse matching the hsync architectural state.
+	v, ok := m.pulseIndex[uint64(hs.pc)<<32|uint64(hs.x)]
+	if !ok || v < 0 {
+		c.fusedBlockWhy[5]++
+		return false
+	}
+	startIdx := v - 1
+	hs.clearPark()
+	rgb.clearPark()
+	for _, w := range m.waiters {
+		w.clearPark()
+	}
+	c.clearRawLog()
+	raw := c.pioInputLevelsAt(c.Cycles)
+	if !c.rawLogValid {
+		// The stable-cache fast path returns without logging;
+		// reconstruction needs a seed entry regardless.
+		c.logRawLevels(c.Cycles, raw)
+	}
+	f := &fusedState{
+		m: m, hs: hs, rgb: rgb, sched: m.sched, schedIdx: startIdx,
+		engageCycle: c.Cycles, engageAcc: uint64(hs.acc), divThr: uint64(hs.divThr),
+		raw: raw, cfgGen: c.cfgGen, pixelAt: fusedNever, pullAt: fusedNever,
+		lastFall: fusedNever, lastRise: fusedNever, lastOut: fusedNever,
+	}
+	f.nextPulse = f.pulseCycleAt(0)
+	// Current side-set value from the raw levels.
+	hsBase := hs.p.gpioBaseVal + hs.sideBase
+	for b := range hs.sideCount {
+		if raw&(1<<uint(hsBase+b)) != 0 {
+			f.prevSideV |= 1 << uint(b)
+		}
+	}
+	f.prevDE = uint32((raw >> uint(m.deGpio)) & 1)
+	f.waiterAt = make([]uint64, len(m.waiters))
+	for i, w := range m.waiters {
+		f.waiterAt[i] = f.waiterWake(w)
+	}
+	c.fused = f
+	c.fusedEngage++
+	return true
+}
+
+// pinWakeable reports whether a WAIT pin's level schedule is known
+// to the fused executor: an hsync side pin, or a companion waiter's
+// side pin (wakes then key off the owner's next tick).
+func (m *fusedMatch) pinWakeable(pin int) bool {
+	if m.hsPinsMask&(1<<uint(pin)) != 0 {
+		return true
+	}
+	for _, w := range m.waiters {
+		base := w.p.gpioBaseVal + w.sideBase
+		if pin >= base && pin < base+w.sideCount {
+			return true
+		}
+	}
+	return false
+}
+
+// pinOwnerWaiter returns the waiter index driving pin via side-set.
+func (m *fusedMatch) pinOwnerWaiter(pin int) (int, bool) {
+	for i, w := range m.waiters {
+		base := w.p.gpioBaseVal + w.sideBase
+		if pin >= base && pin < base+w.sideCount {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// pinToSideBit maps an absolute GPIO to its hsync side-set bit.
+func (f *fusedState) pinToSideBit(pin int) (int, bool) {
+	base := f.hs.p.gpioBaseVal + f.hs.sideBase
+	bit := pin - base
+	if bit < 0 || bit >= f.hs.sideCount {
+		return 0, false
+	}
+	return bit, true
+}
+
+// waiterWake computes the next cycle a waiter SM must be ticked: the
+// first cycle its stalled condition can succeed (or, when not
+// stalled, the next cycle, to execute the following instruction).
+func (f *fusedState) waiterWake(s *pioSM) uint64 {
+	c := s.p.chip
+	if !s.stalled {
+		return c.Cycles + 1
+	}
+	if s.delay > 0 || s.stallKind != pioStallWait || !s.stallFastValid {
+		f.bail = true
+		f.bailWhy = bailWake
+		return c.Cycles + 1
+	}
+	if s.waitIRQBlock != nil {
+		if s.waitIRQBlock != f.hs.p || !s.waitPol {
+			f.bail = true
+			f.bailWhy = bailWake
+			return fusedNever
+		}
+		if f.hs.p.irq&s.waitIRQBit != 0 {
+			return c.Cycles + 1
+		}
+		bit := bits.TrailingZeros32(s.waitIRQBit)
+		for k := range len(f.sched.pulses) {
+			idx := (f.schedIdx + k) % len(f.sched.pulses)
+			if f.sched.pulses[idx].irqFlag == bit {
+				return f.pulseCycleAt(f.pulseN + uint64(k))
+			}
+		}
+		f.bail = true
+		f.bailWhy = bailWake
+		return fusedNever
+	}
+	if !s.waitInRange || s.p.inputBypass != 0 {
+		f.bail = true
+		f.bailWhy = bailWake
+		return fusedNever
+	}
+	pinBit := uint64(1) << uint(s.waitPin)
+	if (s.p.inputSync2&pinBit != 0) == s.waitPol {
+		return c.Cycles + 1
+	}
+	// A pulse at Cycles-1 is already in the raw levels but not yet
+	// in sync2: it becomes visible next cycle. (Searching future
+	// pulses here would skip a whole line.)
+	if (c.levelsAtObs(c.Cycles)&pinBit != 0) == s.waitPol {
+		return c.Cycles + 1
+	}
+	bit, ok := f.pinToSideBit(s.waitPin)
+	if !ok {
+		// Pin driven by a companion waiter (e.g. rgb_de waiting
+		// VSYNC): wake two cycles after the owner's next tick
+		// (the synchronizer latency), then re-evaluate.
+		if oi, owned := f.m.pinOwnerWaiter(s.waitPin); owned && f.waiterAt[oi] != fusedNever {
+			if wake := f.waiterAt[oi] + 2; wake > c.Cycles {
+				return wake
+			}
+			return c.Cycles + 1
+		}
+		f.bail = true
+		f.bailWhy = bailWake
+		return fusedNever
+	}
+	// Candidate pulses: the last executed one (its sync2 visibility
+	// may still be in the future when a waiter ticks in the same
+	// cycle as the pulse) and all future pulses.
+	for k := -1; k < len(f.sched.pulses); k++ {
+		if k < 0 && f.pulseN == 0 {
+			continue
+		}
+		idx := (f.schedIdx + k) % len(f.sched.pulses)
+		if lvl := (f.sched.pulses[idx].sideV>>uint(bit))&1 == 1; lvl == s.waitPol {
+			if wake := f.pulseCycleAt(uint64(int64(f.pulseN)+int64(k))) + 2; wake > c.Cycles {
+				return wake
+			}
+		}
+	}
+	f.bail = true
+	f.bailWhy = bailWake
+	return fusedNever
+}
+
+// updateRawAfterWrite folds a fused pin write into the raw-level
+// mirror and logs it at its first observation cycle (write+1).
+func (f *fusedState) updateRawAfterWrite(mask uint64) {
+	c := f.hs.p.chip
+	pins := c.Pins
+	bitsv := pins.Out & pins.OE & pins.padIE &^ pins.padISO &^ pins.padOD & mask
+	f.raw = f.raw&^mask | bitsv
+	c.logRawLevels(c.Cycles+1, f.raw)
+}
+
+// refreshRaw recomputes the mirror after non-fused writers (hooks,
+// devices) ran: one bit-parallel recompute per microsecond boundary.
+func (f *fusedState) refreshRaw() {
+	c := f.hs.p.chip
+	// DE is owned by the rgb_de waiter tick; re-sync prevDE so a
+	// hook-side recompute cannot miss a transition.
+	f.raw = c.pioInputLevelsAt(c.Cycles)
+	f.prevDE = uint32((f.raw >> uint(f.m.deGpio)) & 1)
+}
+
+// refillDMA batches the bound channel's transfers into free TX space.
+func (f *fusedState) refillDMA() {
+	if f.m.dmaCh < 0 {
+		return
+	}
+	c := f.hs.p.chip
+	d := c.dma
+	ch := &d.ch[f.m.dmaCh]
+	for range 16 {
+		if !ch.active || ch.count == 0 || f.rgb.txFull() || !d.dreq(f.m.dmaCh) {
+			return
+		}
+		d.step(f.m.dmaCh, ch)
+	}
+}
+
+// execPulse executes one scheduled hsync pulse at the current cycle.
+func (f *fusedState) execPulse() {
+	c := f.hs.p.chip
+	pu := f.sched.pulses[f.schedIdx]
+	f.hs.writePinRange(f.hs.sideBase, f.hs.sideCount, pu.sideV, false)
+	if pu.irqFlag >= 0 {
+		p := f.hs.p
+		p.irq |= 1 << uint(pu.irqFlag)
+		p.bumpIRQGen()
+		p.block.regs[0x30/4] = p.irq
+		p.updateIRQ()
+	}
+	f.updateRawAfterWrite(f.m.hsPinsMask)
+	cur := (pu.sideV >> uint(f.m.pclkBit)) & 1
+	prev := (f.prevSideV >> uint(f.m.pclkBit)) & 1
+	if prev == 1 && cur == 0 {
+		f.lastFall = c.Cycles
+		if f.rowActive && f.pixelsLeft > 0 && f.pixelAt == fusedNever {
+			at := c.Cycles + 3
+			if f.freshRow && f.deRiseCycle+5 > at {
+				at = f.deRiseCycle + 5
+			}
+			f.pixelAt = at
+		}
+		if f.rowActive && f.pixelsLeft > 0 && !f.pulled && f.pullAt == fusedNever {
+			f.pullAt = c.Cycles + 2 // TX-starved retry just before OUT
+		}
+	}
+	if prev == 0 && cur == 1 {
+		f.lastRise = c.Cycles
+		// The rise after an OUT: the next PULL executes at +4
+		// (wait1 completes +2, jmp +3, pull +4).
+		if f.rowActive && !f.freshRow && f.pixelsLeft > 0 && f.lastOut != fusedNever && f.pullAt == fusedNever {
+			f.pullAt = c.Cycles + 4
+		}
+	}
+	f.prevSideV = pu.sideV
+	f.pulseN++
+	f.schedIdx++
+	if f.schedIdx == len(f.sched.pulses) {
+		f.schedIdx = 0
+		f.justWrapped = true
+	}
+	f.nextPulse = f.pulseCycleAt(f.pulseN)
+	c.fusedPulses++
+}
+
+// tickWaiter ticks one companion SM at the current cycle with a
+// reconstructed synchronizer, then schedules its next wake.
+func (f *fusedState) tickWaiter(i int) {
+	c := f.hs.p.chip
+	s := f.m.waiters[i]
+	if !s.p.reconstructSync(c.Cycles) {
+		f.bail = true
+		f.bailWhy = bailSync
+	}
+	if s.parked {
+		s.wakeSM()
+	}
+	if !s.clockTick() {
+		f.waiterAt[i] = f.waiterWake(s)
+		return
+	}
+	wasDE := f.prevDE
+	s.tickPulsed(true)
+	f.updateRawAfterWrite(f.m.fusedMask)
+	if s == f.m.deWaiter {
+		de := uint32((f.raw >> uint(f.m.deGpio)) & 1)
+		if de == 1 && wasDE == 0 && !f.rowActive {
+			f.rowActive = true
+			f.freshRow = true
+			f.pixelsLeft = int(f.rgb.y) + 1
+			f.rgb.x = f.rgb.y
+			f.deRiseCycle = c.Cycles
+			// A fall pulse in this same cycle already ran
+			// (execPulse precedes waiter ticks): schedule the
+			// first pixel from it, pull latency included.
+			f.pullAt = c.Cycles + 3 // wait1DE completes +2, pull +3
+			if f.pixelsLeft > 0 && f.pixelAt == fusedNever && f.lastFall != fusedNever &&
+				(f.raw>>uint(f.m.pclkGpio))&1 == 0 {
+				f.pixelAt = max(f.lastFall+3, c.Cycles+5)
+			}
+		}
+		if de == 0 && wasDE == 1 {
+			f.rowActive = false
+			f.pixelsLeft = 0
+		}
+		f.prevDE = de
+	}
+	f.waiterAt[i] = f.waiterWake(s)
+}
+
+// doPull executes the pixel loop's PULL at its real cycle (after the
+// previous pixel's jmp, or deRise+3 for the first pixel): refill,
+// popTx into OSR. Keeping the pull explicit keeps osr/outCount exact
+// at every sync point.
+func (f *fusedState) doPull() {
+	s := f.rgb
+	f.pullAt = fusedNever
+	if f.pulled {
+		return
+	}
+	f.refillDMA()
+	w, ok := s.popTx()
+	if !ok {
+		f.txEmpty = true
+		return
+	}
+	f.txEmpty = false
+	s.osr = w
+	s.outCount = 0
+	f.pulled = true
+}
+
+// doPixel executes one atomic pixel step: DMA refill, popTx,
+// shift-out, pin write, refill. Runs at the cycle the interpreter's
+// OUT would execute (PCLK fall + 3).
+func (f *fusedState) doPixel() {
+	c := f.hs.p.chip
+	s := f.rgb
+	f.pixelAt = fusedNever
+	if !f.pulled {
+		f.refillDMA()
+		w, ok := s.popTx()
+		if !ok {
+			f.txEmpty = true
+			return
+		}
+		s.osr = w
+		s.outCount = 0
+	}
+	f.txEmpty = false
+	v := s.shiftOutValue(16, s.outShiftRight())
+	s.writePinRange(f.m.rgbOutBase, 16, v, false)
+	f.updateRawAfterWrite(f.m.dataMask)
+	f.refillDMA()
+	f.lastOut = c.Cycles
+	f.pixelsLeft--
+	f.freshRow = false
+	f.pulled = false
+	c.fusedPixels++
+}
+
+func (f *fusedState) setRGBStall(pc uint8) {
+	s := f.rgb
+	s.pc = pc
+	s.stalled = true
+	s.stallKind = pioStallWait
+	s.stallInstr = s.p.mem[pc]
+	s.stallSource = pioSourceMemory
+	s.stallDelay = 0
+	s.execStalled = false
+	s.delay = 0
+	s.decodeStallFast(pioStallWait, s.stallInstr)
+}
+
+func (f *fusedState) setRGBPullStall() {
+	s := f.rgb
+	s.pc = f.m.rgbPullPC
+	s.stalled = true
+	s.stallKind = pioStallPull
+	s.stallInstr = s.p.mem[s.pc]
+	s.stallSource = pioSourceMemory
+	s.stallDelay = 0
+	s.execStalled = false
+	s.delay = 0
+	s.decodeStallFast(pioStallPull, s.stallInstr)
+}
+
+// syncFields writes the fused mirrors back into the hsync and rgb SM
+// architectural fields at the current cycle.
+func (f *fusedState) syncFields() {
+	c := f.hs.p.chip
+	hs := f.hs
+	nxt := f.sched.pulses[f.schedIdx]
+	hs.pc = nxt.pcBefore
+	hs.x = nxt.xBefore
+	hs.delay = 0
+	hs.sideLastValid = false
+	if f.divThr > 256 {
+		hs.acc = uint32((f.engageAcc + (c.Cycles-f.engageCycle)*256) % f.divThr)
+	} else {
+		hs.acc = 0
+	}
+	hs.unpark()
+	f.syncRGB(c.Cycles)
+}
+
+func (f *fusedState) syncRGB(now uint64) {
+	s := f.rgb
+	m := f.m
+	deHi := f.raw>>uint(m.deGpio)&1 == 1
+	switch {
+	case !f.rowActive:
+		s.x = s.y
+		if deHi {
+			f.setRGBStall(m.rgbWait0DE)
+		} else {
+			f.setRGBStall(m.rgbWait1DE)
+		}
+	case f.pixelsLeft == 0:
+		if now < f.lastRise+2 {
+			f.setRGBStall(m.rgbWait1PC)
+			s.x = 0
+		} else {
+			s.x = s.y
+			f.setRGBStall(m.rgbWait0DE)
+		}
+	default:
+		// Mid-row. Phases after an OUT at lastOut (PCLK fall F,
+		// rise R): wait1 stalls until R+2, jmp at R+3, pull at
+		// R+4, wait0 stalls until F'+2, out at F'+3. Before the
+		// first OUT of the row: wait1DE until deRise+2, pull,
+		// wait0.
+		s.x = uint32(f.pixelsLeft)
+		// x counts the current pixel from the previous jmp
+		// decrement: in pull/wait0/out phases x == pixelsLeft-1,
+		// in wait1/jmp phases x == pixelsLeft. An empty TX FIFO
+		// with no pull yet means the real SM is stalled at PULL.
+		pullStalled := s.txN == 0 && !f.pulled
+		notStalled := func(pc uint8) {
+			s.pc = pc
+			s.stalled = false
+			s.stallKind = pioStallNone
+			s.delay = 0
+		}
+		switch {
+		case f.lastOut == fusedNever:
+			s.x = s.y
+			switch {
+			case now < f.deRiseCycle+2:
+				f.setRGBStall(m.rgbWait1DE)
+			case pullStalled && now >= f.deRiseCycle+3:
+				f.setRGBPullStall()
+			case now == f.deRiseCycle+2:
+				notStalled(m.rgbPullPC)
+			case now == f.deRiseCycle+3:
+				notStalled(m.rgbWait0PC)
+			case f.lastFall != fusedNever && now == f.lastFall+2:
+				notStalled(m.rgbWait0PC + 1) // OUT, about to execute
+			default:
+				f.setRGBStall(m.rgbWait0PC)
+			}
+		case now >= f.lastOut && now < f.lastRise+2:
+			f.setRGBStall(m.rgbWait1PC)
+		case now == f.lastRise+2:
+			notStalled(m.rgbJmpPC)
+		case now == f.lastRise+3:
+			notStalled(m.rgbPullPC)
+			s.x--
+		case pullStalled && now >= f.lastRise+4:
+			f.setRGBPullStall()
+			s.x--
+		case now == f.lastRise+4:
+			notStalled(m.rgbWait0PC)
+			s.x--
+		case f.lastFall != fusedNever && now == f.lastFall+2 && now > f.lastOut:
+			notStalled(m.rgbWait0PC + 1)
+			s.x--
+		default:
+			f.setRGBStall(m.rgbWait0PC)
+			s.x--
+		}
+	}
+	s.unpark()
+}
+
+// runFusedLine advances fused events up to budget cycles. It returns
+// the cycles consumed and whether fused execution remains engaged
+// (false means it disengaged; the caller falls back to the
+// interpreter). Returning (0, true) means the budget ran out before
+// the next event.
+func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
+	f := c.fused
+	if f == nil {
+		return 0, false
+	}
+	if c.Paused {
+		f.syncFields()
+		c.disengageFused()
+		return 0, false
+	}
+	start := c.Cycles
+	limit := start + budget
+	disengage := false
+	for {
+		next := f.nextPulse
+		next = min(next, f.pixelAt, f.pullAt, c.nextMicros, c.nextEventCycle())
+		for _, w := range f.waiterAt {
+			next = min(next, w)
+		}
+		for i := range c.ppb {
+			if s := &c.ppb[i].tick; s.enabled() {
+				next = min(next, s.nextAt)
+			}
+		}
+		if c.pwm != nil && c.pwm.busy() {
+			if f.pwmNext <= c.Cycles {
+				f.pwmNext = c.Cycles + c.pwm.nextPulseIn()
+			}
+			next = min(next, f.pwmNext)
+		}
+		if next == fusedNever || next > limit {
+			// Nothing observable happens strictly inside
+			// (Cycles, limit]: every µs boundary, SysTick wrap,
+			// PWM pulse, deadline and hook is an event above.
+			// Jump to the limit so Run always consumes its
+			// budget (callers loop on the returned count).
+			if limit > c.Cycles {
+				d := limit - c.Cycles
+				for _, p := range c.pio {
+					if p != nil {
+						p.tickCount += d
+					}
+				}
+				c.Cycles = limit
+			}
+			break
+		}
+		if next > c.Cycles {
+			d := next - c.Cycles
+			for _, p := range c.pio {
+				if p != nil {
+					p.tickCount += d
+				}
+			}
+			c.Cycles = next
+		}
+		// SysTick, then microsecond peripherals, then PWM — the
+		// tickPeripherals order, serviced at this event cycle.
+		progress := false
+		for i := range c.ppb {
+			if s := &c.ppb[i].tick; s.enabled() && c.Cycles >= s.nextAt {
+				c.ppb[i].tickSysTick(c.Cycles)
+				progress = true
+			}
+		}
+		if c.Cycles >= c.nextMicros {
+			c.tickMicros()
+			f.refreshRaw()
+			progress = true
+		}
+		if c.pwm != nil && c.pwm.busy() {
+			c.pwm.tick()
+		}
+		if f.nextPulse == c.Cycles {
+			f.execPulse()
+			progress = true
+		}
+		for i := range f.m.waiters {
+			if f.waiterAt[i] == c.Cycles {
+				f.tickWaiter(i)
+				progress = true
+			}
+		}
+		if f.pullAt == c.Cycles {
+			f.doPull()
+			progress = true
+		}
+		if f.pixelAt == c.Cycles {
+			f.doPixel()
+			progress = true
+		}
+		if c.Cycles >= c.deadlineNext {
+			c.runDeadlines()
+			progress = true
+		}
+		if c.Cycles >= c.periodicNext {
+			c.runPeriodicHooks()
+			progress = true
+		}
+		if f.justWrapped {
+			f.justWrapped = false
+			c.fusedLines++
+			ok, why := f.fusedCanContinue()
+			if f.bail || f.txEmpty || !ok {
+				if f.bailWhy == 0 {
+					if f.txEmpty {
+						f.bailWhy = bailTXEmpty
+					} else {
+						f.bailWhy = why
+					}
+				}
+				disengage = true
+				break
+			}
+		}
+		if !progress {
+			break
+		}
+	}
+	f.syncFields()
+	consumed := c.Cycles - start
+	if disengage {
+		c.disengageFused()
+		return consumed, false
+	}
+	return consumed, true
+}

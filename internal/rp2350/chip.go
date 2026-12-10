@@ -209,6 +209,20 @@ type Chip struct {
 	rawLogValid   bool
 	rawLogBroken  bool
 
+	// Fused scanline execution state (see fused.go). cfgGen bumps on
+	// config-register writes (see noteCfgWrite); fusedMatches are
+	// cached per cfgGen and an engaged run bails when it changes.
+	cfgGen          uint64
+	fused           *fusedState
+	fusedMatchCache *fusedMatchCache
+	fusedLines      uint64
+	fusedPulses     uint64
+	fusedPixels     uint64
+	fusedEngage     uint64
+	fusedBails      uint64
+	fusedBailWhy    [bailN]uint64
+	fusedBlockWhy   [8]uint64 // tryEngage gate failures (see fused.go)
+
 	regs          []*regBlock
 	byBase        map[uint32]*regBlock
 	qmi           *qmiBlock
@@ -731,6 +745,24 @@ func (c *Chip) Run(n uint64) uint64 {
 			c.Step()
 			continue
 		}
+		// Fused scanline execution owns the clock while engaged: it
+		// advances whole hsync pulses analytically and returns the
+		// cycles consumed. A budget that ends before the next event
+		// returns short (the caller chunk ends; fused stays engaged).
+		if !c.DisableSMFusion && c.fused != nil {
+			consumed, engaged := c.runFusedLine(n - done)
+			done += consumed
+			if !engaged {
+				// Disengaged mid-call: fall through to the
+				// interpreter paths below.
+			} else if consumed == 0 {
+				return done
+			} else {
+				continue
+			}
+		} else if !c.DisableSMFusion && c.tryEngageFused() {
+			continue
+		}
 		// With both cores asleep and nothing that needs per-cycle attention,
 		// only timers can make progress; jump to the next microsecond tick
 		// instead of executing 150 empty cycles.
@@ -1034,6 +1066,12 @@ func (c *Chip) IdleFastForward() bool { return c.canIdleSkip() }
 
 // Step advances the machine by one cycle.
 func (c *Chip) Step() {
+	// A single interpreter step cannot interleave with fused
+	// execution (its mirrors would go stale); disengage first. SM
+	// fields were synced when the last fused segment returned.
+	if c.fused != nil {
+		c.disengageFused()
+	}
 	if c.pendingReset && c.Cycles >= c.pendingResetAt {
 		c.applyReset()
 		return
@@ -1292,6 +1330,31 @@ func (c *Chip) burstBound(remaining uint64) (uint64, bool) {
 	return c.Cycles + skip, true
 }
 
+// tickMicros runs the once-per-microsecond slow peripherals for every
+// boundary crossed since the last call: a PSRAM latency charge can
+// advance Cycles mid-instruction, and skipping a boundary would delay
+// an alarm by a whole microsecond.
+func (c *Chip) tickMicros() {
+	for c.Cycles >= c.nextMicros {
+		c.lastMicros++
+		t := c.lastMicros
+		for i := range c.tmr {
+			// A 1 MHz timer cannot change between boundaries; ticking it on
+			// the grid is exact and keeps two divisions off the per-cycle path.
+			if c.tmr[i].armed != 0 && c.tmr[i].source&1 == 0 {
+				c.tmr[i].tick(t * cyclesPerMicrosecond)
+			}
+		}
+		if c.wd != nil {
+			c.wd.tick(t)
+		}
+		if c.powman != nil {
+			c.powman.tick(c)
+		}
+		c.nextMicros += cyclesPerMicrosecond
+	}
+}
+
 func (c *Chip) tickPeripherals() {
 	// SysTick is cycle-accurate: the lazy comparison is cheap enough to run on
 	// every cycle, and a WFI wake must happen before the cores are stepped.
@@ -1317,28 +1380,7 @@ func (c *Chip) tickPeripherals() {
 	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
 		c.adc.tick()
 	}
-	// Slow peripherals run once per microsecond. Tick every boundary crossed
-	// since the last call: a PSRAM latency charge can advance Cycles
-	// mid-instruction, and skipping a boundary would delay an alarm by a whole
-	// microsecond.
-	for c.Cycles >= c.nextMicros {
-		c.lastMicros++
-		t := c.lastMicros
-		for i := range c.tmr {
-			// A 1 MHz timer cannot change between boundaries; ticking it on
-			// the grid is exact and keeps two divisions off the per-cycle path.
-			if c.tmr[i].armed != 0 && c.tmr[i].source&1 == 0 {
-				c.tmr[i].tick(t * cyclesPerMicrosecond)
-			}
-		}
-		if c.wd != nil {
-			c.wd.tick(t)
-		}
-		if c.powman != nil {
-			c.powman.tick(c)
-		}
-		c.nextMicros += cyclesPerMicrosecond
-	}
+	c.tickMicros()
 	if c.dma != nil && c.dma.busy() {
 		c.dma.tick()
 	}
@@ -1624,6 +1666,9 @@ func (c *Chip) Reset() {
 	c.io.afterReset(c)
 	c.pioInputValid = false
 	c.clearRawLog()
+	c.fused = nil
+	c.fusedMatchCache = nil
+	c.cfgGen++
 	if c.Debug != nil {
 		c.Debug.Reset()
 	}
@@ -2061,6 +2106,7 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 		c.mpuFault(addr, true, false)
 		return
 	}
+	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 1) {
 			return
@@ -2118,6 +2164,7 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 		c.mpuFault(addr, true, false)
 		return
 	}
+	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 2) {
 			return
@@ -2178,6 +2225,7 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 		c.mpuFault(addr, true, false)
 		return
 	}
+	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWrite32Core(c.core, addr, v) {
 			return
@@ -2363,6 +2411,7 @@ func (c *Chip) aliasScan(addr uint32) (uint32, *regBlock, bool) {
 }
 
 func (c *Chip) writeMMIO(addr, v uint32) {
+	c.noteCfgWrite(addr)
 	if c.Trace != nil {
 		pc := c.CPU0.R[15]
 		c.Trace(addr, true, v, pc)

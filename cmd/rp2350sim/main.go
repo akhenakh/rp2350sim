@@ -808,7 +808,7 @@ func main() {
 		dbgInfo, _ = debug.Load(*path)
 	}
 	c := rp2350.New()
-	c.DisableSMFusion = *noSMFusion
+	c.DisableSMFusion = c.DisableSMFusion || *noSMFusion
 	c.Logger = log
 	if *rp2350b {
 		c.SetPackage(rp2350.PackageQFN80)
@@ -2472,6 +2472,13 @@ func main() {
 	}
 
 	if *summaryOut != "" {
+		fLines, fPulses, fPixels, fEng, fBails := c.FusedStats()
+		fWhy := c.FusedBailWhy()
+		fBlock := c.FusedBlockWhy()
+		fWhyOther := uint64(0)
+		for _, v := range fWhy[3:] {
+			fWhyOther += v
+		}
 		sum := struct {
 			Firmware       string                `json:"firmware"`
 			Format         string                `json:"format"`
@@ -2506,6 +2513,16 @@ func main() {
 			PSRAMBytes     uint32                `json:"psram_bytes,omitempty"`
 			PSRAMLatency   uint32                `json:"psram_latency_cycles,omitempty"`
 			XIPLatency     uint32                `json:"xip_latency_cycles,omitempty"`
+			FusedLines     uint64                `json:"fused_lines,omitempty"`
+			FusedPulses    uint64                `json:"fused_pulses,omitempty"`
+			FusedPixels    uint64                `json:"fused_pixels,omitempty"`
+			FusedEngage    uint64                `json:"fused_engagements,omitempty"`
+			FusedBails     uint64                `json:"fused_bails,omitempty"`
+			FusedBailCfg   uint64                `json:"fused_bail_cfg,omitempty"`
+			FusedBailCPU   uint64                `json:"fused_bail_cpu,omitempty"`
+			FusedBailTX    uint64                `json:"fused_bail_tx,omitempty"`
+			FusedBailOther uint64                `json:"fused_bail_other,omitempty"`
+			FusedBlock     []uint64              `json:"fused_block,omitempty"`
 		}{
 			Firmware:       *path,
 			Format:         fwFormat,
@@ -2539,6 +2556,16 @@ func main() {
 			PSRAMBytes:     c.PSRAMSize(),
 			PSRAMLatency:   c.PSRAMLatency(),
 			XIPLatency:     c.XIPLatency(),
+			FusedLines:     fLines,
+			FusedPulses:    fPulses,
+			FusedPixels:    fPixels,
+			FusedEngage:    fEng,
+			FusedBails:     fBails,
+			FusedBailCfg:   fWhy[0],
+			FusedBailCPU:   fWhy[1],
+			FusedBailTX:    fWhy[2],
+			FusedBailOther: fWhyOther,
+			FusedBlock:     fBlock[:],
 		}
 		if c.CPU0.Halted {
 			sum.HaltReason = c.CPU0.HaltReason

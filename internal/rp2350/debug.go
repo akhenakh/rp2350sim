@@ -152,6 +152,9 @@ func (c *Chip) StepDebug(core int) {
 	if c.Debug == nil || c.Halted {
 		return
 	}
+	if c.fused != nil {
+		c.disengageFused()
+	}
 	c.Debug.Resume()
 	c.Cycles++
 	c.tickPeripherals()
