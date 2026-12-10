@@ -994,9 +994,14 @@ func (c *Chip) pinsChanged(oldOut, oldOE uint64) {
 	for changed != 0 {
 		pin := bits.TrailingZeros64(changed)
 		changed &^= 1 << uint(pin)
-		if c.Pins.LevelOverride != nil {
-			// A peripheral (PWM) owns this pin's level; an SIO write does not
-			// change what is on the wire.
+		// An enabled PWM slice owns this pin's level in both drive
+		// models (latch at pulses, override in modes 1-3); an SIO write
+		// does not change what is on the wire.
+		if c.Pins.LevelOverridePWM && c.pwm != nil {
+			if c.pwm.drivesPin(pin) {
+				continue
+			}
+		} else if c.Pins.LevelOverride != nil {
 			if _, ok := c.Pins.LevelOverride(pin); ok {
 				continue
 			}

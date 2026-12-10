@@ -311,12 +311,23 @@ type PWMState struct {
 
 func (p *pwmBlock) snapshot() PWMState {
 	s := PWMState{Enabled: p.enabled, Intr: p.intr}
-	for i, sl := range p.slices {
+	for i := range p.slices {
+		sl := &p.slices[i]
+		dc := sl.divCounter
+		// Mode-0 slices schedule by absolute nextPulse; sync the
+		// countdown form so restore can re-derive it from Cycles.
+		if p.enabled&(1<<uint(i)) != 0 && (p.block.regs[i*pwmStride/4]>>4)&3 == 0 {
+			if sl.nextPulse > p.chip.Cycles {
+				dc = uint16(min(sl.nextPulse-p.chip.Cycles-1, 0xFFFF))
+			} else {
+				dc = 0
+			}
+		}
 		s.Slices[i] = PWMSliceState{
 			Ctr:         sl.ctr,
 			CC:          sl.cc,
 			Top:         sl.top,
-			DivCounter:  sl.divCounter,
+			DivCounter:  dc,
 			FracPhase:   sl.fracPhase,
 			PhaseDown:   sl.phaseDown,
 			PhaseHold:   sl.phaseHold,
@@ -342,6 +353,9 @@ func (p *pwmBlock) restore(s PWMState) {
 			phaseHold:   sl.PhaseHold,
 			phaseRetard: sl.PhaseRetard,
 			previousB:   sl.PreviousB,
+			// Re-derive the absolute pulse schedule from the countdown
+			// (chip.Cycles is already restored when this runs).
+			nextPulse: p.chip.Cycles + uint64(sl.DivCounter) + 1,
 		}
 	}
 }

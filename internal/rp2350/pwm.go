@@ -30,6 +30,11 @@ type pwmSliceState struct {
 	phaseHold   bool
 	phaseRetard bool
 	previousB   bool
+	// nextPulse is the absolute chip cycle of the next counter pulse
+	// (mode 0 slices only; modes 1-3 keep the per-cycle divCounter path
+	// because their B-gated divider cannot be scheduled ahead).
+	// divCounter mirrors period-1 at each pulse for snapshot derivation.
+	nextPulse uint64
 }
 
 const (
@@ -182,6 +187,7 @@ func (p *pwmBlock) write(c *Chip, off, v uint32) {
 		s.fracPhase = 0
 		if p.enabled&(1<<uint(slice)) != 0 {
 			s.divCounter = uint16(pwmDividerPeriod(p.block.regs[off/4], &s.fracPhase) - 1)
+			s.nextPulse = c.Cycles + uint64(s.divCounter) + 1
 		}
 	case 0x08:
 		s := &p.slices[slice]
@@ -189,6 +195,7 @@ func (p *pwmBlock) write(c *Chip, off, v uint32) {
 		s.phaseHold = false
 		s.phaseDown = false
 		p.block.regs[off/4] = uint32(s.ctr)
+		p.updatePinDrive(slice) // latch-driven modes follow CTR writes at once
 	case 0x0C:
 		p.block.regs[off/4] = v
 		if p.enabled&(1<<uint(slice)) == 0 {
@@ -217,6 +224,7 @@ func (p *pwmBlock) writeCSR(slice int, v uint32) {
 	}
 	if advance != 0 && !pwmFullSpeed(p.block.regs[slice*pwmStride/4+1]) {
 		p.advance(slice)
+		p.updatePinDrive(slice)
 	}
 	if retard != 0 {
 		p.slices[slice].phaseRetard = true
@@ -233,6 +241,7 @@ func (p *pwmBlock) applyEnable(slice int, enable bool) {
 			s := &p.slices[slice]
 			s.fracPhase = 0
 			s.divCounter = uint16(pwmDividerPeriod(p.block.regs[slice*pwmStride/4+1], &s.fracPhase) - 1)
+			s.nextPulse = p.chip.Cycles + uint64(s.divCounter) + 1
 			s.previousB = p.pwmBLevel(slice)
 			s.phaseRetard = false
 			p.block.regs[slice*pwmStride/4] &^= pwmCSRPhRet
@@ -277,7 +286,9 @@ func (p *pwmBlock) nextPulseIn() uint64 {
 		if csr := p.block.regs[slice*pwmStride/4]; (csr>>4)&3 != 0 {
 			return 1
 		}
-		if v := uint64(p.slices[slice].divCounter) + 1; v < next {
+		if np := p.slices[slice].nextPulse; np <= p.chip.Cycles {
+			return 1 // due now (or overdue): land on the next cycle
+		} else if v := np - p.chip.Cycles; v < next {
 			next = v
 		}
 	}
@@ -292,6 +303,15 @@ func (p *pwmBlock) tick() {
 		mask &^= 1 << uint(slice)
 		s := &p.slices[slice]
 		csr := p.block.regs[slice*pwmStride/4]
+		if (csr>>4)&3 == 0 {
+			// Mode 0 is event-driven: the counter advances only at
+			// its scheduled pulses, and the pin latch follows in
+			// pulseSlice. Between pulses this is one compare.
+			if p.chip.Cycles >= s.nextPulse {
+				p.pulseSlice(slice)
+			}
+			continue
+		}
 		event := true
 		if mode := (csr >> 4) & 3; mode != 0 {
 			b := p.pwmBLevel(slice)
@@ -322,6 +342,29 @@ func (p *pwmBlock) tick() {
 		if p.advance(slice) {
 			p.raiseWrap(slice)
 		}
+	}
+}
+
+// pulseSlice processes every counter pulse due by the current cycle for
+// a mode-0 slice (exactly one in the per-cycle tick paths; the loop only
+// iterates when a caller jumped the clock past several pulses). Each
+// pulse advances the counter once, latches wrap events, and re-drives
+// the pins; the divider period for the next pulse is consumed from the
+// fractional accumulator exactly as the per-cycle reload did.
+func (p *pwmBlock) pulseSlice(slice int) {
+	s := &p.slices[slice]
+	div := p.block.regs[slice*pwmStride/4+1]
+	for p.chip.Cycles >= s.nextPulse {
+		if s.phaseRetard {
+			s.phaseRetard = false
+			p.block.regs[slice*pwmStride/4] &^= pwmCSRPhRet
+		} else if p.advance(slice) {
+			p.raiseWrap(slice)
+		}
+		p.updatePinDrive(slice)
+		period := pwmDividerPeriod(div, &s.fracPhase)
+		s.divCounter = uint16(period - 1)
+		s.nextPulse += uint64(period)
 	}
 }
 
@@ -417,26 +460,16 @@ func (p *pwmBlock) updatePinDrive(slice int) {
 			p.chip.Pins.setOE(pin, false)
 			continue
 		}
-		level, _ := p.pinLevel(pin)
-		p.chip.Pins.setOutput(pin, level)
+		p.chip.Pins.setOutput(pin, p.sliceLevel(slice, pin))
 		p.chip.Pins.setOE(pin, true)
 	}
 }
 
-// pinLevel resolves a PWM-driven pin from the current cycle-accurate state.
-func (p *pwmBlock) pinLevel(pin int) (bool, bool) {
-	if pin < 0 || pin > 47 || int(p.chip.Pins.Func[pin]) != pwmFuncSel {
-		return false, false
-	}
-	slice := pinSlice(pin)
-	csr := p.block.regs[slice*pwmStride/4]
-	if csr&pwmCSREN == 0 {
-		return false, false
-	}
-	if (csr>>4)&3 != 0 && pin&1 != 0 {
-		return false, false
-	}
+// sliceLevel is the combinational output for a pin from the slice's
+// current counter/compare state (no enable/mode gating).
+func (p *pwmBlock) sliceLevel(slice, pin int) bool {
 	s := &p.slices[slice]
+	csr := p.block.regs[slice*pwmStride/4]
 	var level bool
 	if pin&1 == 0 {
 		level = uint32(s.ctr) < s.cc&0xFFFF
@@ -446,7 +479,39 @@ func (p *pwmBlock) pinLevel(pin int) (bool, bool) {
 	if csr&(pwmCSRAInv<<uint(pin&1)) != 0 {
 		level = !level
 	}
-	return level, true
+	return level
+}
+
+// pinLevel resolves a PWM-driven pin from the current cycle-accurate
+// state. Only modes 1-3 report through the override: mode 0 slices are
+// event-driven and their level lives in the Pins output latch (updated
+// at each pulse), so the override must not second-guess it.
+func (p *pwmBlock) pinLevel(pin int) (bool, bool) {
+	if pin < 0 || pin > 47 || int(p.chip.Pins.Func[pin]) != pwmFuncSel {
+		return false, false
+	}
+	slice := pinSlice(pin)
+	csr := p.block.regs[slice*pwmStride/4]
+	if csr&pwmCSREN == 0 || (csr>>4)&3 == 0 {
+		return false, false
+	}
+	if pin&1 != 0 {
+		return false, false // B channel is an input in modes 1-3
+	}
+	return p.sliceLevel(slice, pin), true
+}
+
+// drivesPin reports whether an enabled slice owns the pin's pad level
+// (either drive model), for SIO-write change suppression in pinsChanged.
+func (p *pwmBlock) drivesPin(pin int) bool {
+	if pin < 0 || pin > 47 || int(p.chip.Pins.Func[pin]) != pwmFuncSel {
+		return false
+	}
+	csr := p.block.regs[pinSlice(pin)*pwmStride/4]
+	if csr&pwmCSREN == 0 {
+		return false
+	}
+	return (csr>>4)&3 == 0 || pin&1 == 0
 }
 
 // PinIsPWM reports whether a GPIO is routed to a PWM slice.

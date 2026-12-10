@@ -54,6 +54,37 @@ func TestPIOInputLevelsPWMCachesUntilPulse(t *testing.T) {
 	}
 }
 
+// Mode-0 slices are event-driven: the pin latch follows the counter at
+// scheduled pulses only, and pinLevel no longer overrides it.
+func TestPWMMode0EventDrivenPin(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	const pin = 0
+	c.Write32(0x40038000+4+4*pin, 1<<6)       // PADS: IE on, ISO off
+	c.Write32(0x40028000+4+pin*8, pwmFuncSel) // FUNCSEL=PWM (slice 0 A)
+	c.Write32(pwmBase+0x10, 3)                // TOP=3
+	c.Write32(pwmBase+0x0C, 2)                // CC_A=2
+	c.Write32(pwmBase+0x04, 8<<4)             // DIV period 8
+	c.Write32(pwmBase+0x00, pwmCSREN)
+	if _, ok := c.pwm.pinLevel(pin); ok {
+		t.Fatal("mode-0 pin still resolves through the override")
+	}
+	if c.Pins.OE&(1<<pin) == 0 {
+		t.Fatal("PWM pin OE not driven at enable")
+	}
+	want := map[int]bool{1: true, 7: true, 8: true, 15: true, 16: false, 24: false, 31: false, 32: true}
+	for cycle := 1; cycle <= 32; cycle++ {
+		c.Step()
+		if w, ok := want[cycle]; ok && c.Pins.Level(pin) != w {
+			t.Fatalf("cycle %d: pin=%v want %v (ctr=%d)", cycle, c.Pins.Level(pin), w, c.pwm.slices[0].ctr)
+		}
+	}
+	if got := c.Read32(pwmBase + pwmIntrOffset); got&1 == 0 {
+		t.Fatalf("wrap at cycle 32 did not latch INTR: %#x", got)
+	}
+}
+
 func TestADCReadyAndResult(t *testing.T) {
 	c := New()
 	c.SetADC(1, 0x800)

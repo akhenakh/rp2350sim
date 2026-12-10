@@ -237,11 +237,13 @@ func TestDMASimultaneousPWMWrapCredits(t *testing.T) {
 	dmaConfigure(c, 1, SRAMBase+0x100, SRAMBase+0x300, 1, 0<<2|33<<17)
 	c.Write32(dmaBase+0x450, 3)
 
-	c.pwm.tick() // both slices wrap in this cycle
-	if !c.dma.dreq(0) || !c.dma.dreq(1) {
-		t.Fatalf("wrap credits missing: ch0=%v ch1=%v", c.dma.dreq(0), c.dma.dreq(1))
+	c.Step() // both slices wrap this cycle; DMA services ch0 in the same cycle
+	if c.dma.ch[0].active {
+		t.Fatal("ch0 did not transfer in the wrap cycle")
 	}
-	c.dma.tick()
+	if !c.dma.dreq(1) {
+		t.Fatal("ch1 wrap credit was lost while the DMA serviced ch0")
+	}
 	c.dma.tick()
 	if c.dma.ch[0].active || c.dma.ch[1].active {
 		t.Fatalf("channels still busy: ch0=%v ch1=%v", c.dma.ch[0].active, c.dma.ch[1].active)
