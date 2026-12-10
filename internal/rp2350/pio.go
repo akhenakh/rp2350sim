@@ -1167,11 +1167,8 @@ func (s *pioSM) writePinRange(base, count int, v uint32, dirs bool) {
 func (s *pioSM) writePinMaskBulk(base int, mask, v uint32) bool {
 	p := s.p
 	pins64 := uint64(bits.RotateLeft32(mask, base&31)) << uint(p.gpioBaseVal)
-	sel := pioFuncSel(p.id)
-	for m := pins64; m != 0; m &= m - 1 {
-		if int(p.chip.Pins.Func[bits.TrailingZeros64(m)]) != int(sel) {
-			return false
-		}
+	if pins64&^p.chip.Pins.pioPinsMask[p.id] != 0 {
+		return false
 	}
 	pins := p.chip.Pins
 	if pins.LevelOverride != nil && (!pins.LevelOverridePWM || pins.pwmPins&pins64 != 0) {
@@ -1185,7 +1182,7 @@ func (s *pioSM) writePinMaskBulk(base int, mask, v uint32) bool {
 		// Only a pin the pad actually drives (OE set, not isolated, not
 		// output-disabled) changes on the wire when its latch flips; the
 		// override-owned pins were excluded above.
-		changed := (oldOut ^ pins.Out) & pins.OE &^ pins.padISO &^ pins.padOD & pins64
+		changed := (oldOut ^ pins.Out) & pins.OE &^ pins.padISO &^ pins.padOD & pins64 & pins.watchedMask64()
 		for changed != 0 {
 			pin := bits.TrailingZeros64(changed)
 			changed &^= 1 << uint(pin)
@@ -1957,19 +1954,17 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
 		s := &p.sm[i]
-		if s.stallBlocked() {
-			// The instruction cannot complete this cycle and tick()
-			// would only advance the divider before re-testing it;
-			// keep the divider exact and skip the rest. The wait is
-			// re-evaluated every cycle, so it passes on the same
-			// cycle it would have through the full tick.
-			if s.divThr != 256 {
-				s.clockTick()
-			}
-			continue
-		}
+		// Advance the divider first (as tick() does): most SMs are not
+		// pulsed every cycle, and the stall decode is only worth
+		// evaluating on a pulsed cycle.
 		pulsed := s.clockTick()
 		if !pulsed && (!s.stalled || s.stallSource != pioSourceForced) {
+			continue
+		}
+		if s.stalled && s.stallSource != pioSourceForced && s.stallBlocked() {
+			// The instruction cannot complete this cycle; the wait is
+			// re-evaluated every cycle, so it passes on the same
+			// cycle it would have through the full tick.
 			continue
 		}
 		s.tickPulsed(pulsed)
