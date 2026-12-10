@@ -75,10 +75,11 @@ func TestIdleSkipWakesOnAlarm(t *testing.T) {
 	}
 }
 
-// TestIdleSkipRefusedByEnabledPWM checks that a running PWM slice keeps the
-// per-cycle schedule: fast-forwarding would lose the counter's intermediate
-// states and the pin waveform.
-func TestIdleSkipRefusedByEnabledPWM(t *testing.T) {
+// TestIdleSkipWithEnabledPWM checks that a running PWM slice no longer
+// refuses the fast-forward: Run clamps jumps to the next counter pulse
+// and bulk-ticks the slice over skipped cycles, so the counter still
+// advances exactly once per cycle (default DIV is a 1-cycle period).
+func TestIdleSkipWithEnabledPWM(t *testing.T) {
 	c := New()
 	c.CPU0.Sleeping = true
 	c.CPU1.Parked = true
@@ -87,8 +88,8 @@ func TestIdleSkipRefusedByEnabledPWM(t *testing.T) {
 	}
 	c.Write32(pwmBase+0x10, 1000) // TOP
 	c.Write32(pwmBase+0x00, 1)    // enable slice 0
-	if c.canIdleSkip() {
-		t.Fatal("an enabled PWM slice must forbid the fast-forward")
+	if !c.canIdleSkip() {
+		t.Fatal("an enabled PWM slice must allow the fast-forward (pulse-clamped)")
 	}
 	c.Run(100)
 	if got := c.Read32(pwmBase + 0x08); got != 100 {
@@ -102,6 +103,81 @@ func TestIdleSkipRefusedByEnabledPWM(t *testing.T) {
 	c.Run(1000)
 	if got := c.Read32(pwmBase + 0x08); got != 100 {
 		t.Fatalf("idle skip advanced a disabled PWM counter to %d", got)
+	}
+}
+
+// TestIdleSkipPWMChunkEquivalence: with a slow divider the jump lands on
+// pulse cycles and bulk-ticks between them; CTR and wrap flags must match
+// the per-cycle Stepped chip exactly.
+func TestIdleSkipPWMChunkEquivalence(t *testing.T) {
+	setup := func() *Chip {
+		c := New()
+		c.CPU0.Sleeping = true
+		c.CPU1.Parked = true
+		c.Write32(pwmBase+0x10, 10)   // TOP=10 (wraps during the run)
+		c.Write32(pwmBase+0x04, 8<<4) // DIV period 8
+		c.Write32(pwmBase+0x00, 1)    // enable slice 0
+		return c
+	}
+	stepped := setup()
+	for range 500 {
+		stepped.Step()
+	}
+	chunked := setup()
+	chunked.Run(500)
+	if a, b := chunked.Read32(pwmBase+0x08), stepped.Read32(pwmBase+0x08); a != b {
+		t.Fatalf("PWM CTR: chunked %d, stepped %d", a, b)
+	}
+	if a, b := chunked.Read32(pwmBase+pwmIntrOffset), stepped.Read32(pwmBase+pwmIntrOffset); a != b || a == 0 {
+		t.Fatalf("PWM INTR: chunked %#x, stepped %#x", a, b)
+	}
+}
+
+// TestBurstEquivalence: with cores asleep, Run's burst processing (cheap
+// PWM/DMA/PIO loop bounded by events) must land on exactly the per-cycle
+// Step state for PWM CTR, PIO SM and gated DMA alike.
+func TestBurstEquivalence(t *testing.T) {
+	setup := func() (*Chip, *pioSM) {
+		c := New()
+		c.CPU0.Sleeping = true
+		c.CPU1.Parked = true
+		c.Write32(pwmBase+0x10, 10)   // TOP=10
+		c.Write32(pwmBase+0x0C, 5)    // CC=5
+		c.Write32(pwmBase+0x04, 8<<4) // DIV period 8
+		c.Write32(pwmBase+0x00, 1)    // enable slice 0
+		p := c.pio[0]
+		p.mem[0] = 0x0040 // jmp x--, 0 (never pops the TX FIFO)
+		s := &p.sm[0]
+		s.x = 200
+		c.Write32(pioBase0+pioSMBase, 8<<16)
+		c.Write32(pioBase0, 1)
+		dmaConfigure(c, 0, SRAMBase, pioBase0+0x10, 0xF<<28|1, dmaCtrlINCRRead|2<<2|15<<8)
+		c.Write32(dmaBase+0x450, 1)
+		return c, s
+	}
+	stepped, ss := setup()
+	for range 500 {
+		stepped.Step()
+	}
+	chunked, sc := setup()
+	for _, n := range []uint64{100, 250, 150} {
+		chunked.Run(n)
+	}
+	if stepped.Cycles != chunked.Cycles {
+		t.Fatalf("cycles: stepped %d, run %d", stepped.Cycles, chunked.Cycles)
+	}
+	if ss.x != sc.x || ss.pc != sc.pc || ss.acc != sc.acc || ss.txN != sc.txN {
+		t.Fatalf("PIO diverged: stepped x=%d pc=%d acc=%d txN=%d, run x=%d pc=%d acc=%d txN=%d",
+			ss.x, ss.pc, ss.acc, ss.txN, sc.x, sc.pc, sc.acc, sc.txN)
+	}
+	if a, b := chunked.Read32(pwmBase+0x08), stepped.Read32(pwmBase+0x08); a != b {
+		t.Fatalf("PWM CTR: run %d, stepped %d", a, b)
+	}
+	if a, b := chunked.dma.ch[0].read, stepped.dma.ch[0].read; a != b {
+		t.Fatalf("DMA read addr: run %#x, stepped %#x", a, b)
+	}
+	if a, b := chunked.dma.ch[0].count, stepped.dma.ch[0].count; a != b {
+		t.Fatalf("DMA count: run %d, stepped %d", a, b)
 	}
 }
 

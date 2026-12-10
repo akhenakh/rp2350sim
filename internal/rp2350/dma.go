@@ -405,6 +405,13 @@ func (d *dmaBlock) busy() bool {
 	return d.active != 0 || d.abort != 0
 }
 
+// canProgress reports whether any channel could transfer on the next
+// cycle without an external event. Parked (PIO-gated) channels cannot:
+// their FIFO cannot change while no SM executes.
+func (d *dmaBlock) canProgress() bool {
+	return d.abort != 0 || (d.active&d.enabled&d.runnable) != 0
+}
+
 // blockOnPIO parks a channel whose PIO FIFO DREQ is deasserted: tick's
 // mask drops it until popTx/pushRx on that SM (or a FIFO-join change)
 // re-arms it. Non-PIO DREQs keep polling.

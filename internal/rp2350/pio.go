@@ -55,6 +55,21 @@ type pioBlock struct {
 	irqLines   uint8
 	irqLinesOK bool
 
+	// Generation counters bump on every change to state a stalled SM's
+	// resume condition reads: the raw IRQ flag word (irqGen), the
+	// synchronized input levels (inputGen), and the TX/RX FIFO occupancy
+	// (txGen/rxGen). Parked SMs snapshot the relevant generation and
+	// skip tick evaluation until it changes (or their wake cycle struct).
+	irqGen   uint64
+	inputGen uint64
+	txGen    uint64
+	rxGen    uint64
+	// tickCount counts tickWithInputs visits plus bulk-advance cycles:
+	// the block-local virtual cycle every visit-based caller agrees on,
+	// including bursts that tick at a frozen chip.Cycles. Parking
+	// elapsed is measured in ticks, never chip cycles.
+	tickCount uint64
+
 	// stats, when non-nil (Chip.EnablePIOStats), collects tickWithInputs
 	// visit classification for scheduler telemetry. Nil in normal runs:
 	// one predictable branch per visit. Host-side only, not serialized
@@ -71,7 +86,19 @@ type PIOVisitStats struct {
 	Blocked  [4][8]uint64 // indexed [sm][pioStallKind]
 	Delay    [4]uint64
 	Ticked   [4]uint64
+	// ParkedSkips counts visits skipped by the wake park (divider not
+	// due and the waited-on generation unchanged).
+	ParkedSkips [4]uint64
 }
+
+// Wake-park generation kinds: which block counter a parked SM waits on.
+const (
+	wakeNone = iota
+	wakeIRQ
+	wakeInput
+	wakeTX
+	wakeRX
+)
 
 // EnablePIOStats starts visit telemetry for one PIO block (see
 // PIOVisitStats). It is off by default and costs one branch per visit
@@ -140,12 +167,30 @@ type pioSM struct {
 	stallFastValid    bool
 	stallFastNoSide   bool
 	stallFastNoSticky bool
-	waitPol           bool
-	waitPin           int
-	waitInRange       bool
-	waitBypassBit     uint32
-	waitIRQBlock      *pioBlock
-	waitIRQBit        uint32
+
+	// Parked SMs skip tick evaluation until their wake condition fires:
+	// wakeCycle (next divider pulse, or ^0 for event-only wakes) or the
+	// generation snapshot wakeGen changing. The divider accumulator is
+	// frozen while parked and lazily advanced at wake (advanceClock), so
+	// skipping cycles is exact. Cleared by every config write that could
+	// change the decode (see the write handlers), restart, reset and
+	// snapshot restore; forced-instruction stalls never park.
+	parked    bool
+	parkTick  uint64 // block tick count at park (see pioBlock.tickCount)
+	wakeCycle uint64
+	wakeKind  uint8
+	wakeBlock *pioBlock
+	wakeGen   uint64
+	// parkBudget is the visit count at which the time wake fires
+	// (wakeCycle minus the park cycle), mirroring the cycle wake for
+	// callers that tick at a frozen chip.Cycles.
+	parkBudget    uint64
+	waitPol       bool
+	waitPin       int
+	waitInRange   bool
+	waitBypassBit uint32
+	waitIRQBlock  *pioBlock
+	waitIRQBit    uint32
 
 	// The source of the instruction currently being attempted.
 	instructionSource uint8
@@ -227,6 +272,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 		switch off {
 		case 0x30: // IRQ is write-1-to-clear
 			p.irq &^= v & 0xFF
+			p.irqGen++
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
 		case 0x08: // FDEBUG is write-1-to-clear
@@ -273,6 +319,8 @@ func (p *pioBlock) reset() {
 	p.inputLast = 0
 	p.gpioBaseVal = 0
 	p.irqLines, p.irqLinesOK = 0, false
+	p.irqGen, p.inputGen, p.txGen, p.rxGen = 0, 0, 0, 0
+	p.tickCount = 0
 	for i := range p.sm {
 		s := &p.sm[i]
 		s.enabled = false
@@ -296,6 +344,7 @@ func (p *pioBlock) reset() {
 		s.stallSource = pioSourceMemory
 		s.execStalled = false
 		s.stallFastValid = false
+		s.parked = false
 		s.instructionSource = pioSourceMemory
 		s.stickyLevelMask = 0
 		s.stickyLevelVal = 0
@@ -405,11 +454,13 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		return
 	case off == 0x030: // IRQ, write 1 to clear
 		p.irq &^= v & 0xFF
+		p.irqGen++
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		return
 	case off == 0x034: // IRQ_FORCE
 		p.irq |= v & 0xFF
+		p.irqGen++
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		return
@@ -417,12 +468,17 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		p.inputBypass = v
 		for i := range p.sm {
 			p.sm[i].stallFastValid = false
+			p.sm[i].clearPark()
 		}
 		return
 	case off == 0x03C || off == 0x040: // debug pad registers are read-only
 		return
 	case off >= 0x048 && off < 0x048+32*4:
 		p.mem[(off-0x048)/4] = uint16(v)
+		// A stalled SM may resume on the rewritten instruction.
+		for i := range p.sm {
+			p.sm[i].clearPark()
+		}
 		return
 	case off >= 0x128 && off < 0x168:
 		i := (off - 0x128) / 0x10
@@ -440,6 +496,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		for i := range p.sm {
 			p.sm[i].sideLastValid = false
 			p.sm[i].stallFastValid = false
+			p.sm[i].clearPark()
 		}
 		return
 	case off == pioIRQ0INTE, off == pioIRQ0INTF, off == pioIRQ1INTE, off == pioIRQ1INTF:
@@ -453,6 +510,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		s := &p.sm[i]
 		switch (off - pioSMBase) % pioSMStride {
 		case 0x00: // CLKDIV does not restart the free-running divider
+			s.clearPark() // sync acc under the old period before it changes
 			s.clkdiv = v & 0xFFFFFF00
 			s.divThr = s.clockDivider()
 			if s.clkdiv == pioClkdivReset {
@@ -465,6 +523,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			oldSticky := s.execctrl&(1<<17) != 0
 			s.execctrl = v &^ (uint32(1) << 31)
 			s.stallFastValid = false
+			s.clearPark()
 			s.refreshSideCache()
 			if oldSticky && s.execctrl&(1<<17) == 0 {
 				s.clearSticky()
@@ -473,6 +532,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 			old := s.shiftctrl
 			s.shiftctrl = normalizePIOFIFOJoin(v)
 			s.stallFastValid = false
+			s.clearPark()
 			if pioTrace {
 				p.chip.Logger.Debug("pio shiftctrl",
 					slog.Uint64("cycle", p.chip.Cycles),
@@ -500,6 +560,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		case 0x14: // PINCTRL
 			s.pinctrl = v
 			s.stallFastValid = false
+			s.clearPark()
 			s.refreshSideCache()
 		}
 	}
@@ -563,6 +624,7 @@ func (p *pioBlock) writeCtrl(v uint32) {
 	var active uint8
 	for i := range p.sm {
 		s := &p.sm[i]
+		s.clearPark() // enable/restart/acc changes invalidate any park
 		s.enabled = v&(1<<uint(i)) != 0
 		if s.enabled {
 			active |= 1 << uint(i)
@@ -591,6 +653,7 @@ func (p *pioBlock) writeCtrl(v uint32) {
 				continue
 			}
 			s := &q.sm[i]
+			s.clearPark()
 			if disable {
 				s.enabled = false
 			} else if enable {
@@ -621,20 +684,6 @@ func (p *pioBlock) refreshActive() {
 		}
 	}
 	p.active = active
-}
-
-// delayedStall reports whether an enabled, stalled SM still has instruction
-// delay cycles to consume. advanceCycles advances only the clock dividers,
-// so advancePIO must not use it for such blocks (tickPulsed would decrement
-// the delay per pulse).
-func (p *pioBlock) delayedStall() bool {
-	for i := range p.sm {
-		s := &p.sm[i]
-		if s.enabled && s.stalled && s.delay > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // idleStalled reports that every enabled state machine is blocked on a FIFO
@@ -711,6 +760,7 @@ func (p *pioBlock) flevel() uint32 {
 // ---- state machine ----
 
 func (s *pioSM) restart() {
+	s.clearPark()
 	s.sideLastValid = false
 	s.clearSticky()
 	s.p.forced &^= 1 << uint(s.idx)
@@ -769,6 +819,7 @@ func (s *pioSM) pushTx(v uint32) {
 	}
 	s.tx[s.txN] = v
 	s.txN++
+	s.p.txGen++
 	s.p.updateIRQ()
 }
 
@@ -785,6 +836,7 @@ func (s *pioSM) popTx() (uint32, bool) {
 	v := s.tx[0]
 	copy(s.tx[:], s.tx[1:s.txN])
 	s.txN--
+	s.p.txGen++
 	s.p.updateIRQ()
 	if dma := s.p.chip.dma; dma != nil {
 		dma.wakePIOTX(s.p.id, s.idx)
@@ -799,6 +851,7 @@ func (s *pioSM) pushRx(v uint32) {
 	}
 	s.rx[s.rxN] = v
 	s.rxN++
+	s.p.rxGen++
 	s.p.updateIRQ()
 	if dma := s.p.chip.dma; dma != nil {
 		dma.wakePIORX(s.p.id, s.idx)
@@ -813,6 +866,7 @@ func (s *pioSM) popRx() uint32 {
 	v := s.rx[0]
 	copy(s.rx[:], s.rx[1:s.rxN])
 	s.rxN--
+	s.p.rxGen++
 	s.p.updateIRQ()
 	return v
 }
@@ -1121,6 +1175,7 @@ func (s *pioSM) autoPullBetween() {
 }
 
 func (s *pioSM) forceInstruction(instr uint16) {
+	s.clearPark()
 	s.applySticky()
 	bit := uint8(1) << uint(s.idx)
 	s.p.forced &^= bit
@@ -1549,6 +1604,7 @@ func (s *pioSM) execWait(instr uint16) bool {
 		}
 		if pol {
 			p.irq &^= 1 << uint(flag)
+			p.irqGen++
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
 		}
@@ -1863,6 +1919,7 @@ func (s *pioSM) execIrq(instr uint16) bool {
 	switch action {
 	case 0: // set
 		p.irq |= 1 << uint(flag)
+		p.irqGen++
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 	case 1: // set and wait for software to clear
@@ -1870,12 +1927,14 @@ func (s *pioSM) execIrq(instr uint16) bool {
 			return p.irq&(1<<uint(flag)) == 0
 		}
 		p.irq |= 1 << uint(flag)
+		p.irqGen++
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		s.beginStall(pioStallIRQ, instr, s.instructionSource)
 		return false
 	case 2, 3: // clear (Clear overrides Wait)
 		p.irq &^= 1 << uint(flag)
+		p.irqGen++
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 	}
@@ -2007,9 +2066,13 @@ func (c *Chip) pioInputLevels() uint64 {
 func (p *pioBlock) syncInputs(raw uint64) {
 	bypass := uint64(p.inputBypass) << uint(p.gpioBaseVal)
 	old1 := p.inputSync1
+	old2 := p.inputSync2
 	p.inputSync1 = raw
 	p.inputSync2 = (old1 &^ bypass) | (raw & bypass)
 	p.inputLast = raw
+	if p.inputSync2 != old2 {
+		p.inputGen++
+	}
 }
 
 // stallBlocked reports this cycle whether a stalled SM provably cannot
@@ -2060,6 +2123,139 @@ func (s *pioSM) stallBlocked() bool {
 	}
 }
 
+// parkKind reports which generation counter this SM's stall condition
+// reads (see the generation counters on pioBlock), or wakeNone when the
+// stall is not fast-decoded (then only a time wake applies).
+func (s *pioSM) parkKind() (uint8, *pioBlock) {
+	if !s.stalled || !s.stallFastValid {
+		return wakeNone, nil
+	}
+	switch s.stallKind {
+	case pioStallWait:
+		if s.waitIRQBlock != nil {
+			return wakeIRQ, s.waitIRQBlock
+		}
+		return wakeInput, nil
+	case pioStallIRQ:
+		if s.waitIRQBlock != nil {
+			return wakeIRQ, s.waitIRQBlock
+		}
+	case pioStallPush, pioStallInPush:
+		return wakeRX, nil
+	case pioStallPull, pioStallOutRefill:
+		return wakeTX, nil
+	}
+	return wakeNone, nil
+}
+
+func (s *pioSM) genNow(kind uint8, blk *pioBlock) uint64 {
+	switch kind {
+	case wakeIRQ:
+		if blk != nil {
+			return blk.irqGen
+		}
+	case wakeInput:
+		return s.p.inputGen
+	case wakeTX:
+		return s.p.txGen
+	case wakeRX:
+		return s.p.rxGen
+	}
+	return 0
+}
+
+// parkSM parks the SM until wakeCycle or until the generation it waits
+// on changes, whichever comes first. The divider accumulator is frozen
+// from this visit; wakeSM lazily advances it. now is the chip cycle at
+// park time (for the wakeCycle delta); the tick stamp comes from the
+// block's tickCount.
+func (s *pioSM) parkSM(now, wakeCycle uint64) {
+	s.parked = true
+	s.parkTick = s.p.tickCount
+	s.wakeCycle = wakeCycle
+	s.wakeKind, s.wakeBlock = s.parkKind()
+	s.wakeGen = s.genNow(s.wakeKind, s.wakeBlock)
+	s.parkBudget = wakeCycle - now
+}
+
+// wakeDue reports whether a parked SM must be re-evaluated on this visit:
+// chip cycle reached, visit budget spent, or waited-on generation changed.
+func (s *pioSM) wakeDue(now uint64) bool {
+	return now >= s.wakeCycle || s.p.tickCount-s.parkTick >= s.parkBudget ||
+		s.genNow(s.wakeKind, s.wakeBlock) != s.wakeGen
+}
+
+// wakeSM unparks the SM at a tick visit, advancing its divider
+// accumulator to the start of the current cycle (the cycles strictly
+// between park and now had no pulse, by construction of wakeCycle, or
+// the wake is event-driven and clockTick below re-derives pulse state
+// from the advanced acc).
+func (s *pioSM) wakeSM() {
+	if elapsed := s.p.tickCount - s.parkTick; elapsed > 0 {
+		s.advanceClock(elapsed - 1)
+	}
+	s.parked = false
+}
+
+// clearPark unparks outside a tick visit (config writes, snapshot):
+// the accumulator advances through the last completed cycle.
+func (s *pioSM) clearPark() {
+	if !s.parked {
+		return
+	}
+	if elapsed := s.p.tickCount - s.parkTick; elapsed > 0 {
+		s.advanceClock(elapsed)
+	}
+	s.parked = false
+}
+
+// cyclesToNextPulse returns the cycles from now (just after a clockTick
+// that returned false, so acc itself is below divThr) until the next
+// divider pulse: the first cycle whose +256 increment reaches divThr.
+func (s *pioSM) cyclesToNextPulse() uint64 {
+	thr := uint64(s.divThr)
+	if thr <= 256 {
+		return 1
+	}
+	rem := thr - uint64(s.acc)
+	if rem == 0 {
+		return 1
+	}
+	return (rem + 255) / 256
+}
+
+// jumpIdle reports whether every enabled SM is parked with no pending
+// instruction delay, so a Run-loop jump over cycles cannot change any
+// SM state except divider accumulators (advanced arithmetically).
+func (p *pioBlock) jumpIdle() bool {
+	for i := range p.sm {
+		s := &p.sm[i]
+		if s.enabled && (!s.parked || s.delay > 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// jumpable is jumpIdle plus the not-yet-parked idle-stalled shape (a
+// FIFO-blocked SM parks on its first tick; until then a one-cycle jump
+// lands that tick). Delay-pending SMs are excluded either way because
+// advanceCycles does not consume instruction delay.
+func (p *pioBlock) jumpable() bool {
+	if p.jumpIdle() {
+		return true
+	}
+	if !p.idleStalled() {
+		return false
+	}
+	for i := range p.sm {
+		if p.sm[i].enabled && p.sm[i].delay > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *pioBlock) tickWithInputs(raw uint64) {
 	mask := p.active | p.clocking | p.forced
 	settled := p.inputLast == raw && p.inputSync1 == p.inputSync2
@@ -2075,10 +2271,21 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 	if st != nil {
 		st.Calls++
 	}
+	p.tickCount++
+	now := p.chip.Cycles
 	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
 		s := &p.sm[i]
+		if s.parked {
+			if !s.wakeDue(now) {
+				if st != nil {
+					st.ParkedSkips[i]++
+				}
+				continue
+			}
+			s.wakeSM()
+		}
 		// Advance the divider first (as tick() does): most SMs are not
 		// pulsed every cycle, and the stall decode is only worth
 		// evaluating on a pulsed cycle.
@@ -2087,15 +2294,20 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 			if st != nil {
 				st.Unpulsed[i]++
 			}
+			if s.stallSource != pioSourceForced {
+				s.parkSM(now, now+s.cyclesToNextPulse())
+			}
 			continue
 		}
 		if s.stalled && s.stallSource != pioSourceForced && s.stallBlocked() {
-			// The instruction cannot complete this cycle; the wait is
-			// re-evaluated every cycle, so it passes on the same
-			// cycle it would have through the full tick.
+			// The instruction cannot complete this cycle; park until
+			// the generation it waits on changes. The condition is
+			// re-evaluated on the wake cycle, the same cycle the full
+			// tick would have resumed it.
 			if st != nil {
 				st.Blocked[i][s.stallKind]++
 			}
+			s.parkSM(now, ^uint64(0))
 			continue
 		}
 		if st != nil {
@@ -2113,10 +2325,15 @@ func (p *pioBlock) advanceCycles(cycles uint64, raw uint64) {
 	if cycles == 0 {
 		return
 	}
+	p.tickCount += cycles // bulk cycles count as visits for park elapsed
 	for mask := p.active | p.clocking; mask != 0; {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
-		p.sm[i].advanceClock(cycles)
+		// Parked SMs advance lazily at wake (wakeSM); advancing here too
+		// would double-count.
+		if !p.sm[i].parked {
+			p.sm[i].advanceClock(cycles)
+		}
 	}
 	if cycles == 1 {
 		p.syncInputs(raw)
@@ -2124,6 +2341,9 @@ func (p *pioBlock) advanceCycles(cycles uint64, raw uint64) {
 	}
 	// A multi-cycle jump means the sampled levels were stable for the whole
 	// skipped interval, so both pipeline stages have settled on the new value.
+	if p.inputSync2 != raw {
+		p.inputGen++
+	}
 	p.inputSync1 = raw
 	p.inputSync2 = raw
 	p.inputLast = raw

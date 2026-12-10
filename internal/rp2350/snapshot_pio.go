@@ -109,6 +109,7 @@ func (p *pioBlock) restore(s PIOState) {
 }
 
 func (m *pioSM) snapshot() PIOSMState {
+	m.clearPark() // the frozen accumulator must be synced before capture
 	return PIOSMState{
 		Enabled:           m.enabled,
 		PC:                m.pc,
@@ -177,6 +178,7 @@ func (m *pioSM) restore(s PIOSMState) {
 	m.execInstr = s.ExecInstr
 	m.stalled = s.Stalled
 	m.stallFastValid = false
+	m.parked = false // parks are rebuilt by the tick loop, never serialized
 	m.stallKind = s.StallKind
 	m.stallInstr = s.StallInstr
 	m.stallDelay = s.StallDelay

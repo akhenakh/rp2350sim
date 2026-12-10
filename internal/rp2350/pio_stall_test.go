@@ -82,6 +82,156 @@ func TestStallBlockedPullAndOutRefill(t *testing.T) {
 	}
 }
 
+// A WAIT IRQ stall parks until the target block's IRQ flag word changes;
+// a config write in between invalidates the park (and the stall decode),
+// falling back to per-cycle resume attempts.
+func TestParkWaitIRQWake(t *testing.T) {
+	c := New()
+	p := c.pio[0]
+	s := &p.sm[0]
+	s.enabled = true
+	p.active = 1
+	s.pc = 0
+	p.mem[0] = 0x40C2 // wait 1 irq 2
+	s.stalled = true
+	s.stallKind = pioStallWait
+	s.stallSource = pioSourceMemory
+	s.stallInstr = 0x40C2
+	s.instructionSource = pioSourceMemory
+	s.decodeStallFast(pioStallWait, 0x40C2)
+	if !s.stallFastValid || s.waitIRQBit != 1<<2 || !s.waitPol {
+		t.Fatalf("decode: valid=%v bit=%#x pol=%v", s.stallFastValid, s.waitIRQBit, s.waitPol)
+	}
+	c.EnablePIOStats(0)
+	for range 10 {
+		p.tick()
+	}
+	if !s.parked || s.pc != 0 {
+		t.Fatalf("SM not parked on WAIT IRQ: parked=%v pc=%d", s.parked, s.pc)
+	}
+	st := c.PIOStats(0)
+	if st.Blocked[0][pioStallWait] != 1 || st.ParkedSkips[0] != 9 {
+		t.Fatalf("stats blocked=%d parkedskips=%d, want 1/9", st.Blocked[0][pioStallWait], st.ParkedSkips[0])
+	}
+
+	// PINCTRL write invalidates decode + park; the SM falls back to
+	// per-cycle resume attempts and stays stalled (flag still clear).
+	c.Write32(pioBase0+pioSMBase+0x14, 0)
+	if s.parked {
+		t.Fatal("PINCTRL write did not clear the park")
+	}
+	p.tick()
+	if s.pc != 0 || s.parked {
+		t.Fatalf("after invalidation: pc=%d parked=%v, want stalled at 0 via fallback", s.pc, s.parked)
+	}
+
+	c.Write32(pioBase0+0x34, 1<<2) // IRQ_FORCE flag 2
+	p.tick()
+	if s.pc != 1 {
+		t.Fatalf("WAIT IRQ did not resume after flag set: pc=%d", s.pc)
+	}
+}
+
+// A WAIT PIN stall parks until the synchronized input word changes.
+func TestParkWaitPinWake(t *testing.T) {
+	c := New()
+	p := c.pio[0]
+	s := &p.sm[1]
+	s.enabled = true
+	p.active |= 1 << 1
+	s.pc = 1
+	p.mem[1] = 0x4083 // wait 1 pin 3
+	s.stalled = true
+	s.stallKind = pioStallWait
+	s.stallSource = pioSourceMemory
+	s.stallInstr = 0x4083
+	s.instructionSource = pioSourceMemory
+	s.decodeStallFast(pioStallWait, 0x4083)
+	c.Write32(0x40038000+4+4*3, 1<<6) // GP3: IE on, ISO off
+
+	for range 3 {
+		p.tick()
+	}
+	if !s.parked {
+		t.Fatal("SM not parked on WAIT PIN with pin low")
+	}
+	c.Pins.SetExternal(3, true)
+	for range 3 {
+		p.tick()
+		if s.pc == 2 {
+			break
+		}
+	}
+	if s.pc != 2 {
+		t.Fatalf("WAIT PIN did not resume after pin rose: pc=%d, want 2", s.pc)
+	}
+}
+
+// A divider-bound SM parks between pulses; the accumulator advances
+// lazily at wake so executions land on the same cycles.
+func TestParkUnpulsedDivider(t *testing.T) {
+	c := New()
+	p := c.pio[0]
+	s := &p.sm[0]
+	p.mem[0] = 0x0040 // jmp x--, 0
+	s.x = 31
+	c.Write32(pioBase0+pioSMBase, 8<<16) // CLKDIV integer 8
+	c.Write32(pioBase0, 1)
+	c.EnablePIOStats(0)
+	for range 100 {
+		p.tick()
+	}
+	// Pulses at ticks 8,16,...,96: 12 executions.
+	if s.x != 19 {
+		t.Fatalf("x = %d, want 19 (12 divider pulses in 100 ticks)", s.x)
+	}
+	st := c.PIOStats(0)
+	if st.Ticked[0] != 12 {
+		t.Fatalf("ticked = %d, want 12", st.Ticked[0])
+	}
+	if st.ParkedSkips[0] != 75 {
+		t.Fatalf("parked skips = %d, want 75 of 100 visits (6 per 8-tick group)", st.ParkedSkips[0])
+	}
+}
+
+// A divider-bound SM driven by Run (which jumps between wake cycles)
+// must land on exactly the per-cycle Step state: same executions, same
+// final accumulator.
+func TestRunJumpEquivalenceDivider(t *testing.T) {
+	setup := func() (*Chip, *pioSM) {
+		c := New()
+		c.CPU0.Sleeping = true
+		c.CPU1.Parked = true
+		p := c.pio[0]
+		p.mem[0] = 0x0040 // jmp x--, 0
+		s := &p.sm[0]
+		s.x = 200
+		c.Write32(pioBase0+pioSMBase, 8<<16) // CLKDIV integer 8
+		c.Write32(pioBase0, 1)
+		return c, s
+	}
+	a, sa := setup()
+	for range 500 {
+		a.Step()
+	}
+	b, sb := setup()
+	b.Run(500)
+	if a.Cycles != b.Cycles {
+		t.Fatalf("cycles: stepped %d, run %d", a.Cycles, b.Cycles)
+	}
+	// Parked accumulators are lazy; sync them before comparing.
+	sa.clearPark()
+	sb.clearPark()
+	if sa.x != sb.x || sa.pc != sb.pc || sa.acc != sb.acc {
+		t.Fatalf("state diverged: stepped x=%d pc=%d acc=%d, run x=%d pc=%d acc=%d",
+			sa.x, sa.pc, sa.acc, sb.x, sb.pc, sb.acc)
+	}
+	// 500 cycles at divider 8: pulses at 8,16,...,496 = 62 executions.
+	if sa.x != 200-62 {
+		t.Fatalf("x = %d, want %d", sa.x, 200-62)
+	}
+}
+
 // advancePIO takes the divider-only path for an idle-stalled block: the SM
 // neither executes nor loses its stall, and a later FIFO push resumes it
 // through the normal tick.

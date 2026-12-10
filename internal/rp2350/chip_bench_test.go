@@ -69,8 +69,8 @@ func BenchmarkChipPIOStreamStats(b *testing.B) {
 		c.Run(1_000_000)
 	}
 	st := c.PIOStats(0)
-	b.Logf("calls=%d unpulsed=%v blocked=%v delay=%v ticked=%v",
-		st.Calls, st.Unpulsed, st.Blocked, st.Delay, st.Ticked)
+	b.Logf("calls=%d unpulsed=%v blocked=%v delay=%v ticked=%v parkedskips=%v",
+		st.Calls, st.Unpulsed, st.Blocked, st.Delay, st.Ticked, st.ParkedSkips)
 }
 
 // BenchmarkChipDMAWaitPIO measures a DMA channel paced by a PIO TX FIFO

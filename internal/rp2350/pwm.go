@@ -265,6 +265,25 @@ func (p *pwmBlock) busy() bool {
 	return p.enabled != 0
 }
 
+// nextPulseIn returns the cycles until the next counter pulse of any
+// enabled slice (1 = the coming tick pulses). Mode != 0 slices gate
+// their divider on the B level cycle by cycle, so no bound beyond the
+// next cycle is safe for them. Run's idle jump clamps to this: landing
+// on the pulse cycle lets tickPeripherals process it exactly.
+func (p *pwmBlock) nextPulseIn() uint64 {
+	next := ^uint64(0)
+	for m := p.enabled; m != 0; m &= m - 1 {
+		slice := bits.TrailingZeros16(m)
+		if csr := p.block.regs[slice*pwmStride/4]; (csr>>4)&3 != 0 {
+			return 1
+		}
+		if v := uint64(p.slices[slice].divCounter) + 1; v < next {
+			next = v
+		}
+	}
+	return next
+}
+
 // tick advances every enabled slice once for this system clock.
 func (p *pwmBlock) tick() {
 	mask := p.enabled

@@ -200,6 +200,8 @@ type Chip struct {
 	pioPWMValidUntil   uint64
 	pioInputPWMGen     uint64
 	pioInputPWMEnabled uint16
+	// burstRetryAt gates burst-bound evaluation in Run (see advanceBurst).
+	burstRetryAt uint64
 
 	regs          []*regBlock
 	byBase        map[uint32]*regBlock
@@ -741,11 +743,32 @@ func (c *Chip) Run(n uint64) uint64 {
 			} else {
 				skip = 1
 			}
+			// A parked SM must be re-evaluated on its wake cycle: land
+			// exactly on it (the tickPeripherals below handles it).
+			if wake := c.nextPIOWake(); wake > c.Cycles {
+				skip = min(skip, wake-c.Cycles)
+			} else if wake == c.Cycles {
+				skip = 1
+			}
+			// A PWM counter pulse inside the jump would change pin
+			// levels mid-jump (and a pin-waiting SM must wake then):
+			// land on the pulse cycle at the latest.
+			if c.pwm != nil && c.pwm.busy() {
+				skip = min(skip, c.pwm.nextPulseIn())
+			}
 			if skip == 0 {
 				skip = 1
 			}
 			// A due SysTick wrap may have just pended and woken a core.
 			if c.canIdleSkip() {
+				// PWM slices bulk-tick over the skipped cycles (no
+				// pulse falls strictly inside, by the clamp above, so
+				// pin levels stay constant for advancePIO's sample).
+				if c.pwm != nil && c.pwm.busy() {
+					for range skip - 1 {
+						c.pwm.tick()
+					}
+				}
 				// PIO advances over the skip (enabled SMs execute per
 				// cycle; see advancePIO). The final cycle is handled
 				// by tickPeripherals below.
@@ -756,6 +779,23 @@ func (c *Chip) Run(n uint64) uint64 {
 				c.tickPeripherals()
 				continue
 			}
+		}
+		// Asleep-core burst: process several cycles with only PWM/DMA/PIO
+		// ticking (see advanceBurst), bounded so nothing ceremony-bound
+		// comes due inside. Entered at most every 8 cycles; a rejected
+		// bound backs off to the next boundary window.
+		if c.Cycles&7 == 0 && c.Cycles >= c.burstRetryAt && !c.Paused &&
+			coreIdle(c.CPU0) && coreIdle(c.CPU1) {
+			if bound, ok := c.burstBound(n - done); ok {
+				skip := bound - c.Cycles
+				c.advanceBurst(skip - 1)
+				c.Cycles += skip
+				done += skip
+				c.usbPoll = 7 // check host input on this tick
+				c.tickPeripherals()
+				continue
+			}
+			c.burstRetryAt = c.Cycles + 8
 		}
 		c.Step()
 		done++
@@ -875,19 +915,22 @@ func (c *Chip) hangSample(core int, pc uint32) {
 
 // canIdleSkip reports whether a jump to the next microsecond tick cannot
 // change any observable state: both cores are asleep, parked or halted, no DMA
-// or PIO engine is running, and the USB device is off. Interval samplers and
-// one-shot deadlines do not forbid the jump: Run bounds it by their next
-// deadline and tickPeripherals fires them on arrival.
+// channel can progress, every enabled PIO SM is wake-parked (its resume
+// condition cannot fire while nothing executes: pins, IRQ flags and FIFO
+// levels are all frozen during the jump), and the USB device is off.
+// Interval samplers and one-shot deadlines do not forbid the jump: Run
+// bounds it by their next deadline and tickPeripherals fires them on
+// arrival.
 func (c *Chip) canIdleSkip() bool {
 	if c.Paused || !coreIdle(c.CPU0) || !coreIdle(c.CPU1) {
 		return false
 	}
-	if c.dma != nil && c.dma.busy() {
+	if c.dma != nil && c.dma.canProgress() {
 		return false
 	}
-	if c.pwm != nil && c.pwm.busy() {
-		return false
-	}
+	// PWM slices do not block the jump: Run clamps it to the next
+	// counter pulse and bulk-ticks the slices over the skipped cycles
+	// (the same number of tick() calls the per-cycle path would make).
 	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
 		// A conversion has a cycle deadline, and START_MANY starts the next
 		// one as soon as it finishes; a microsecond jump would quantize it.
@@ -902,7 +945,7 @@ func (c *Chip) canIdleSkip() bool {
 		if p.forced != 0 {
 			return false
 		}
-		if p.active != 0 && !p.idleStalled() {
+		if p.active != 0 && !p.jumpable() {
 			return false
 		}
 	}
@@ -923,6 +966,34 @@ func (c *Chip) canIdleSkip() bool {
 		}
 	}
 	return true
+}
+
+// nextPIOWake returns the earliest cycle at which a parked SM must be
+// re-evaluated by time alone, or 0 if any enabled SM is not parked
+// (due now). Event-only parks report ^0.
+func (c *Chip) nextPIOWake() uint64 {
+	next := ^uint64(0)
+	for _, p := range c.pio {
+		if p == nil {
+			continue
+		}
+		if p.forced != 0 {
+			return 0
+		}
+		for i := range p.sm {
+			s := &p.sm[i]
+			if !s.enabled {
+				continue
+			}
+			if !s.parked || s.delay > 0 {
+				return 0
+			}
+			if s.wakeCycle < next {
+				next = s.wakeCycle
+			}
+		}
+	}
+	return next
 }
 
 // IdleFastForward reports whether Run may currently jump over idle cycles.
@@ -1065,23 +1136,24 @@ func (c *Chip) advancePIO(cycles uint64) {
 	// them cycle by cycle; advancing only their dividers would freeze
 	// them mid-program for the whole skipped interval. The divider-only
 	// fast path is kept for blocks where nothing can execute: no SM
-	// enabled, or every enabled SM idle-stalled on a FIFO that cannot
-	// change during the jump (the caller is Run's idle-skip branch, so
-	// DMA is not busy and the CPUs are asleep). Those blocks are exact
-	// under advanceCycles: dividers advance arithmetically, the input
-	// synchronizers settle on the constant raw levels (nothing writes
-	// pins while every SM is stalled or disabled), and a stalled SM
-	// with a pending delay is excluded because advanceClock does not
-	// consume delay. Mixed blocks (one executing, one stalled) keep
-	// the per-cycle path for all blocks: the executing block writes
-	// pins mid-jump, which the analytic synchronizer settle in
-	// advanceCycles cannot represent for the stalled block.
+	// enabled, or every enabled SM wake-parked (stall-blocked on an
+	// event that cannot fire while nothing executes, or waiting on its
+	// next divider pulse, which Run bounds the jump by). Those blocks
+	// are exact under advanceCycles: dividers advance arithmetically
+	// (parked SMs lazily at wake), the input synchronizers settle on
+	// the constant raw levels (nothing writes pins while every SM is
+	// parked or disabled), and an SM with pending instruction delay is
+	// excluded because advanceClock does not consume delay. Mixed
+	// blocks (one executing, one parked) keep the per-cycle path for
+	// all blocks: the executing block writes pins mid-jump, which the
+	// analytic synchronizer settle in advanceCycles cannot represent
+	// for the parked block.
 	anyExecuting := false
 	for _, p := range c.pio {
 		if p == nil {
 			continue
 		}
-		if p.forced != 0 || (p.active != 0 && (!p.idleStalled() || p.delayedStall())) {
+		if p.forced != 0 || (p.active != 0 && !p.jumpable()) {
 			anyExecuting = true
 			break
 		}
@@ -1103,6 +1175,85 @@ func (c *Chip) advancePIO(cycles uint64) {
 			}
 		}
 	}
+}
+
+// advanceBurst processes cycles with both cores asleep without the full
+// tickPeripherals ceremony: only PWM, DMA and PIO tick, in the same
+// relative order tickPeripherals uses. The caller (Run) bounds the burst
+// so nothing skipped — SysTick, microsecond timers, deadlines/hooks,
+// SHA completion, PWM counter pulses — can come due strictly inside it;
+// the final cycle runs the full tickPeripherals. chip.Cycles is frozen
+// during the burst (PIO park visit budgets account for the virtual
+// cycles; PWM pulses are excluded by the bound so pin levels sampled
+// here stay exact).
+func (c *Chip) advanceBurst(cycles uint64) {
+	for range cycles {
+		if c.pwm != nil && c.pwm.busy() {
+			c.pwm.tick()
+		}
+		if c.dma != nil && c.dma.busy() {
+			c.dma.tick()
+		}
+		raw := c.pioInputLevels()
+		for _, p := range c.pio {
+			if p != nil {
+				p.tickWithInputs(raw)
+			}
+		}
+	}
+}
+
+// burstBound returns the landing cycle for a burst starting now, or
+// false when a burst is not exact (ADC converting, HSTX/USB active,
+// sys_clk timer armed, UART IRQ pending, or the bound is under 2 cycles).
+func (c *Chip) burstBound(remaining uint64) (uint64, bool) {
+	if c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0) {
+		return 0, false
+	}
+	if c.hstx != nil && c.hstx.active() {
+		return 0, false
+	}
+	if c.usb != nil && !c.usb.idleForSkip() {
+		return 0, false
+	}
+	for _, t := range c.tmr {
+		if t.source&1 != 0 {
+			return 0, false
+		}
+	}
+	for _, u := range c.uart {
+		if u != nil && u.irqPending.Load() {
+			return 0, false
+		}
+	}
+	skip := cyclesPerMicrosecond - c.Cycles%cyclesPerMicrosecond
+	skip = min(skip, remaining)
+	skip = min(skip, c.ppb[0].cyclesUntilSysTick(c.Cycles))
+	skip = min(skip, c.ppb[1].cyclesUntilSysTick(c.Cycles))
+	if c.pendingReset {
+		if c.pendingResetAt <= c.Cycles {
+			return 0, false
+		}
+		skip = min(skip, c.pendingResetAt-c.Cycles)
+	}
+	if next := c.nextEventCycle(); next > c.Cycles {
+		skip = min(skip, next-c.Cycles)
+	} else {
+		return 0, false
+	}
+	if c.pwm != nil && c.pwm.busy() {
+		skip = min(skip, c.pwm.nextPulseIn())
+	}
+	if c.sha != nil && c.sha.pending {
+		if c.sha.readyAt <= c.Cycles {
+			return 0, false
+		}
+		skip = min(skip, c.sha.readyAt-c.Cycles)
+	}
+	if skip < 2 {
+		return 0, false
+	}
+	return c.Cycles + skip, true
 }
 
 func (c *Chip) tickPeripherals() {
