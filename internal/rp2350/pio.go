@@ -1321,10 +1321,14 @@ func (s *pioSM) instructionDelay(instr uint16) int {
 }
 
 // fusedPulse is one pulse of a fused line schedule: the side-set value
-// driven at that pulse and an IRQ flag to set (or -1).
+// driven at that pulse, an IRQ flag to set (or -1), and the
+// architectural pc/x snapshot just before the pulse executes (for
+// exact bail sync: pcBefore/xBefore are the state at pulse start).
 type fusedPulse struct {
-	sideV   uint32
-	irqFlag int
+	sideV    uint32
+	irqFlag  int
+	pcBefore uint8
+	xBefore  uint32
 }
 
 // hsyncSched is one full wrap iteration of a side-set metronome SM
@@ -1335,6 +1339,8 @@ type hsyncSched struct {
 	pulses []fusedPulse
 	gen    uint64
 	y      uint32
+	initX  uint32 // s.x at build time (cache key: bail snapshots assume it)
+	endX   uint32 // x after the last pulse (wrap back to bottom)
 	bottom int
 	top    int
 }
@@ -1358,7 +1364,7 @@ func (s *pioSM) hsyncSchedule() *hsyncSched {
 	if bottom > top || top >= 32 || s.sideCount == 0 {
 		return nil
 	}
-	if c := s.hsSched; c != nil && c.gen == p.fuseGen && c.y == s.y && c.bottom == bottom && c.top == top {
+	if c := s.hsSched; c != nil && c.gen == p.fuseGen && c.y == s.y && c.initX == s.x && c.bottom == bottom && c.top == top {
 		return c
 	}
 	sideOf := func(instr uint16) (uint32, bool) {
@@ -1372,6 +1378,7 @@ func (s *pioSM) hsyncSchedule() *hsyncSched {
 		return v, true
 	}
 	var pulses []fusedPulse
+	simX := s.x
 	for pc := bottom; pc <= top; {
 		w := p.mem[pc]
 		kind := w >> 13
@@ -1395,10 +1402,16 @@ func (s *pioSM) hsyncSchedule() *hsyncSched {
 			if kind == 5 {
 				count = int(s.y)
 			}
-			pulses = append(pulses, fusedPulse{sideV: setupSide, irqFlag: -1})
+			pulses = append(pulses, fusedPulse{sideV: setupSide, irqFlag: -1, pcBefore: uint8(pc), xBefore: simX})
+			if kind == 5 {
+				simX = s.y
+			} else {
+				simX = uint32(w & 0x1F)
+			}
 			for i := 0; i < count+1; i++ {
-				pulses = append(pulses, fusedPulse{sideV: nopSide, irqFlag: -1})
-				pulses = append(pulses, fusedPulse{sideV: jmpSide, irqFlag: -1})
+				pulses = append(pulses, fusedPulse{sideV: nopSide, irqFlag: -1, pcBefore: uint8(pc + 1), xBefore: simX})
+				pulses = append(pulses, fusedPulse{sideV: jmpSide, irqFlag: -1, pcBefore: uint8(pc + 2), xBefore: simX})
+				simX--
 			}
 			pc += 3
 		case kind == 6 && (w>>5)&7 == 0:
@@ -1411,20 +1424,20 @@ func (s *pioSM) hsyncSchedule() *hsyncSched {
 			if mode := (idx >> 3) & 3; mode != 0 {
 				return nil
 			}
-			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: idx & 7})
+			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: idx & 7, pcBefore: uint8(pc), xBefore: simX})
 			pc++
 		case isPIOAllNOP(w):
 			sideV, ok := sideOf(w)
 			if !ok {
 				return nil
 			}
-			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: -1})
+			pulses = append(pulses, fusedPulse{sideV: sideV, irqFlag: -1, pcBefore: uint8(pc), xBefore: simX})
 			pc++
 		default:
 			return nil
 		}
 	}
-	sched := &hsyncSched{pulses: pulses, gen: p.fuseGen, y: s.y, bottom: bottom, top: top}
+	sched := &hsyncSched{pulses: pulses, gen: p.fuseGen, y: s.y, initX: s.x, endX: simX, bottom: bottom, top: top}
 	s.hsSched = sched
 	return sched
 }
