@@ -936,28 +936,33 @@ func (s *pioSM) advance() {
 }
 
 func (s *pioSM) sideSet(instr uint16) (base, count int, v uint32, dirs, enabled bool) {
+	// PINCTRL.SIDESET_COUNT counts field MSBs including the optional
+	// enable bit (EXECCTRL.SIDE_EN), so opt leaves count-1 data bits
+	// below the enable bit at instruction bit 12.
 	sc := int((s.pinctrl >> 29) & 7)
 	opt := s.execctrl&(1<<30) != 0
-	used := sc
+	dataCount := sc
 	if opt {
-		used++
+		if sc == 0 {
+			return 0, 0, 0, false, false
+		}
+		dataCount = sc - 1
 	}
-	if used == 0 {
+	if dataCount == 0 {
 		return 0, 0, 0, false, false
 	}
 	base = int((s.pinctrl >> 10) & 0x1F)
 	dirs = s.execctrl&(1<<29) != 0
 	if opt {
-		enabled = (instr>>12)&1 != 0 && sc > 0
+		enabled = (instr>>12)&1 != 0
 		if enabled {
-			v = uint32(instr>>uint(12-sc)) & (1<<uint(sc) - 1)
+			v = uint32(instr>>uint(13-sc)) & (1<<uint(dataCount) - 1)
 		}
-		count = sc
 	} else {
 		enabled = true
-		count = sc
 		v = uint32(instr>>uint(13-sc)) & (1<<uint(sc) - 1)
 	}
+	count = dataCount
 	return base, count, v, dirs, enabled
 }
 
@@ -978,10 +983,9 @@ func (s *pioSM) applySide(instr uint16) {
 }
 
 func (s *pioSM) instructionDelay(instr uint16) int {
+	// The count is inclusive of the opt enable bit, so the delay is the
+	// low 5-count field bits in both modes.
 	sc := int((s.pinctrl >> 29) & 7)
-	if s.execctrl&(1<<30) != 0 {
-		sc++
-	}
 	if sc >= 5 {
 		return 0
 	}
@@ -1056,6 +1060,9 @@ func (s *pioSM) pinMask(base, count int) uint32 {
 // not depend on the instruction, only on PINCTRL.
 func (s *pioSM) sideMask() uint32 {
 	count := int((s.pinctrl >> 29) & 7)
+	if s.execctrl&(1<<30) != 0 && count > 0 {
+		count-- // the count includes the opt enable bit, not a pin
+	}
 	if count == 0 {
 		return 0
 	}

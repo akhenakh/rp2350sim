@@ -268,6 +268,44 @@ func TestPIOSideSetWinsAndRunsOnStall(t *testing.T) {
 	}
 }
 
+// TestPIOSideSetOptionalCountIncludesEnable checks the RP2350 encoding
+// where PINCTRL.SIDESET_COUNT includes the optional enable bit: a count of
+// 3 with SIDE_EN drives two data pins from the field bits below the enable.
+func TestPIOSideSetOptionalCountIncludesEnable(t *testing.T) {
+	c := newPIOConformanceChip()
+	c.Pins.Func[0] = pioFuncSel(0)
+	c.Pins.Func[1] = pioFuncSel(0)
+	c.Pins.OE |= 1<<0 | 1<<1
+	c.Write32(pioBase0+0xDC, 3<<29) // side-set count 3 (2 data + enable), base GP0
+	c.Write32(pioBase0+0xCC, 1<<30) // EXECCTRL SIDE_EN
+	nop := uint32(0xA042)           // nop, side field 0
+	forced := func(side uint32, enable bool) {
+		v := nop
+		if enable {
+			v |= 1 << 12
+		}
+		v |= side << 10
+		c.Write32(pioBase0+0xD8, v)
+	}
+	forced(0b01, true)
+	if !c.Pins.Level(0) || c.Pins.Level(1) {
+		t.Fatalf("side 01: GP0=%v GP1=%v, want true,false", c.Pins.Level(0), c.Pins.Level(1))
+	}
+	forced(0b10, true)
+	if c.Pins.Level(0) || !c.Pins.Level(1) {
+		t.Fatalf("side 10: GP0=%v GP1=%v, want false,true", c.Pins.Level(0), c.Pins.Level(1))
+	}
+	forced(0b11, true)
+	if !c.Pins.Level(0) || !c.Pins.Level(1) {
+		t.Fatalf("side 11: GP0=%v GP1=%v, want true,true", c.Pins.Level(0), c.Pins.Level(1))
+	}
+	// Without the enable bit the pins hold their levels.
+	forced(0b00, false)
+	if !c.Pins.Level(0) || !c.Pins.Level(1) {
+		t.Fatalf("side disabled: GP0=%v GP1=%v, want true,true (held)", c.Pins.Level(0), c.Pins.Level(1))
+	}
+}
+
 // TestPIOSideSetCacheHonorsOverlap runs the same side-set instruction twice
 // after an OUT that drives the same pin. Side-set has priority, so the second
 // instruction must re-drive it instead of trusting the cached value.
