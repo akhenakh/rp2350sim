@@ -148,19 +148,34 @@ or no firmware is loaded.
 
 ## `lcd`
 
-An ST7789 SPI panel. The panel is drawn into a full GRAM and exported as a
+An ST7789 SPI panel (default), or an ST7701 RGB parallel panel with
+`kind: st7701rgb`. The ST7789 is drawn into a full GRAM and exported as a
 framebuffer; `width`/`height` are the logical panel size after rotation.
+The ST7701 has no GRAM: firmware streams RGB565 pixels over sixteen data
+pins while DE marks the active area, so the model captures the pin stream
+into a framebuffer. Its register bank is configured over a bit-banged
+9-bit init link on `cs`/`sck`/`sda`, which may share pins with another
+device's SPI bus (the panel claims no SPI bus).
 
 | field | type | default | meaning |
 |---|---|---|---|
-| `spi` | 0 \| 1 | required | SPI controller |
-| `cs` | GPIO | required | chip select |
-| `dc` | GPIO | required | data/command |
+| `kind` | `st7789` \| `st7701rgb` | `st7789` | panel transport |
+| `spi` | 0 \| 1 | required (`st7789`) | SPI controller |
+| `cs` | GPIO | required | chip select / init-link CS |
+| `dc` | GPIO | required (`st7789`) | data/command |
 | `rst` | GPIO | required | reset |
+| `sck` | GPIO | required (`st7701rgb`) | init-link clock |
+| `sda` | GPIO | required (`st7701rgb`) | init-link data |
+| `de` | GPIO | required (`st7701rgb`) | data-enable |
+| `vsync` | GPIO | required (`st7701rgb`) | vsync |
+| `hsync` | GPIO | required (`st7701rgb`) | hsync |
+| `pclk` | GPIO | required (`st7701rgb`) | pixel clock |
+| `data0` | GPIO | required (`st7701rgb`) | first of 16 consecutive data pins (RGB565, LSB first) |
 | `width` | int | required | logical width |
 | `height` | int | required | logical height |
 | `rotation` | 0 \| 90 \| 180 \| 270 | `0` | logical rotation |
 | `backlight` | GPIO | none | PWM/backlight pin |
+| `backlight_inverted` | bool | `false` | a low PWM duty is full brightness (inverse dimming input, e.g. an LED-driver FB pin) |
 
 ```yaml
 lcd:
@@ -176,11 +191,14 @@ lcd:
 
 ## `touch`
 
-A CST816D capacitive controller on I2C. `width`/`height` must match the LCD's
+A CST816D capacitive controller on I2C (default), or a GT911 with
+`kind: gt911` (16-bit register addressing, buffered multi-point reports;
+scripted input injects one point). `width`/`height` must match the LCD's
 **native** geometry after its rotation; a 90/270 LCD swaps the dimensions.
 
 | field | type | default | meaning |
 |---|---|---|---|
+| `kind` | `cst816d` \| `gt911` | `cst816d` | touch controller |
 | `bus` | 0 \| 1 | required | I2C controller |
 | `addr` | 7-bit | required | controller address |
 | `int` | GPIO | required | interrupt |

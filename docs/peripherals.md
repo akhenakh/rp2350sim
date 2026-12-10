@@ -30,7 +30,10 @@ commands and UI steps; the register-level wiring lives in
 | DMA, timers, watchdog | no user flag | no tab | `pico-examples` |
 | ST7789 LCD | `-lcd`, `-touch-lcd2`, `-lcd-png` | `lcd`, LCD | `lcd`, `touchlcd` |
 | CST816D touch | `-touch-lcd2`, `-touch` | `touch`, LCD, Sensors | `touchlcd` |
-| QMI8658 IMU | `-touch-lcd2`, `-sensors` | `imu`, Sensors | `touchlcd` |
+| ST7701 RGB LCD | `-board lcd4` / `-board touch-lcd4`, `-lcd-png` | `lcd: {kind: st7701rgb}`, LCD | Waveshare Pico SDK `lcd_image` / LVGL demos (no TinyGo driver yet) |
+| GT911 touch | `-board touch-lcd4`, `-touch` | `touch: {kind: gt911}`, LCD, Sensors | Waveshare `lcd_touch`; TinyGo `touchlcd4` via `drivers/gt911` |
+| PCF85063 RTC | `-board touch-lcd4` | `i2c_presets: pcf85063`, Bus | Waveshare `rtc_pcf85063`; TinyGo `touchlcd4` via `drivers/pcf85063` |
+| QMI8658 IMU | `-touch-lcd2`, `-board touch-lcd4`, `-sensors` | `imu`, Sensors | `touchlcd`, `touchlcd4` |
 | Battery monitor | `-touch-lcd2`, `-sensors` | `battery`, Sensors | `touchlcd` |
 | microSD / FAT16 | `-sd`, `-sd-dir`, `-sd-image` | `sd`, Sensors | `sdcard` |
 | W5500 Ethernet | `-eth` | `ethernet: w5500`, Ethernet | `w5500` |
@@ -981,6 +984,7 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | `pico2-psram` | `-psram 8 -psram-cs 8 -psram-latency 6` | `task ui:psram` |
 | `geek` | `-lcd -sd -sd-dir build/sdcard-host` | `task ui:lcd`, `task run:sdcard` |
 | `touch-lcd2` | `-touch-lcd2 -touch x,y` | `task ui:touchlcd` |
+| `lcd4` / `touch-lcd4` | `-board lcd4` / `-board touch-lcd4 -touch x,y` | `task run:touchlcd4` |
 | `pico2-dvi` | `-dvi-png PATH` | `task ui:dvi`, `task ui:dvi:png` |
 | `pico2b` | `-rp2350b` | — (48-GPIO package) |
 | `pico2-w5500` | `-eth` | `task ui:w5500` |

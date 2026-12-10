@@ -27,6 +27,8 @@ and reference firmware. In short:
 | `geek` | `-lcd -sd` (or `-sd-dir`) |
 | `touch-lcd2` | `-touch-lcd2` (plus `-touch`, `-sensors`, `-lcd-png`) |
 | `touch-lcd2-plugins` | `-touch-lcd2` plus `-i2c-plugin` / `-uart-plugin` |
+| `lcd4` | `-board lcd4` (plus `-lcd-png`) |
+| `touch-lcd4` | `-board touch-lcd4` (plus `-touch`, `-lcd-png`) |
 | `pico2-w5500` | `-eth` |
 | `poe-eth` | `-w6300` |
 | `pico2-w-ble` | `-ble` (virtual CYW43 BLE controller) |
@@ -93,6 +95,42 @@ lane-oriented memory writes.
   coordinates), and `-touch-at`/`-touch-hold` place it in virtual time.
 - Reference firmware: `firmware/touchlcd`, which initialises the panel, touch,
   IMU, backlight and ADC, prints deterministic values and draws touch points.
+
+## Waveshare RP2350-LCD-4 / RP2350-Touch-LCD-4
+
+- RP2350B (QFN-80), 16 MB flash. The two boards are the same hardware; the
+  non-touch `lcd4` (SKU 32701) omits the touch panel/controller.
+- ST7701S 480×480 IPS panel in RGB mode, not SPI: a 16-bit parallel bus
+  (DE GP20, VSYNC GP21, HSYNC GP22, PCLK GP23, data GP24-39 carrying
+  RGB565, B1 first) driven by two PIO blocks, plus a bit-banged 9-bit init
+  link (CS GP18, SCK GP2, SDA GP3, RST GP19). The init link shares
+  GP2/GP3 with the CAN controller's SPI0. Backlight GP40 is PWM into the
+  LED driver's FB pin: a low duty is full brightness
+  (`backlight_inverted: true`).
+- GT911 touch (touch version only) on I2C1 at `0x5D`: SDA GP6, SCL GP7,
+  INT GP17 (active low), RST GP16. Five-point reports are modelled as the
+  single point the automation host injects.
+- QMI8658 IMU on I2C1 at `0x6B` (SA0 grounded): INT1 GP41. INT2 shares
+  GP42 with the charger CHRG status through a 0Ω jumper and is not wired
+  in the board definition.
+- PCF85063 RTC on I2C1 at `0x51` (INT GP0), attached as the `pcf85063`
+  bus preset.
+- XL2515 CAN controller (MCP2515 register clone) on SPI0: SCK GP2,
+  MOSI GP3, MISO GP4, CS GP5, INT GP44, behind a SIT65HVD230 transceiver.
+- RS485 (SP3485, hardware auto-direction) on UART1: TX GP8, RX GP9.
+- Buzzer on GP1 (PWM audio tab). BOOTSEL is the usual QSPI_CS button.
+- The microSD slot is wired for 1-bit SDIO over PIO (CMD GP11, DAT0 GP12,
+  CLK GP10), not SPI, so the SPI SD card model does not apply and no `sd:`
+  block is attached. The Waveshare BSP's battery helper reads GP41 as an
+  ADC, but the schematic wires GP41 to IMU_INT1 and fits no divider; there
+  is no battery-voltage input on this board (CHRG GP42 / DONE GP43 are
+  digital charger-status inputs).
+- Use `-board lcd4` / `-board touch-lcd4` (runner) or the UI boards.
+  `-lcd-png` exports the 480×480 frame; `-touch x,y` injects a tap.
+  Reference firmware: `firmware/touchlcd4` (TinyGo: GT911, QMI8658C,
+  PCF85063 and the CAN controller; the ST7701 panel has no TinyGo driver
+  yet). The Waveshare Pico SDK demos (`lcd_image`, `lcd_touch`, LVGL)
+  run against the emulated panel, touch, RTC and CAN.
 
 ## PSRAM
 
