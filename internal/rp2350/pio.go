@@ -1703,6 +1703,29 @@ func shiftIn(cur, data uint32, n int, right bool) uint32 {
 	return cur<<uint(n) | data
 }
 
+// shiftOutValue shifts count bits out of OSR (non-sticky path) and
+// advances outCount, returning the shifted-out value.
+func (s *pioSM) shiftOutValue(count int, right bool) uint32 {
+	var v uint32
+	if right {
+		if count >= 32 {
+			v, s.osr = s.osr, 0
+		} else {
+			v = s.osr & (1<<uint(count) - 1)
+			s.osr >>= uint(count)
+		}
+	} else {
+		if count >= 32 {
+			v, s.osr = s.osr, 0
+		} else {
+			v = s.osr >> uint(32-count)
+			s.osr <<= uint(count)
+		}
+	}
+	s.outCount = min(s.outCount+count, 32)
+	return v
+}
+
 func (s *pioSM) execOut(instr uint16) bool {
 	count := int(instr & 0x1F)
 	if count == 0 {
@@ -1739,22 +1762,10 @@ func (s *pioSM) execOut(instr uint16) bool {
 		} else {
 			v = s.osr >> uint(32-count)
 		}
-	} else if right {
-		if count >= 32 {
-			v, s.osr = s.osr, 0
-		} else {
-			v = s.osr & (1<<uint(count) - 1)
-			s.osr >>= uint(count)
-		}
+		s.outCount = min(s.outCount+count, 32)
 	} else {
-		if count >= 32 {
-			v, s.osr = s.osr, 0
-		} else {
-			v = s.osr >> uint(32-count)
-			s.osr <<= uint(count)
-		}
+		v = s.shiftOutValue(count, right)
 	}
-	s.outCount = min(s.outCount+count, 32)
 
 	switch dest {
 	case 0: // PINS

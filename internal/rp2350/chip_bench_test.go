@@ -127,3 +127,117 @@ func BenchmarkChipPIO(b *testing.B) {
 		c.Run(1_000_000)
 	}
 }
+
+// The pixel-pipeline benches measure the irreducible per-pixel cost F:
+// popTx + shiftOut + writePinMaskBulk + fireChange->capture (stub with
+// the same shape as ST7701RGB.capturePixel) + DMA refill step, at lcd4
+// observer settings (GPIO IRQ on GP17, panel attached shape). They bound
+// what any fused/event-driven serializer of the streaming loop could
+// achieve: ceiling ~= 150M cycles / (12M*F + skeleton).
+
+func pixelPipelineChip(b *testing.B, capture, dma bool) *pioSM {
+	c := New()
+	p := c.pio[0]
+	s := &p.sm[0]
+	// Data pins GP24-39 + PCLK GP23 routed to PIO0, pads live.
+	for pin := 23; pin < 40; pin++ {
+		c.Write32(0x40028000+4+uint32(pin*8), uint32(pioFuncSel(0)))
+	}
+	c.Pins.OE |= 0xFFFF<<24 | 1<<23
+	c.Pins.padISO &^= 0xFFFF<<24 | 1<<23
+	c.Pins.padIE |= 0xFFFF<<24 | 1<<23
+	c.Write32(pioBase0+pioSMBase+0x14, 16<<20) // PINCTRL out_count=16
+	// GPIO IRQ enabled for GP17 only, as lcd4 firmware leaves it: data
+	// flips pay pinChanged->syncPinValue but skip the IRQ scan.
+	c.Write32(0x40028000+gpioProc0Inte+8, 1<<6)
+	if dma {
+		for i := range 0x8000 {
+			c.SRAM[i*4] = byte(i)
+		}
+		dmaConfigure(c, 0, SRAMBase, pioBase0+0x10, 0xF<<28|1, dmaCtrlINCRRead|2<<2|15<<8)
+		c.Write32(dmaBase+0x450, 1)
+	}
+	if capture {
+		frame := make([]uint16, 480*480)
+		x, y := 0, 0
+		c.Pins.AddMaskChangeListener(1<<23, func(pin int, level bool) {
+			if !level {
+				return
+			}
+			v, ok := c.Pins.DataWordFast(24)
+			if !ok {
+				v = uint16(c.Pins.Levels() >> 24)
+			}
+			if x < 480 && y < 480 {
+				frame[y*480+x] = v
+			}
+			x++
+			if x >= 480 {
+				x = 0
+				y++
+				if y >= 480 {
+					y = 0
+				}
+			}
+		})
+		c.Pins.setOutput(20, true) // DE high (GP20, not routed; listener stub only needs PCLK)
+		_ = frame
+	}
+	b.ResetTimer()
+	return s
+}
+
+func BenchmarkChipPixelPipeline(b *testing.B) {
+	s := pixelPipelineChip(b, true, true)
+	c := s.p.chip
+	for b.Loop() {
+		for i := range 1_000_000 {
+			v, _ := s.popTx()
+			s.osr = v
+			s.outCount = 0
+			out := s.shiftOutValue(16, true)
+			s.writeOutRange(0, 16, out, false)
+			c.dma.tick()
+			c.Pins.setOutput(23, i&1 == 0)
+		}
+	}
+}
+
+func BenchmarkChipPixelPipelineNoCapture(b *testing.B) {
+	s := pixelPipelineChip(b, false, true)
+	c := s.p.chip
+	s.p.chip.Pins.setOutput(20, false)
+	for b.Loop() {
+		for i := range 1_000_000 {
+			v, _ := s.popTx()
+			s.osr = v
+			s.outCount = 0
+			out := s.shiftOutValue(16, true)
+			s.writeOutRange(0, 16, out, false)
+			c.dma.tick()
+			c.Pins.setOutput(23, i&1 == 0)
+		}
+	}
+}
+
+func BenchmarkChipPixelPipelineNoDMA(b *testing.B) {
+	s := pixelPipelineChip(b, true, false)
+	c := s.p.chip
+	next := uint32(0)
+	for b.Loop() {
+		for i := range 1_000_000 {
+			if s.txN == 0 {
+				for range 4 {
+					s.pushTx(next)
+					next++
+				}
+			}
+			v, _ := s.popTx()
+			s.osr = v
+			s.outCount = 0
+			out := s.shiftOutValue(16, true)
+			s.writeOutRange(0, 16, out, false)
+			c.Pins.setOutput(23, i&1 == 0)
+		}
+	}
+}
