@@ -97,6 +97,38 @@ func TestST7789VisualGenerationOnCS(t *testing.T) {
 	}
 }
 
+// With CS held low across frames (no CS-rise flush), the next RAMWR flushes
+// the previous frame so the generation still advances once per frame.
+func TestST7789VisualGenerationTiedLowCS(t *testing.T) {
+	c := rp2350.New()
+	d := NewST7789(c, 9, 8, 12, 240, 320)
+	c.Pins.SetExternal(9, false) // CS low forever
+	d.sendCmd(0x11)
+	d.sendCmd(0x29)
+	frame := func(b byte) {
+		d.sendCmd(0x2A, 0, 0, 0, 3)
+		d.sendCmd(0x2B, 0, 0, 0, 3)
+		d.sendCmd(0x2C)
+		for range 16 {
+			d.data(b)
+			d.data(0x00)
+		}
+	}
+	gen := d.VisualGeneration()
+	frame(0xF8)
+	if got := d.VisualGeneration(); got != gen {
+		t.Fatalf("generation moved mid-frame: %d -> %d", gen, got)
+	}
+	frame(0x07) // its RAMWR flushes the first frame
+	if got := d.VisualGeneration(); got != gen+1 {
+		t.Fatalf("generation after second RAMWR = %d, want %d", got, gen+1)
+	}
+	c.Pins.SetExternal(9, true) // CS rise flushes the second frame
+	if got := d.VisualGeneration(); got != gen+2 {
+		t.Fatalf("generation after CS rise = %d, want %d", got, gen+2)
+	}
+}
+
 func TestST7789Reset(t *testing.T) {
 	d := newTestDisplay()
 	d.sendCmd(0x29)

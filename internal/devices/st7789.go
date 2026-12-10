@@ -218,6 +218,13 @@ func (d *ST7789) command(c byte) {
 	d.haveHi = false
 	switch c {
 	case 0x2C: // RAMWR
+		// A driver that holds CS low across frames never triggers the
+		// CS-rise flush in onPinChange; flush the previous frame here so
+		// the generation still advances once per frame.
+		if d.dirtyPending {
+			d.dirtyPending = false
+			d.visualGen++
+		}
 		d.inData = true
 		d.draws++
 		d.x = d.casetX[0]
