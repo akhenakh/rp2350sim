@@ -454,5 +454,6 @@ func (p *PinState) restore(s PinStateSnapshot) {
 	p.ExtValid = s.ExtValid
 	p.Analog = s.Analog
 	p.AnalogValid = s.AnalogValid
+	p.pinsGen++
 	// changeListeners and OnChange are not serialized (host-side).
 }

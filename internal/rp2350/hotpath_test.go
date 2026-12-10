@@ -110,20 +110,16 @@ func TestMMIORegisterBlockCache(t *testing.T) {
 	}
 }
 
-// TestPIOInputLevelsFastPath mutates every summary the fast path compares and
-// checks that the cached levels follow, so a missing comparison shows up here.
+// TestPIOInputLevelsFastPath mutates every pin summary the fast path
+// depends on, through the real setter/register paths, and checks that
+// the cached levels follow, so a missing generation bump shows up here.
 func TestPIOInputLevelsFastPath(t *testing.T) {
 	c := New()
 	p := c.Pins
-	p.padIE = ^uint64(0)
-	p.padISO = 0
-	p.padOD = 0
-	p.pullUpMask = 0
-	p.ExtValid = 0
-	p.ExtLevel = 0
-	p.Out = 1
-	p.OE = 1
-	p.Func[0] = 0
+	const pads0 = padsBase + 4 // GP0 PADS register
+	c.Write32(pads0, 1<<6)     // IE on, ISO off (reset leaves ISO asserted)
+	p.setOutput(0, true)
+	p.setOE(0, true)
 
 	check := func(step string, want bool) {
 		t.Helper()
@@ -134,57 +130,60 @@ func TestPIOInputLevelsFastPath(t *testing.T) {
 	}
 	check("driven high", true)
 
-	p.Out = 0
+	p.setOutput(0, false)
 	check("output cleared", false)
 
-	p.OE = 0
-	p.ExtValid = 1
-	p.ExtLevel = 1
+	p.setOE(0, false)
+	p.SetExternal(0, true)
 	check("external level", true)
-	p.ExtLevel = 0
+	p.SetExternal(0, false)
 	check("external low", false)
 
-	p.ExtValid = 0
-	p.pullUpMask = 1
+	p.ReleaseExternal(0)
+	c.Write32(pads0, 1<<6|1<<3) // PUE on
 	check("pull-up", true)
-	p.pullUpMask = 0
+	c.Write32(pads0, 1<<6) // PUE off
 	check("no pull", false)
 
-	p.padIE &^= 1
-	p.ExtValid = 1
-	p.ExtLevel = 1
+	p.SetExternal(0, true)
+	c.Write32(pads0, 0) // IE off gates the input to 0
 	check("input disabled", false)
 
-	p.padIE |= 1
+	c.Write32(pads0, 1<<6) // IE on again
 	check("input enabled", true)
 
-	p.Out = 1
-	p.OE = 1
-	p.ExtValid = 0
-	p.padOD = 1
+	p.setOutput(0, true)
+	p.setOE(0, true)
+	p.ReleaseExternal(0)
+	c.Write32(pads0, 1<<6|1<<7) // OD on: pad undriven, no pull -> low
 	check("output disabled", false)
-	p.padOD = 0
+	c.Write32(pads0, 1<<6) // OD off
 	check("output enabled", true)
 
-	p.padISO = 1 // isolation latches the level captured at assert time (low)
+	p.setOutput(0, false)
+	c.Write32(pads0, 1<<6|1<<8) // ISO on: latch captures the low output
 	check("isolated", false)
-	p.padISO = 0
+	p.setOutput(0, true) // latch change under isolation does not show
+	check("isolated still low", false)
+	c.Write32(pads0, 1<<6) // ISO off releases the live latch
 	check("isolation released", true)
 
-	// A PWM override is evaluated even when the pad summary is unchanged.
+	// A custom (non-PWM) override is evaluated even when the pad summary
+	// is unchanged.
 	override := false
 	p.LevelOverride = func(int) (bool, bool) { return override, true }
-	p.LevelOverridePWM = false // a custom override may change every call
-	p.Func[0] = pwmFuncSel
-	p.pwmPins = 1
-	p.Out, p.OE = 1, 1
-	check("pwm override low", false)
+	p.LevelOverridePWM = false          // a custom override may change every call
+	c.Write32(0x40028000+4, pwmFuncSel) // GP0 FUNCSEL=PWM (slice disabled: latch low)
+	p.setOutput(0, true)
+	p.setOE(0, true)
+	check("override low", false)
 	override = true
-	check("pwm override high", true)
-	p.pwmPins = 0
-	p.Func[0] = 0
+	check("override high", true)
+	c.Write32(0x40028000+4, 0x1F) // FUNCSEL back to NULL (releases the pad latch)
 	p.LevelOverride = nil
-	check("pwm released", true)
+	p.setOutput(0, true)
+	p.setOE(0, true)
+	check("override released", true)
 }
 
 // TestRunChunkInvariance runs the same program in one call and in small

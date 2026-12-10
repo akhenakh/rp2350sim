@@ -182,16 +182,7 @@ type Chip struct {
 	// GPIO input levels are stable for most cycles. Cache the bit-parallel
 	// resolution so always-on PIO synchronizers do not rescan all pins.
 	pioInputValid       bool
-	pioInputOut         uint64
-	pioInputOE          uint64
-	pioInputExtLevel    uint64
-	pioInputExtValid    uint64
-	pioInputExtPull     uint64
-	pioInputPulls       uint64
-	pioInputPWMPins     uint64
-	pioInputPadIE       uint64
-	pioInputPadISO      uint64
-	pioInputPadOD       uint64
+	pioInputPinsGen     uint64 // Pins.pinsGen at last recompute
 	pioInputCacheLevels uint64
 	// While a PWM slice runs, the cached levels stay valid until the
 	// next divider pulse (levels only change at counter pulses),

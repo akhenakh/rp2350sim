@@ -28,6 +28,16 @@ type PinState struct {
 	// Bit-parallel summaries used by PIO's always-on input synchronizers.
 	pullUpMask uint64
 	pwmPins    uint64
+	// pinsGen bumps on every change to Out/OE/ExtLevel/ExtValid/
+	// ExtPullUp/pullUpMask/pwmPins/padIE/padISO/padOD. The PIO input
+	// cache compares this one counter instead of all ten fields:
+	// every writer of those fields must bump it (setOutput/setOE,
+	// SetExternal/ReleaseExternal, pinsChanged for bulk SIO/libcoproc
+	// writes, writePinMaskBulk, PADS/FUNCSEL write handlers, reset,
+	// snapshot restore, EnableExtPullUp). Direct field pokes from
+	// tests are safe only before the first pioInputLevels call (the
+	// valid flag gates the first computation).
+	pinsGen uint64
 
 	// ExtLevel is a level driven by an external device (or the UI); ExtValid
 	// marks which pins are actually driven externally.
@@ -95,6 +105,7 @@ func (p *PinState) reset() {
 	for i := range p.Func {
 		p.Func[i] = 0x1F // FUNCSEL_NULL
 	}
+	p.pinsGen++
 }
 
 // Level returns the resolved level of a pin on the wire. Pad isolation holds
@@ -279,6 +290,9 @@ func (p *PinState) SetExternal(pin int, level bool) {
 	}
 	before := p.Level(pin)
 	bit := uint64(1) << uint(pin)
+	if p.ExtValid&bit == 0 || (p.ExtLevel&bit != 0) != level {
+		p.pinsGen++
+	}
 	p.ExtValid |= bit
 	if level {
 		p.ExtLevel |= bit
@@ -288,6 +302,18 @@ func (p *PinState) SetExternal(pin int, level bool) {
 	p.notifyChange(pin, before)
 }
 
+// EnableExtPullUp adds a module pull-up on a pin (see ExtPullUp).
+func (p *PinState) EnableExtPullUp(pin int) {
+	if pin < 0 || pin > 47 {
+		return
+	}
+	bit := uint64(1) << uint(pin)
+	if p.ExtPullUp&bit == 0 {
+		p.ExtPullUp |= bit
+		p.pinsGen++
+	}
+}
+
 // ReleaseExternal stops driving a pin from the board model.
 func (p *PinState) ReleaseExternal(pin int) {
 	if pin < 0 || pin > 47 {
@@ -295,7 +321,10 @@ func (p *PinState) ReleaseExternal(pin int) {
 	}
 	before := p.Level(pin)
 	bit := uint64(1) << uint(pin)
-	p.ExtValid &^= bit
+	if p.ExtValid&bit != 0 {
+		p.ExtValid &^= bit
+		p.pinsGen++
+	}
 	p.notifyChange(pin, before)
 }
 
@@ -382,6 +411,7 @@ func (p *PinState) setOutput(pin int, level bool) {
 	} else {
 		p.Out &^= bit
 	}
+	p.pinsGen++
 	if p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0 {
 		if after := p.rawLevel(pin); after != before {
 			p.fireChange(pin, after)
@@ -400,6 +430,7 @@ func (p *PinState) setOE(pin int, oe bool) {
 	} else {
 		p.OE &^= bit
 	}
+	p.pinsGen++
 	if p.OnChange != nil || p.irqChange != nil || len(p.changeListeners) != 0 {
 		if after := p.rawLevel(pin); after != before {
 			p.fireChange(pin, after)
@@ -489,6 +520,7 @@ func (io *ioBank) init(c *Chip) {
 					c.pwm.updatePinDrive(pinSlice(pin))
 				}
 			}
+			c.Pins.pinsGen++ // pwmPins/Func changed (setOutput/setOE bump too)
 			io.syncPin(c, pin)
 		case off >= 0x230 && off < 0x248: // INTR0..5: edge bits are W1C
 			io.intr[(off-0x230)/4] &^= v
@@ -563,6 +595,7 @@ func (io *ioBank) init(c *Chip) {
 				p.pullUpMask &^= bit
 			}
 			c.pioInputValid = false
+			p.pinsGen++
 			p.notifyChange(pin, before)
 			io.syncPin(c, pin)
 		}
@@ -590,6 +623,7 @@ func (io *ioBank) init(c *Chip) {
 			c.Pins.PullDown[pin] = true
 		}
 		c.pioInputValid = false
+		c.Pins.pinsGen++
 	}
 }
 
@@ -987,6 +1021,9 @@ func (p *PinState) levelWith(out, oe uint64, pin int) bool {
 // output latch or output enable changed. A pad whose isolation latch holds the
 // controls or whose output is disabled cannot change on the wire.
 func (c *Chip) pinsChanged(oldOut, oldOE uint64) {
+	if c.Pins.Out != oldOut || c.Pins.OE != oldOE {
+		c.Pins.pinsGen++
+	}
 	if c.Pins.OnChange == nil && c.Pins.irqChange == nil && len(c.Pins.changeListeners) == 0 {
 		return
 	}

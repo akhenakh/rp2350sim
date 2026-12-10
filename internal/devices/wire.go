@@ -37,7 +37,7 @@ func (w *Wire) Level() bool { return w.chip.Pins.Level(w.pin) }
 // Hosts that configure their own pull-up are unaffected; stock examples that
 // rely on the external resistor still see an idle-high line.
 func (w *Wire) EnablePullUp() {
-	w.chip.Pins.ExtPullUp |= uint64(1) << uint(w.pin)
+	w.chip.Pins.EnableExtPullUp(w.pin)
 }
 
 // DriveLow pulls the line low.

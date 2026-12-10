@@ -1349,6 +1349,9 @@ func (s *pioSM) writePinMaskBulk(base int, mask, v uint32) bool {
 	p.outVal = p.outVal&^pins64 | val64&pins64
 	oldOut := pins.Out
 	pins.Out = oldOut&^pins64 | val64&pins64
+	if pins.Out != oldOut {
+		pins.pinsGen++
+	}
 	if pins.OnChange != nil || pins.irqChange != nil || len(pins.changeListeners) != 0 {
 		// Only a pin the pad actually drives (OE set, not isolated, not
 		// output-disabled) changes on the wire when its latch flips; the
@@ -2005,20 +2008,14 @@ func (c *Chip) pioInputStable() bool {
 	// (every divider period), so while a slice runs the cache stays valid
 	// until the next pulse (pioPWMValidUntil, computed at recompute
 	// time); any PWM register write bumps pwm.gen and any enable change
-	// flips the enabled mask, both of which invalidate here. A register
-	// write that enables a PWM slice also drives Out/OE, which the field
-	// compares below catch as well.
+	// flips the enabled mask, both of which invalidate here. Pin-state
+	// changes bump Pins.pinsGen (see io.go), collapsing the ten field
+	// compares into one generation compare.
 	pwmStatic := p.pwmPins == 0 ||
 		(p.LevelOverridePWM && c.pwm != nil && (!c.pwm.busy() ||
 			(c.pwm.gen == c.pioInputPWMGen && c.pwm.enabled == c.pioInputPWMEnabled &&
 				c.Cycles < c.pioPWMValidUntil)))
-	return c.pioInputValid && pwmStatic &&
-		c.pioInputOut == p.Out && c.pioInputOE == p.OE &&
-		c.pioInputExtLevel == p.ExtLevel && c.pioInputExtValid == p.ExtValid &&
-		c.pioInputExtPull == p.ExtPullUp &&
-		c.pioInputPulls == p.pullUpMask && c.pioInputPWMPins == p.pwmPins &&
-		c.pioInputPadIE == p.padIE && c.pioInputPadISO == p.padISO &&
-		c.pioInputPadOD == p.padOD
+	return c.pioInputValid && pwmStatic && c.pioInputPinsGen == p.pinsGen
 }
 
 func (c *Chip) pioInputLevels() uint64 {
@@ -2068,11 +2065,7 @@ func (c *Chip) pioInputLevels() uint64 {
 		}
 	}
 	c.pioInputValid = true
-	c.pioInputOut, c.pioInputOE = p.Out, p.OE
-	c.pioInputExtLevel, c.pioInputExtValid = p.ExtLevel, p.ExtValid
-	c.pioInputExtPull = p.ExtPullUp
-	c.pioInputPulls, c.pioInputPWMPins = p.pullUpMask, p.pwmPins
-	c.pioInputPadIE, c.pioInputPadISO, c.pioInputPadOD = p.padIE, p.padISO, p.padOD
+	c.pioInputPinsGen = p.pinsGen
 	c.pioInputCacheLevels = levels
 	// Bound the PWM-override validity: levels cannot change before the
 	// next counter pulse of any enabled slice. divCounter counts down
