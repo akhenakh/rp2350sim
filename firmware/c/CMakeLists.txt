@@ -58,6 +58,10 @@ target_link_libraries(psram pico_stdlib hardware_psram)
 pico_override_psram_size(psram 8388608)
 target_compile_definitions(psram PRIVATE PICO_PSRAM_CS_PIN=8)
 
+add_executable(lcd4 lcd4/main.c)
+target_link_libraries(lcd4 pico_stdlib hardware_pio hardware_dma hardware_i2c hardware_pwm hardware_clocks)
+pico_generate_pio_header(lcd4 ${CMAKE_CURRENT_SOURCE_DIR}/lcd4/rgb.pio)
+
 add_executable(ota2 ota2/main.c)
 target_link_libraries(ota2 pico_stdlib)
 
@@ -93,3 +97,8 @@ pico_add_extra_outputs(usbecho)
 pico_enable_stdio_uart(aontimer 1)
 pico_enable_stdio_usb(aontimer 0)
 pico_add_extra_outputs(aontimer)
+
+# Touch-LCD-4 demo: USB CDC console like the Waveshare demos.
+pico_enable_stdio_uart(lcd4 0)
+pico_enable_stdio_usb(lcd4 1)
+pico_add_extra_outputs(lcd4)

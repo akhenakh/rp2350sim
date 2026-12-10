@@ -1077,11 +1077,11 @@ tasks:
       - go run . --board touch-lcd2 '../../{{.BUILD}}/touchlcd.elf'
 
   ui:touchlcd4:
-    desc: Run the UI on the Touch-LCD-4 board
-    deps: [firmware:touchlcd4]
+    desc: Run the UI on the Touch-LCD-4 board with the C panel/touch demo
+    deps: [c:build]
     dir: cmd/simui
     cmds:
-      - go run . --board touch-lcd4 '../../{{.BUILD}}/touchlcd4.elf'
+      - go run . --board touch-lcd4 '../../firmware/c/build/lcd4.elf'
 
   wasm:build:
     desc: Build the desktop UI for the browser (Shirei/WASM) into build/web
@@ -1551,6 +1551,7 @@ tasks:
     sources:
       - CMakeLists.txt
       - '*/main.c'
+      - '*/rgb.pio'
       - bin2c.py
     generates:
       - 'build/hello.elf'
@@ -1570,6 +1571,7 @@ tasks:
       - 'build/rtosctx.elf'
       - 'build/inputs.elf'
       - 'build/itmdemo.elf'
+      - 'build/lcd4.elf'
     cmds:
       - test -n "$PICO_SDK_PATH" || (echo "PICO_SDK_PATH is not set" >&2; exit 1)
       - cmake -S . -B build -G Ninja -DPICO_BOARD=pico2 -DPICO_SDK_PATH="$PICO_SDK_PATH" -DCMAKE_BUILD_TYPE=Release -DPICO_NO_PICOTOOL=1 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY

@@ -127,10 +127,13 @@ lane-oriented memory writes.
   digital charger-status inputs).
 - Use `-board lcd4` / `-board touch-lcd4` (runner) or the UI boards.
   `-lcd-png` exports the 480×480 frame; `-touch x,y` injects a tap.
-  Reference firmware: `firmware/touchlcd4` (TinyGo: GT911, QMI8658C,
-  PCF85063 and the CAN controller; the ST7701 panel has no TinyGo driver
-  yet). The Waveshare Pico SDK demos (`lcd_image`, `lcd_touch`, LVGL)
-  run against the emulated panel, touch, RTC and CAN.
+  Reference firmware: `firmware/c/lcd4` (Pico SDK C: ST7701 init and
+  PIO/DMA panel streaming, GT911 touch marker; this is what
+  `task ui:touchlcd4` runs) and `firmware/touchlcd4` (TinyGo: GT911,
+  QMI8658C, PCF85063 and the CAN controller; the ST7701 panel has no
+  TinyGo driver yet). The Waveshare Pico SDK demos (`lcd_image`,
+  `lcd_touch`, LVGL) also run against the emulated panel, touch, RTC
+  and CAN.
 
 ## PSRAM
 

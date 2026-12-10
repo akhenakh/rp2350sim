@@ -1,0 +1,113 @@
+; Parallel RGB timing for the ST7701 panel on the RP2350-Touch-LCD-4.
+;
+; Both PIO blocks run with GPIOBASE 16, so PIO pin numbers below are
+; window-relative: DE=4 (GP20), VSYNC=5 (GP21), HSYNC=6 (GP22),
+; PCLK=7 (GP23), pixel data starts at 8 (GP24, RGB565 LSB first).
+;
+; PIO1 generates the sync/pixel clock: the hsync state machine toggles
+; PCLK on every instruction and raises IRQ 2 once per line; the vsync
+; machine counts lines by waiting on IRQ 2. PIO2 streams pixels: the
+; rgb_de machine asserts DE for one line while the rgb machine pulls
+; RGB565 words from its TX FIFO (fed by DMA) and signals end-of-row on
+; IRQ 0. Porches: 10 clocks front, 8 sync, 10 back horizontally.
+
+.program hsync
+.side_set 2 opt
+; side pins: bit0 = HSYNC (rel 6), bit1 = PCLK (rel 7)
+pull block
+mov y, osr
+.wrap_target
+set x, 31 side 0b11
+front_loop:
+    nop side 0b01
+    jmp x-- front_loop side 0b11
+set x, 31 side 0b11
+front_loop2:
+    nop side 0b01
+    jmp x-- front_loop2 side 0b11
+irq set 2 side 0b01
+set x, 7 side 0b10
+sync_loop:
+    nop side 0b00
+    jmp x-- sync_loop side 0b10
+set x, 9 side 0b01
+back_loop:
+    nop side 0b11
+    jmp x-- back_loop side 0b01
+mov x, y side 0b11
+active_loop:
+    nop side 0b01
+    jmp x-- active_loop side 0b11
+.wrap
+
+.program vsync
+.side_set 1 opt
+; side pin: VSYNC (rel 5). One IRQ 2 wait per line.
+pull block side 1
+mov x, osr side 1
+.wrap_target
+set y, 7 side 1
+vfront:
+    wait 1 irq 2 side 1
+    jmp y-- vfront side 1
+set y, 2 side 0
+vpulse:
+    wait 1 irq 2 side 0
+    jmp y-- vpulse side 0
+set y, 17 side 1
+vback:
+    wait 1 irq 2 side 1
+    jmp y-- vback side 1
+mov y, x side 1
+vactive:
+    wait 1 irq 2 side 1
+    jmp y-- vactive side 1
+.wrap
+
+.program rgb_de
+.side_set 1 opt
+; side pin: DE (rel 4). DE is asserted from the end of the horizontal
+; back porch until the next HSYNC fall (active + front porch). The
+; front porch is long (64 clocks) so the window always covers the
+; pixel state machine's whole row, which takes a few percent longer
+; than the active period; the row re-syncs to each DE rise.
+pull block side 0
+.wrap_target
+mov y, osr side 0
+wait 0 pin 5 side 0
+wait 1 pin 5 side 0
+set x, 17 side 0
+vback:
+    wait 0 pin 6 side 0
+    wait 1 pin 6 side 0
+    jmp x-- vback side 0
+line:
+    wait 0 pin 6 side 0
+    wait 1 pin 6 side 0
+    set x, 9 side 0
+hback:
+    wait 0 pin 7 side 0
+    wait 1 pin 7 side 0
+    jmp x-- hback side 0
+    wait 1 pin 7 side 1
+    wait 0 pin 6 side 1
+    jmp y-- line side 0
+.wrap
+
+.program rgb
+; OUT pins: rel 8..23 (GP24..39), one RGB565 word per pixel clock.
+pull block
+mov y, osr
+.wrap_target
+row:
+mov x, y
+wait 0 pin 4
+wait 1 pin 4
+pixel_loop:
+    pull block
+    wait 0 pin 7
+    out pins, 16
+    wait 1 pin 7
+    jmp x-- pixel_loop
+irq set 0
+.wrap
