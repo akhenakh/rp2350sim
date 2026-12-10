@@ -582,10 +582,20 @@ func normalizePIOFIFOJoin(v uint32) uint32 {
 // updateIRQ drives the two PIO interrupt lines from shared flags, FIFO status,
 // force registers and enables.
 func (p *pioBlock) updateIRQ() {
-	raw := p.intr()
+	// intr() scans all four SMs; with both INTE words zero (the common
+	// case) no line can assert, so skip it entirely.
+	var raw uint32
+	rawDone := false
 	var lines uint8
 	for i := range 2 {
 		inte := p.block.regs[(pioIRQ0INTE+uint32(i)*0xC)/4]
+		if inte == 0 {
+			continue
+		}
+		if !rawDone {
+			raw = p.intr()
+			rawDone = true
+		}
 		intf := p.block.regs[(pioIRQ0INTF+uint32(i)*0xC)/4]
 		if (raw|intf)&inte != 0 {
 			lines |= 1 << uint(i)
@@ -835,7 +845,9 @@ func (s *pioSM) popTx() (uint32, bool) {
 		return 0, false
 	}
 	v := s.tx[0]
-	copy(s.tx[:], s.tx[1:s.txN])
+	for i := 1; i < s.txN; i++ {
+		s.tx[i-1] = s.tx[i]
+	}
 	s.txN--
 	s.p.txGen++
 	s.p.updateIRQ()
@@ -865,7 +877,9 @@ func (s *pioSM) popRx() uint32 {
 		return 0
 	}
 	v := s.rx[0]
-	copy(s.rx[:], s.rx[1:s.rxN])
+	for i := 1; i < s.rxN; i++ {
+		s.rx[i-1] = s.rx[i]
+	}
 	s.rxN--
 	s.p.rxGen++
 	s.p.updateIRQ()
