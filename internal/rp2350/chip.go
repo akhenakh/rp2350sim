@@ -193,6 +193,13 @@ type Chip struct {
 	pioInputPadISO      uint64
 	pioInputPadOD       uint64
 	pioInputCacheLevels uint64
+	// While a PWM slice runs, the cached levels stay valid until the
+	// next divider pulse (levels only change at counter pulses),
+	// bounded by pioPWMValidUntil and invalidated by any PWM register
+	// write (gen) or enable-mask change.
+	pioPWMValidUntil   uint64
+	pioInputPWMGen     uint64
+	pioInputPWMEnabled uint16
 
 	regs          []*regBlock
 	byBase        map[uint32]*regBlock

@@ -2,6 +2,58 @@ package rp2350
 
 import "testing"
 
+// While a PWM slice runs, pioInputLevels may serve the cached levels
+// until the next divider pulse, but must recompute at the pulse boundary
+// and on any PWM register write.
+func TestPIOInputLevelsPWMCachesUntilPulse(t *testing.T) {
+	c := New()
+	c.CPU0.Sleeping = true
+	c.CPU1.Parked = true
+	const pin = 0                             // slice 0 channel A
+	c.Write32(0x40038000+4+4*pin, 1<<6)       // PADS: IE on, ISO off
+	c.Write32(0x40028000+4+pin*8, pwmFuncSel) // FUNCSEL=PWM
+	c.Write32(pwmBase+0x10, 3)                // TOP=3
+	c.Write32(pwmBase+0x0C, 2)                // CC_A=2
+	c.Write32(pwmBase+0x04, 8<<4)             // DIV integer 8, frac 0
+	c.Write32(pwmBase, pwmCSREN)              // enable slice 0
+	if !c.pwm.busy() {
+		t.Fatal("PWM slice not busy")
+	}
+	if c.Pins.OE&(1<<pin) == 0 {
+		t.Fatal("PWM pin OE not driven")
+	}
+
+	c.pioInputLevels()
+	if !c.pioInputStable() {
+		t.Fatal("busy-PWM levels not stable immediately after recompute")
+	}
+	// Any PWM register write invalidates (DIV resets divCounter too).
+	c.Write32(pwmBase+0x04, 8<<4)
+	if c.pioInputStable() {
+		t.Fatal("PWM DIV write did not invalidate the input cache")
+	}
+	c.pioInputLevels()
+	if !c.pioInputStable() {
+		t.Fatal("levels not stable after recompute")
+	}
+	// Enabling another slice invalidates via gen + enabled mask.
+	c.Write32(pwmBase+pwmStride, pwmCSREN)
+	if c.pioInputStable() {
+		t.Fatal("enabling slice 1 did not invalidate the input cache")
+	}
+	c.Write32(pwmBase+pwmStride, 0)
+
+	// Across pulse boundaries the cached bit must track the override.
+	for range 300 {
+		c.Step()
+		levels := c.pioInputLevels()
+		want := c.Pins.Level(pin)
+		if got := levels&(1<<pin) != 0; got != want {
+			t.Fatalf("cycle %d: pio input bit=%v, pin level=%v (ctr=%d)", c.Cycles, got, want, c.pwm.slices[0].ctr)
+		}
+	}
+}
+
 func TestADCReadyAndResult(t *testing.T) {
 	c := New()
 	c.SetADC(1, 0x800)

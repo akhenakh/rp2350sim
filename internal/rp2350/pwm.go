@@ -11,6 +11,13 @@ type pwmBlock struct {
 	slices  [pwmSlices]pwmSliceState
 	enabled uint16
 	intr    uint32 // raw wrap flags, write-1-to-clear
+	// gen bumps on every slice/global-enable write. The PIO input cache
+	// snapshots it (with the enabled mask and the next divider-pulse
+	// cycle) so a busy PWM slice does not force a pioInputLevels
+	// recompute every cycle: override levels can only change at a
+	// counter pulse, and any register write that could change them
+	// sooner bumps gen.
+	gen uint64
 }
 
 type pwmSliceState struct {
@@ -76,6 +83,7 @@ func (p *pwmBlock) reset() {
 	p.slices = [pwmSlices]pwmSliceState{}
 	p.enabled = 0
 	p.intr = 0
+	p.gen++
 	for slice := range pwmSlices {
 		p.block.regs[(slice*pwmStride+0x04)/4] = 0x10
 		p.block.regs[(slice*pwmStride+0x10)/4] = 0xFFFF
@@ -133,6 +141,7 @@ func (p *pwmBlock) clear(c *Chip, off, v uint32) {
 
 func (p *pwmBlock) write(c *Chip, off, v uint32) {
 	if off == pwmGlobalEN {
+		p.gen++
 		for slice := range pwmSlices {
 			csr := p.block.regs[slice*pwmStride/4]
 			csr = csr&^1 | (v>>uint(slice))&1
@@ -163,6 +172,7 @@ func (p *pwmBlock) write(c *Chip, off, v uint32) {
 	if slice >= pwmSlices {
 		return
 	}
+	p.gen++ // CSR/DIV/CTR/CC/TOP writes can all change override levels
 	switch off % pwmStride {
 	case 0x00:
 		p.writeCSR(slice, v)

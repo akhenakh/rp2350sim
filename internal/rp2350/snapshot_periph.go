@@ -328,6 +328,7 @@ func (p *pwmBlock) snapshot() PWMState {
 }
 
 func (p *pwmBlock) restore(s PWMState) {
+	p.gen++ // levels diverge from any cached PIO input snapshot
 	p.enabled = s.Enabled
 	p.intr = s.Intr
 	for i, sl := range s.Slices {

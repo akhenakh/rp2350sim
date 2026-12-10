@@ -1871,10 +1871,17 @@ func (s *pioSM) execSet(instr uint16) {
 func (c *Chip) pioInputStable() bool {
 	p := c.Pins
 	// A FUNCSEL=PWM pin only needs the cycle-resolution override while the
-	// override can change; a register write that enables a PWM slice also
-	// drives Out/OE, which invalidates this cache.
+	// override can change. Override levels change only at counter pulses
+	// (every divider period), so while a slice runs the cache stays valid
+	// until the next pulse (pioPWMValidUntil, computed at recompute
+	// time); any PWM register write bumps pwm.gen and any enable change
+	// flips the enabled mask, both of which invalidate here. A register
+	// write that enables a PWM slice also drives Out/OE, which the field
+	// compares below catch as well.
 	pwmStatic := p.pwmPins == 0 ||
-		(p.LevelOverridePWM && c.pwm != nil && !c.pwm.busy())
+		(p.LevelOverridePWM && c.pwm != nil && (!c.pwm.busy() ||
+			(c.pwm.gen == c.pioInputPWMGen && c.pwm.enabled == c.pioInputPWMEnabled &&
+				c.Cycles < c.pioPWMValidUntil)))
 	return c.pioInputValid && pwmStatic &&
 		c.pioInputOut == p.Out && c.pioInputOE == p.OE &&
 		c.pioInputExtLevel == p.ExtLevel && c.pioInputExtValid == p.ExtValid &&
@@ -1937,6 +1944,23 @@ func (c *Chip) pioInputLevels() uint64 {
 	c.pioInputPulls, c.pioInputPWMPins = p.pullUpMask, p.pwmPins
 	c.pioInputPadIE, c.pioInputPadISO, c.pioInputPadOD = p.padIE, p.padISO, p.padOD
 	c.pioInputCacheLevels = levels
+	// Bound the PWM-override validity: levels cannot change before the
+	// next counter pulse of any enabled slice. divCounter counts down
+	// to the pulse (a pulse fires on the tick after it reaches 0), so
+	// the levels hold for cycles < Cycles+divCounter+1 per slice.
+	c.pioInputPWMGen, c.pioInputPWMEnabled, c.pioPWMValidUntil = 0, 0, 0
+	if c.pwm != nil && c.pwm.busy() {
+		until := ^uint64(0)
+		for m := c.pwm.enabled; m != 0; m &= m - 1 {
+			i := bits.TrailingZeros16(m)
+			if v := uint64(c.pwm.slices[i].divCounter) + 1; v < until {
+				until = v
+			}
+		}
+		c.pioInputPWMGen = c.pwm.gen
+		c.pioInputPWMEnabled = c.pwm.enabled
+		c.pioPWMValidUntil = c.Cycles + until
+	}
 	return levels
 }
 
