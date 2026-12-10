@@ -39,6 +39,14 @@ func pioStreamChip() *Chip {
 	c.Write32(pioBase0+pioSMBase+0x08, (1<<17)|(16<<25)) // SHIFTCTRL autopull, thresh 16
 	c.Write32(pioBase0+pioSMBase+0x14, 16<<20)           // PINCTRL out_count=16
 	c.pio[0].writeCtrl(1)                                // CTRL: SM0 enabled
+	// Route GP0-15 to PIO0 with OE on so OUT PINS takes the bulk path
+	// (the lcd4 streaming shape).
+	for pin := range 16 {
+		c.Write32(0x40028000+0x04+uint32(pin*8), uint32(pioFuncSel(0)))
+	}
+	c.Pins.OE |= 0xFFFF
+	c.Pins.padISO &^= 0xFFFF
+	c.Pins.padIE |= 0xFFFF
 	// ENDLESS with a 32 KiB read ring so the source address stays in SRAM.
 	dmaConfigure(c, 0, SRAMBase, pioBase0+0x10, 0xF<<28|1, dmaCtrlINCRRead|2<<2|15<<8)
 	c.Write32(dmaBase+0x450, 1)
@@ -71,6 +79,23 @@ func BenchmarkChipPIOStreamStats(b *testing.B) {
 	st := c.PIOStats(0)
 	b.Logf("calls=%d unpulsed=%v blocked=%v delay=%v ticked=%v parkedskips=%v",
 		st.Calls, st.Unpulsed, st.Blocked, st.Delay, st.Ticked, st.ParkedSkips)
+}
+
+// BenchmarkChipPIOSetLoop measures bare decode/dispatch: an SM looping
+// SET Y,1 at divider 1 with no pin or FIFO work. Compared against
+// BenchmarkChipPIOStream it sizes the executor's remaining headroom.
+func BenchmarkChipPIOSetLoop(b *testing.B) {
+	c := New()
+	c.Write32(pioBase0+0x48, 0xE021) // INSTR_MEM0: set y, 1
+	c.Write32(pioBase0+pioSMBase+0x04, 0)
+	c.pio[0].writeCtrl(1)
+	c.CPU0.Sleeping = true
+	c.CPU1.Sleeping = true
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		c.Run(1_000_000)
+	}
 }
 
 // BenchmarkChipDMAWaitPIO measures a DMA channel paced by a PIO TX FIFO
