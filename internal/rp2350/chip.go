@@ -1057,17 +1057,29 @@ func (c *Chip) advancePIO(cycles uint64) {
 	// (PIO+DMA streaming relies on it), so an idle-skip jump must step
 	// them cycle by cycle; advancing only their dividers would freeze
 	// them mid-program for the whole skipped interval. The divider-only
-	// fast path is kept for blocks with nothing enabled, where it is
-	// both exact (disabled SMs have no instructions to execute) and
-	// what makes long sleeps cheap.
-	anyActive := false
+	// fast path is kept for blocks where nothing can execute: no SM
+	// enabled, or every enabled SM idle-stalled on a FIFO that cannot
+	// change during the jump (the caller is Run's idle-skip branch, so
+	// DMA is not busy and the CPUs are asleep). Those blocks are exact
+	// under advanceCycles: dividers advance arithmetically, the input
+	// synchronizers settle on the constant raw levels (nothing writes
+	// pins while every SM is stalled or disabled), and a stalled SM
+	// with a pending delay is excluded because advanceClock does not
+	// consume delay. Mixed blocks (one executing, one stalled) keep
+	// the per-cycle path for all blocks: the executing block writes
+	// pins mid-jump, which the analytic synchronizer settle in
+	// advanceCycles cannot represent for the stalled block.
+	anyExecuting := false
 	for _, p := range c.pio {
-		if p != nil && (p.active|p.forced) != 0 {
-			anyActive = true
+		if p == nil {
+			continue
+		}
+		if p.forced != 0 || (p.active != 0 && (!p.idleStalled() || p.delayedStall())) {
+			anyExecuting = true
 			break
 		}
 	}
-	if !anyActive {
+	if !anyExecuting {
 		pioInputs := c.pioInputLevels()
 		for _, p := range c.pio {
 			if p != nil {
@@ -1076,7 +1088,7 @@ func (c *Chip) advancePIO(cycles uint64) {
 		}
 		return
 	}
-	for n := uint64(0); n < cycles; n++ {
+	for range cycles {
 		raw := c.pioInputLevels()
 		for _, p := range c.pio {
 			if p != nil {

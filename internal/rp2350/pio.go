@@ -101,14 +101,15 @@ type pioSM struct {
 	// change the decode (EXECCTRL/SHIFTCTRL/PINCTRL/GPIOBASE/
 	// INPUT_SYNC_BYPASS). While stalled, sticky masks and outCount cannot
 	// change (only execution changes them), so stallFastNoSide stays exact.
-	stallFastValid  bool
-	stallFastNoSide bool
-	waitPol         bool
-	waitPin         int
-	waitInRange     bool
-	waitBypassBit   uint32
-	waitIRQBlock    *pioBlock
-	waitIRQBit      uint32
+	stallFastValid    bool
+	stallFastNoSide   bool
+	stallFastNoSticky bool
+	waitPol           bool
+	waitPin           int
+	waitInRange       bool
+	waitBypassBit     uint32
+	waitIRQBlock      *pioBlock
+	waitIRQBit        uint32
 
 	// The source of the instruction currently being attempted.
 	instructionSource uint8
@@ -581,6 +582,20 @@ func (p *pioBlock) refreshActive() {
 	p.active = active
 }
 
+// delayedStall reports whether an enabled, stalled SM still has instruction
+// delay cycles to consume. advanceCycles advances only the clock dividers,
+// so advancePIO must not use it for such blocks (tickPulsed would decrement
+// the delay per pulse).
+func (p *pioBlock) delayedStall() bool {
+	for i := range p.sm {
+		s := &p.sm[i]
+		if s.enabled && s.stalled && s.delay > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // idleStalled reports that every enabled state machine is blocked on a FIFO
 // that cannot change while the cores are idle (no CPU writer and no DMA). A
 // WAIT/IRQ stall is not included: a peripheral or pin edge can still wake it.
@@ -594,8 +609,21 @@ func (p *pioBlock) idleStalled() bool {
 			return false
 		}
 		switch s.stallKind {
-		case pioStallPull, pioStallOutRefill:
+		case pioStallPull:
 			if s.txN != 0 {
+				return false
+			}
+		case pioStallOutRefill:
+			// Two-phase: execOut pops a word into OSR and stalls again
+			// even on success ("cannot fill an empty OSR and OUT it in
+			// the same cycle"). With outCount below the pull threshold
+			// the SM already holds its word and shifts on the next
+			// pulsed cycle, so it is runnable, not idle — even when that
+			// pop emptied the TX FIFO.
+			if s.txN != 0 {
+				return false
+			}
+			if !s.autopull() || s.outCount < s.pullThresh() {
 				return false
 			}
 		case pioStallPush, pioStallInPush:
@@ -924,7 +952,8 @@ func (s *pioSM) decodeStallFast(kind uint8, instr uint16) {
 	s.stallFastValid = false
 	s.waitIRQBlock = nil
 	s.waitIRQBit = 0
-	s.stallFastNoSide = (!s.sticky() || (s.stickyLevelMask == 0 && s.stickyDirMask == 0)) &&
+	s.stallFastNoSticky = !s.sticky() || (s.stickyLevelMask == 0 && s.stickyDirMask == 0)
+	s.stallFastNoSide = s.stallFastNoSticky &&
 		(!s.autopull() || s.outCount < s.pullThresh())
 	switch kind {
 	case pioStallWait:
@@ -978,6 +1007,11 @@ func (s *pioSM) decodeStallFast(kind uint8, instr uint16) {
 		s.waitIRQBlock, s.waitIRQBit = p, 1<<uint(flag)
 		s.stallFastValid = true
 	case pioStallPush, pioStallInPush:
+		s.stallFastValid = true
+	case pioStallPull, pioStallOutRefill:
+		// stallBlocked re-reads txN/outCount live for these kinds: the
+		// refill pop in execOut happens while already stalled (beginStall
+		// is a no-op then), so a decode-time snapshot would go stale.
 		s.stallFastValid = true
 	}
 }
@@ -1917,7 +1951,23 @@ func (p *pioBlock) syncInputs(raw uint64) {
 // would have resumed it.
 func (s *pioSM) stallBlocked() bool {
 	if !s.stalled || s.delay != 0 || s.stallSource != pioSourceMemory ||
-		!s.stallFastValid || !s.stallFastNoSide {
+		!s.stallFastValid {
+		return false
+	}
+	// PULL and OUT_REFILL are decided from live FIFO/OSR state (see
+	// decodeStallFast), so they are exempt from the decode-time autopull
+	// clause of stallFastNoSide; the sticky clause still applies because
+	// skipping tickPulsed also skips its applySticky. Their only other
+	// blocked-cycle side effect was the TXSTALL fdebug latch, which the
+	// stall creators already set at stall entry.
+	switch s.stallKind {
+	case pioStallPull:
+		return s.stallFastNoSticky && s.txN == 0
+	case pioStallOutRefill:
+		return s.stallFastNoSticky && s.autopull() &&
+			s.outCount >= s.pullThresh() && s.txN == 0
+	}
+	if !s.stallFastNoSide {
 		return false
 	}
 	switch s.stallKind {
