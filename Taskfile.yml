@@ -1076,6 +1076,13 @@ tasks:
     cmds:
       - go run . --board touch-lcd2 '../../{{.BUILD}}/touchlcd.elf'
 
+  ui:touchlcd4:
+    desc: Run the UI on the Touch-LCD-4 board
+    deps: [firmware:touchlcd4]
+    dir: cmd/simui
+    cmds:
+      - go run . --board touch-lcd4 '../../{{.BUILD}}/touchlcd4.elf'
+
   wasm:build:
     desc: Build the desktop UI for the browser (Shirei/WASM) into build/web
     deps: [firmware:lcd, firmware:touchlcd]

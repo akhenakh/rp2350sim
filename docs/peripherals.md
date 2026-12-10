@@ -984,7 +984,7 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | `pico2-psram` | `-psram 8 -psram-cs 8 -psram-latency 6` | `task ui:psram` |
 | `geek` | `-lcd -sd -sd-dir build/sdcard-host` | `task ui:lcd`, `task run:sdcard` |
 | `touch-lcd2` | `-touch-lcd2 -touch x,y` | `task ui:touchlcd` |
-| `lcd4` / `touch-lcd4` | `-board lcd4` / `-board touch-lcd4 -touch x,y` | `task run:touchlcd4` |
+| `lcd4` / `touch-lcd4` | `-board lcd4` / `-board touch-lcd4 -touch x,y` | `task run:touchlcd4`, `task ui:touchlcd4` |
 | `pico2-dvi` | `-dvi-png PATH` | `task ui:dvi`, `task ui:dvi:png` |
 | `pico2b` | `-rp2350b` | — (48-GPIO package) |
 | `pico2-w5500` | `-eth` | `task ui:w5500` |
