@@ -465,6 +465,17 @@ func (d *IMUDevice) INT2Pin() int {
 	return *d.INT2
 }
 
+// adcPinRange returns the ADC input pin range for a package: RP2350A
+// (qfn60, the default) carries channels 0-3 on GP26-29; RP2350B (qfn80)
+// carries channels 0-7 on GP40-47. Mirrors the chip model's
+// adcBlock.packageChannels.
+func adcPinRange(pkg string) (int, int) {
+	if pkg == "qfn80" {
+		return 40, 47
+	}
+	return 26, 29
+}
+
 // BatteryDevice is a resistor-divider battery monitor on an ADC pin.
 type BatteryDevice struct {
 	Pin     int     `yaml:"pin"`
@@ -845,8 +856,8 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			}
 		}
 		if d := b.Battery; d != nil {
-			if d.Pin < 26 || d.Pin > 29 {
-				return nil, fmt.Errorf("boards: %s: battery pin must be an ADC pin (26-29)", b.ID)
+			if lo, hi := adcPinRange(b.Package); d.Pin < lo || d.Pin > hi {
+				return nil, fmt.Errorf("boards: %s: battery pin must be an ADC pin (%d-%d)", b.ID, lo, hi)
 			}
 			if d.Divider <= 0 {
 				d.Divider = 1
@@ -1571,8 +1582,8 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 					return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
 				}
 			case "adc":
-				if in.Pin < 26 || in.Pin > 29 {
-					return nil, fmt.Errorf("boards: %s: adc %s pin must be 26..29", b.ID, in.ID)
+				if lo, hi := adcPinRange(b.Package); in.Pin < lo || in.Pin > hi {
+					return nil, fmt.Errorf("boards: %s: adc %s pin must be %d..%d", b.ID, in.ID, lo, hi)
 				}
 				if err := checkPin(in.ID, in.Pin); err != nil {
 					return nil, fmt.Errorf("boards: %s: %w", b.ID, err)

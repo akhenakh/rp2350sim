@@ -254,7 +254,7 @@ A resistor-divider battery monitor on one of the ADC pins.
 
 | field | type | default | meaning |
 |---|---|---|---|
-| `pin` | 26–29 | required | ADC input (the loader's ADC range) |
+| `pin` | 26–29 (qfn60) / 40–47 (qfn80) | required | ADC input for the board package |
 | `divider` | float | `1` | resistor divider ratio |
 | `volts` | float | `3.9` | initial battery voltage |
 
@@ -514,7 +514,7 @@ Kinds and their fields:
 | `button` (aliases: `btn`, `pushbutton`) | `pin`, `initial` | momentary; `initial` sets the resting state |
 | `switch` (aliases: `slide`, `toggle`) | `pin`, `initial` | latching |
 | `encoder` (aliases: `rotary`) | `pin_a`, `pin_b` | two distinct quadrature lines |
-| `adc` (aliases: `pot`, `slider`) | `pin` 26–29, `volts`, `min`, `max`, `step` | `min`/`max` default 0/3.3 V, `step` 0.01, `volts` mid-scale |
+| `adc` (aliases: `pot`, `slider`) | `pin` 26–29 (qfn60) / 40–47 (qfn80), `volts`, `min`, `max`, `step` | `min`/`max` default 0/3.3 V, `step` 0.01, `volts` mid-scale |
 | `bootsel` | — | at most one; uses QSPI_CSN |
 
 ```yaml
@@ -939,7 +939,8 @@ or when any of these conflicts exist:
   `latency` cannot be negative.
 - **Scope** pins must be unique and inside the package; at most 16.
 - **Inputs** need unique ids and non-conflicting pins. ADC pins are the
-  loader's 26–29 range. There is at most one `bootsel`; the id is reserved when
+  package range (26–29 on qfn60, 40–47 on qfn80). There is at most one
+  `bootsel`; the id is reserved when
   it is another kind.
 - **Plugins** need a `file` or `url`, a valid slot, and cannot reuse an I2C
   address, SPI chip select or UART already claimed by another device.

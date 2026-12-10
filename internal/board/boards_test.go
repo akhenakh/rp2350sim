@@ -138,6 +138,32 @@ func TestLCD4BoardKinds(t *testing.T) {
 	}
 }
 
+func TestADCBoardPinsPackageAware(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		ok   bool
+	}{
+		{"qfn80 battery GP40", "boards:\n  - id: b\n    package: qfn80\n    battery: {pin: 40}\n", true},
+		{"qfn80 battery GP47", "boards:\n  - id: b\n    package: qfn80\n    battery: {pin: 47}\n", true},
+		{"qfn80 battery GP26 rejected", "boards:\n  - id: b\n    package: qfn80\n    battery: {pin: 26}\n", false},
+		{"qfn60 battery GP26", "boards:\n  - id: b\n    battery: {pin: 26}\n", true},
+		{"qfn60 battery GP40 rejected", "boards:\n  - id: b\n    battery: {pin: 40}\n", false},
+		{"qfn80 adc input GP44", "boards:\n  - id: b\n    package: qfn80\n    inputs:\n      - {id: aux, kind: adc, pin: 44}\n", true},
+		{"qfn80 adc input GP29 rejected", "boards:\n  - id: b\n    package: qfn80\n    inputs:\n      - {id: aux, kind: adc, pin: 29}\n", false},
+		{"qfn60 adc input GP28", "boards:\n  - id: b\n    inputs:\n      - {id: aux, kind: adc, pin: 28}\n", true},
+	}
+	for _, tc := range cases {
+		_, err := parseBoards([]byte(tc.yaml), "")
+		if tc.ok && err != nil {
+			t.Errorf("%s: rejected: %v", tc.name, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("%s: accepted, want rejection", tc.name)
+		}
+	}
+}
+
 func TestNRF24ScenarioCompiles(t *testing.T) {
 	boards, err := parseBoards([]byte(`boards:
   - id: radio

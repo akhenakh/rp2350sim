@@ -229,8 +229,8 @@ boards:
 }
 
 // TestBoardsValidateInputs checks the interactive-control schema: unique ids,
-// valid package pins, ADC-only pins 26-29, distinct encoder lines, no shared
-// GPIO and a single BOOTSEL.
+// valid package pins, package ADC pins (26-29 on qfn60, 40-47 on qfn80),
+// distinct encoder lines, no shared GPIO and a single BOOTSEL.
 func TestBoardsValidateInputs(t *testing.T) {
 	bad := []string{
 		`inputs: [{ kind: adc, id: p, pin: 20 }]`,
@@ -255,7 +255,7 @@ func TestBoardsValidateInputs(t *testing.T) {
       - { kind: Button, id: b, pin: 40 }
       - { kind: slide, id: s, pin: 14, initial: true }
       - { kind: rotary, id: e, pin_a: 12, pin_b: 13 }
-      - { kind: pot, id: p, pin: 27 }
+      - { kind: pot, id: p, pin: 44 }
       - { kind: boot, id: boot }
 `)
 	boards, err := LoadBoards()
