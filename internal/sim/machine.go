@@ -1731,8 +1731,8 @@ func (e *Machine) resetChip() {
 			}
 			m := devices.NewMCP2515(c, bus, can.CS, intPin)
 			attachSPI(can.Bus, can.CS, m.Transfer)
-			c.Pins.AddChangeListener(func(pin int, level bool) {
-				if pin == can.CS && !level {
+			c.Pins.AddMaskChangeListener(1<<uint(can.CS), func(pin int, level bool) {
+				if !level {
 					m.Select()
 				}
 			})

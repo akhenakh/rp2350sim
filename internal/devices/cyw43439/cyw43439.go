@@ -326,7 +326,19 @@ func Attach(c *rp2350.Chip, cfg Config) *Device {
 	}
 	d := newDevice(pinBus{chip: c, pin: cfg.Data}, cfg)
 	d.chip = c
-	c.Pins.AddChangeListener(d.pinChange)
+	// pinChange only acts on REG_ON/CS/CLK; masking to those pins keeps
+	// unrelated flips (e.g. a parallel LCD data bus) off this path.
+	var pinMask uint64
+	for _, pin := range []int{cfg.RegOn, cfg.CS, cfg.CLK} {
+		if pin >= 0 && pin < 64 {
+			pinMask |= 1 << uint(pin)
+		}
+	}
+	if pinMask != 0 {
+		c.Pins.AddMaskChangeListener(pinMask, d.pinChange)
+	} else {
+		c.Pins.AddChangeListener(d.pinChange)
+	}
 	c.AddResetHook(func() {
 		d.reset()
 		d.enabledFromPins()

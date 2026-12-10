@@ -310,8 +310,8 @@ func attachBoardDevices(c *rp2350.Chip, b *board.BoardDef, log *slog.Logger, add
 		}
 		m := devices.NewMCP2515(c, bus, d.CS, intPin)
 		addSPI(d.Bus, d.CS, m.Transfer)
-		c.Pins.AddChangeListener(func(pin int, level bool) {
-			if pin == d.CS && !level {
+		c.Pins.AddMaskChangeListener(1<<uint(d.CS), func(pin int, level bool) {
+			if !level {
 				m.Select()
 			}
 		})

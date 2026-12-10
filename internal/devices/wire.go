@@ -19,7 +19,11 @@ type Wire struct {
 // NewWire binds a wire to a GPIO pin.
 func NewWire(c *rp2350.Chip, pin int) *Wire {
 	w := &Wire{chip: c, pin: pin}
-	c.Pins.AddChangeListener(w.edge)
+	if pin >= 0 && pin < 64 {
+		c.Pins.AddMaskChangeListener(1<<uint(pin), w.edge)
+	} else {
+		c.Pins.AddChangeListener(w.edge)
+	}
 	return w
 }
 
