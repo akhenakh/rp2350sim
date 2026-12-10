@@ -90,11 +90,13 @@ whose SMs are mostly stalled div>1 state machines.
 
 ### Profiling notes for the next agent
 
-- `SIGQUIT` sampling works (Go runtime stack dump; main goroutine
-  almost always in `tickWithInputs`/`tickPulsed`/`dma.tick` during
-  streaming). `gdb` attach is blocked on this host
-  (`ptrace_scope=1`); there is no `-cpuprofile` flag yet — adding one
-  to `cmd/rp2350sim` (runtime/pprof, one line) is a good first step.
+- `-cpuprofile` exists (flushed in `shutdown()` on every exit path);
+  it is the primary profiling tool here since `gdb` attach is blocked
+  on this host (`ptrace_scope=1`). Example:
+  `rp2350sim -board touch-lcd4 -fw <elf> -seconds 6 -quiet -cpuprofile /tmp/lcd4.prof`,
+  then `go tool pprof -top -nodecount=30 rp2350sim /tmp/lcd4.prof`.
+  (2026-12-10 profile: ~95% of samples under `tickPeripherals` via
+  `Step`; the idle-skip path never runs while DMA/PWM are busy.)
 - Benchmark: `date +%s%N` around
   `rp2350sim -board touch-lcd4 -fw <elf> -seconds 6` (headless, no
   UI), same elf, same machine, report wall/virtual per change.
