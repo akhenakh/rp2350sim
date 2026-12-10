@@ -81,6 +81,17 @@ func pinSlice(pin int) int {
 	return (pin >> 1) & 7
 }
 
+// pwmSlicePins lists each slice's candidate GPIOs (the pinSlice map is
+// static), so updatePinDrive/pwmBLevel need not scan all 48 pins.
+var pwmSlicePins [pwmSlices][]int
+
+func init() {
+	for pin := range 48 {
+		s := pinSlice(pin)
+		pwmSlicePins[s] = append(pwmSlicePins[s], pin)
+	}
+}
+
 // reset restores the architectural reset values. TOP resets to 0xFFFF; a
 // programmed TOP of 0 is legal and must not be rewritten.
 func (p *pwmBlock) reset() {
@@ -439,8 +450,8 @@ func (p *pwmBlock) syncIRQ() {
 }
 
 func (p *pwmBlock) pwmBLevel(slice int) bool {
-	for pin := 1; pin < len(p.chip.Pins.Func); pin += 2 {
-		if int(p.chip.Pins.Func[pin]) == pwmFuncSel && pinSlice(pin) == slice && p.chip.Pins.rawLevel(pin) {
+	for _, pin := range pwmSlicePins[slice] {
+		if pin&1 == 1 && int(p.chip.Pins.Func[pin]) == pwmFuncSel && p.chip.Pins.rawLevel(pin) {
 			return true
 		}
 	}
@@ -451,8 +462,8 @@ func (p *pwmBlock) updatePinDrive(slice int) {
 	enabled := p.enabled&(1<<uint(slice)) != 0
 	csr := p.block.regs[slice*pwmStride/4]
 	inputB := enabled && (csr>>4)&3 != 0
-	for pin := range len(p.chip.Pins.Func) {
-		if int(p.chip.Pins.Func[pin]) != pwmFuncSel || pinSlice(pin) != slice {
+	for _, pin := range pwmSlicePins[slice] {
+		if int(p.chip.Pins.Func[pin]) != pwmFuncSel {
 			continue
 		}
 		if !enabled || inputB && pin&1 != 0 {
