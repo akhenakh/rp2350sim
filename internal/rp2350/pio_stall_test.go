@@ -92,13 +92,13 @@ func TestParkWaitIRQWake(t *testing.T) {
 	s.enabled = true
 	p.active = 1
 	s.pc = 0
-	p.mem[0] = 0x40C2 // wait 1 irq 2
+	p.mem[0] = 0x20C2 // wait 1 irq 2
 	s.stalled = true
 	s.stallKind = pioStallWait
 	s.stallSource = pioSourceMemory
-	s.stallInstr = 0x40C2
+	s.stallInstr = 0x20C2
 	s.instructionSource = pioSourceMemory
-	s.decodeStallFast(pioStallWait, 0x40C2)
+	s.decodeStallFast(pioStallWait, 0x20C2)
 	if !s.stallFastValid || s.waitIRQBit != 1<<2 || !s.waitPol {
 		t.Fatalf("decode: valid=%v bit=%#x pol=%v", s.stallFastValid, s.waitIRQBit, s.waitPol)
 	}
@@ -140,13 +140,13 @@ func TestParkWaitPinWake(t *testing.T) {
 	s.enabled = true
 	p.active |= 1 << 1
 	s.pc = 1
-	p.mem[1] = 0x4083 // wait 1 pin 3
+	p.mem[1] = 0x2083 // wait 1 pin 3
 	s.stalled = true
 	s.stallKind = pioStallWait
 	s.stallSource = pioSourceMemory
-	s.stallInstr = 0x4083
+	s.stallInstr = 0x2083
 	s.instructionSource = pioSourceMemory
-	s.decodeStallFast(pioStallWait, 0x4083)
+	s.decodeStallFast(pioStallWait, 0x2083)
 	c.Write32(0x40038000+4+4*3, 1<<6) // GP3: IE on, ISO off
 
 	for range 3 {
