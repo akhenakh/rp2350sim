@@ -67,7 +67,7 @@ func (h *uiScriptHost) PixelsWritten() (uint64, bool) {
 	if h.e.lcd == nil {
 		return 0, false
 	}
-	return uint64(h.e.lcd.PixelsWritten()), true
+	return h.e.lcd.PixelCount(), true
 }
 
 func (h *uiScriptHost) Draws() (uint64, bool) {

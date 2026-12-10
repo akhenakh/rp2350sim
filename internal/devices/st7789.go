@@ -308,6 +308,12 @@ func (d *ST7789) putPixel(px uint16) {
 // PixelsWritten reports how many pixels were stored since creation.
 func (d *ST7789) PixelsWritten() int { return d.pixels }
 
+// PixelCount implements Display.
+func (d *ST7789) PixelCount() uint64 { return uint64(d.pixels) }
+
+// SetBrightness implements Display.
+func (d *ST7789) SetBrightness(b float32) { d.Brightness = b }
+
 // Draws reports how many RAMWR commands the driver has issued. It is the
 // "frame" counter scenarios wait on: a full-screen flush or a rectangle fill is
 // one draw.
