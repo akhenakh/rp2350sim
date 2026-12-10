@@ -721,8 +721,9 @@ func (c *Chip) Run(n uint64) uint64 {
 			}
 			// A due SysTick wrap may have just pended and woken a core.
 			if c.canIdleSkip() {
-				// Disabled PIO dividers and input synchronizers still run. The
-				// final cycle is handled by tickPeripherals below.
+				// PIO advances over the skip (enabled SMs execute per
+				// cycle; see advancePIO). The final cycle is handled
+				// by tickPeripherals below.
 				c.advancePIO(skip - 1)
 				c.Cycles += skip
 				done += skip
@@ -1034,10 +1035,35 @@ func (c *Chip) advancePIO(cycles uint64) {
 	if cycles == 0 {
 		return
 	}
-	pioInputs := c.pioInputLevels()
+	// Enabled state machines execute autonomously while the CPU sleeps
+	// (PIO+DMA streaming relies on it), so an idle-skip jump must step
+	// them cycle by cycle; advancing only their dividers would freeze
+	// them mid-program for the whole skipped interval. The divider-only
+	// fast path is kept for blocks with nothing enabled, where it is
+	// both exact (disabled SMs have no instructions to execute) and
+	// what makes long sleeps cheap.
+	anyActive := false
 	for _, p := range c.pio {
-		if p != nil {
-			p.advanceCycles(cycles, pioInputs)
+		if p != nil && (p.active|p.forced) != 0 {
+			anyActive = true
+			break
+		}
+	}
+	if !anyActive {
+		pioInputs := c.pioInputLevels()
+		for _, p := range c.pio {
+			if p != nil {
+				p.advanceCycles(cycles, pioInputs)
+			}
+		}
+		return
+	}
+	for n := uint64(0); n < cycles; n++ {
+		raw := c.pioInputLevels()
+		for _, p := range c.pio {
+			if p != nil {
+				p.tickWithInputs(raw)
+			}
 		}
 	}
 }
