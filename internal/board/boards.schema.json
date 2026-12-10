@@ -210,6 +210,14 @@
     "lcd": {
       "type": "object",
       "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "st7789",
+            "st7701rgb"
+          ],
+          "description": "Panel transport: st7789 SPI panel (default) or st7701rgb RGB parallel panel"
+        },
         "spi": {
           "type": "integer",
           "description": "SPI controller (0 or 1)",
@@ -233,6 +241,48 @@
           "description": "GPIO number (0-47; package-dependent)",
           "minimum": 0,
           "maximum": 47
+        },
+        "sck": {
+          "type": "integer",
+          "description": "ST7701RGB init-link clock GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "sda": {
+          "type": "integer",
+          "description": "ST7701RGB init-link data GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "de": {
+          "type": "integer",
+          "description": "ST7701RGB data-enable GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "vsync": {
+          "type": "integer",
+          "description": "ST7701RGB vsync GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "hsync": {
+          "type": "integer",
+          "description": "ST7701RGB hsync GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "pclk": {
+          "type": "integer",
+          "description": "ST7701RGB pixel clock GPIO (0-47; package-dependent)",
+          "minimum": 0,
+          "maximum": 47
+        },
+        "data0": {
+          "type": "integer",
+          "description": "ST7701RGB first data GPIO; data0..data0+15 carry the RGB565 word",
+          "minimum": 0,
+          "maximum": 32
         },
         "width": {
           "type": "integer",
@@ -259,22 +309,32 @@
           "description": "GPIO number (0-47; package-dependent)",
           "minimum": 0,
           "maximum": 47
+        },
+        "backlight_inverted": {
+          "type": "boolean",
+          "description": "True when a low backlight PWM duty is full brightness (inverse dimming input)"
         }
       },
       "additionalProperties": false,
       "required": [
-        "spi",
         "cs",
-        "dc",
         "rst",
         "width",
         "height"
       ],
-      "description": "ST7789-style SPI panel"
+      "description": "ST7789 SPI panel or ST7701 RGB parallel panel (kind)"
     },
     "touch": {
       "type": "object",
       "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "cst816d",
+            "gt911"
+          ],
+          "description": "Touch controller: cst816d (default) or gt911"
+        },
         "bus": {
           "type": "integer",
           "description": "I2C controller (0 or 1)",

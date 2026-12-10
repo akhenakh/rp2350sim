@@ -353,16 +353,41 @@ func ParseMAC(s string) ([6]byte, error) {
 }
 
 type LCDDevice struct {
-	SPI    int `yaml:"spi"`
-	CS     int `yaml:"cs"`
-	DC     int `yaml:"dc"`
-	RST    int `yaml:"rst"`
+	// Kind selects the panel transport: "st7789" (SPI + GRAM, the default)
+	// or "st7701rgb" (ST7701S on a 16-bit RGB parallel bus driven by PIO,
+	// with a bit-banged 9-bit init link on CS/SCK/SDA).
+	Kind string `yaml:"kind"`
+	SPI  int    `yaml:"spi"`
+	CS   int    `yaml:"cs"`
+	DC   int    `yaml:"dc"`
+	RST  int    `yaml:"rst"`
+	// RGB parallel wiring (kind st7701rgb only): DE/VSYNC/HSYNC/PCLK and
+	// Data0, the first of sixteen consecutive data pins carrying the
+	// RGB565 word, B1 first. SCK/SDA are the init link.
+	SCK    int `yaml:"sck"`
+	SDA    int `yaml:"sda"`
+	DE     int `yaml:"de"`
+	VSYNC  int `yaml:"vsync"`
+	HSYNC  int `yaml:"hsync"`
+	PCLK   int `yaml:"pclk"`
+	Data0  int `yaml:"data0"`
 	Width  int `yaml:"width"`
 	Height int `yaml:"height"`
 	// Rotation is the panel's logical rotation (0/90/180/270) used to map
 	// pointer input back to native touch coordinates.
 	Rotation  int  `yaml:"rotation"`
 	Backlight *int `yaml:"backlight"`
+	// BacklightInverted reports that a low PWM duty is full brightness
+	// (the LCD-4 drives the LED driver's FB pin, an inverse dimming input).
+	BacklightInverted bool `yaml:"backlight_inverted"`
+}
+
+// DisplayName returns the panel name for UI and MCP listings.
+func (d *LCDDevice) DisplayName() string {
+	if d.Kind == "st7701rgb" {
+		return "ST7701 RGB"
+	}
+	return "ST7789"
 }
 
 // BacklightPin returns the backlight GPIO, or -1 when it is not modelled.
@@ -375,13 +400,15 @@ func (d *LCDDevice) BacklightPin() int {
 
 // TouchDevice is a capacitive controller on an I2C bus.
 type TouchDevice struct {
-	Bus      int  `yaml:"bus"`
-	Addr     int  `yaml:"addr"`
-	INT      int  `yaml:"int"`
-	RST      *int `yaml:"rst"`
-	Width    int  `yaml:"width"`
-	Height   int  `yaml:"height"`
-	Rotation int  `yaml:"rotation"`
+	// Kind selects the controller: "cst816d" (the default) or "gt911".
+	Kind     string `yaml:"kind"`
+	Bus      int    `yaml:"bus"`
+	Addr     int    `yaml:"addr"`
+	INT      int    `yaml:"int"`
+	RST      *int   `yaml:"rst"`
+	Width    int    `yaml:"width"`
+	Height   int    `yaml:"height"`
+	Rotation int    `yaml:"rotation"`
 	// Targets are named rectangles in logical display coordinates, so a
 	// scenario taps "e2" instead of hard-coded panel pixels.
 	Targets []automation.Target `yaml:"targets"`
@@ -404,6 +431,14 @@ func (b *BoardDef) TouchGeometry() automation.Geometry {
 		}
 	}
 	return g
+}
+
+// ControllerName returns the touch chip name for UI and MCP listings.
+func (d *TouchDevice) ControllerName() string {
+	if d.Kind == "gt911" {
+		return "GT911"
+	}
+	return "CST816D"
 }
 
 // RSTPin returns the shared reset GPIO, or -1 when it is not wired.
@@ -739,8 +774,24 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			return nil
 		}
 		if d := b.LCD; d != nil {
-			if err := validSPI(spi, spiCS, d.SPI, d.CS, "lcd"); err != nil {
-				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
+			switch d.Kind {
+			case "", "st7789":
+				d.Kind = "st7789"
+				if err := validSPI(spi, spiCS, d.SPI, d.CS, "lcd"); err != nil {
+					return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
+				}
+				if d.DC < 0 || d.RST < 0 {
+					return nil, fmt.Errorf("boards: %s: lcd needs dc and rst pins", b.ID)
+				}
+			case "st7701rgb":
+				// The init link is bit-banged on GPIO and shares its pins
+				// with the CAN controller's SPI0, so this panel claims no
+				// SPI bus. The sixteen data pins must fit the package.
+				if d.SCK < 0 || d.SDA < 0 || d.DE < 0 || d.VSYNC < 0 || d.HSYNC < 0 || d.PCLK < 0 || d.Data0 < 0 || d.Data0 > 32 {
+					return nil, fmt.Errorf("boards: %s: st7701rgb lcd needs sck, sda, de, vsync, hsync, pclk and data0 pins (data0..data0+15)", b.ID)
+				}
+			default:
+				return nil, fmt.Errorf("boards: %s: unknown lcd kind %q", b.ID, d.Kind)
 			}
 			if d.Width <= 0 || d.Height <= 0 {
 				return nil, fmt.Errorf("boards: %s: lcd needs positive width and height", b.ID)
@@ -748,11 +799,15 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			if d.Rotation != 0 && d.Rotation != 90 && d.Rotation != 180 && d.Rotation != 270 {
 				return nil, fmt.Errorf("boards: %s: lcd rotation must be 0, 90, 180 or 270", b.ID)
 			}
-			if d.DC < 0 || d.RST < 0 {
-				return nil, fmt.Errorf("boards: %s: lcd needs dc and rst pins", b.ID)
-			}
 		}
 		if d := b.Touch; d != nil {
+			switch d.Kind {
+			case "":
+				d.Kind = "cst816d"
+			case "cst816d", "gt911":
+			default:
+				return nil, fmt.Errorf("boards: %s: unknown touch kind %q", b.ID, d.Kind)
+			}
 			if d.Bus != 0 && d.Bus != 1 {
 				return nil, fmt.Errorf("boards: %s: touch bus must be 0 or 1", b.ID)
 			}
@@ -1334,8 +1389,20 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 		}
 		if d := b.LCD; d != nil {
 			addDevicePin("lcd cs", d.CS)
-			addDevicePin("lcd dc", d.DC)
 			addDevicePin("lcd rst", d.RST)
+			if d.Kind == "st7701rgb" {
+				addDevicePin("lcd sck", d.SCK)
+				addDevicePin("lcd sda", d.SDA)
+				addDevicePin("lcd de", d.DE)
+				addDevicePin("lcd vsync", d.VSYNC)
+				addDevicePin("lcd hsync", d.HSYNC)
+				addDevicePin("lcd pclk", d.PCLK)
+				for i := range 16 {
+					addDevicePin("lcd data", d.Data0+i)
+				}
+			} else {
+				addDevicePin("lcd dc", d.DC)
+			}
 			addDevicePin("lcd backlight", d.BacklightPin())
 		}
 		if d := b.Touch; d != nil {

@@ -243,10 +243,14 @@ func (c *Controller) getBusState(ctx context.Context, req mcp.CallToolRequest) (
 			boardDevices = append(boardDevices, map[string]any{"name": name, "where": where})
 		}
 		if d := b.LCD; d != nil {
-			add("ST7789 LCD", fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+			if d.Kind == "st7701rgb" {
+				add("ST7701 RGB LCD", fmt.Sprintf("DE GP%d · PCLK GP%d · DATA GP%d", d.DE, d.PCLK, d.Data0))
+			} else {
+				add("ST7789 LCD", fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+			}
 		}
 		if d := b.Touch; d != nil {
-			add("CST816D touch", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))
+			add(d.ControllerName()+" touch", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))
 		}
 		if d := b.IMU; d != nil {
 			add("QMI8658 IMU", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))

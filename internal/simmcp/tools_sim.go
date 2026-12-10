@@ -64,7 +64,7 @@ func (c *Controller) addSimTools(s *server.MCPServer) {
 	), c.driveInput)
 
 	s.AddTool(mcp.NewTool("inject_touch",
-		mcp.WithDescription("Inject a tap, hold, swipe or named target touch into the CST816D controller."),
+		mcp.WithDescription("Inject a tap, hold, swipe or named target touch into the board's touch controller."),
 		mcp.WithString("target", mcp.Description("Named touch target from boards.yaml.")),
 		mcp.WithNumber("x", mcp.Description("Display X (or native X with native=true).")),
 		mcp.WithNumber("y", mcp.Description("Display Y (or native Y with native=true).")),

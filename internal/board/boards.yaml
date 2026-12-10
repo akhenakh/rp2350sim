@@ -6,8 +6,12 @@
 #
 # Fields:
 #   id, name, description        identity shown in the picker and toolbar
-#   lcd:    { spi, cs, dc, rst, width, height, rotation, backlight }
-#   touch:  { bus, addr, int, rst, width, height, rotation }
+#   lcd:    { kind: st7789 (default) | st7701rgb, spi, cs, dc, rst, width,
+#             height, rotation, backlight }
+#             st7701rgb adds { sck, sda, de, vsync, hsync, pclk, data0 }
+#             (16 consecutive data pins from data0 carry the RGB565 word)
+#   touch:  { kind: cst816d (default) | gt911, bus, addr, int, rst, width,
+#             height, rotation }
 #   imu:    { bus, addr, int }
 #   battery: { pin, divider, volts }
 #   sd:     { spi, cs, image | dir }
@@ -394,6 +398,111 @@ boards:
       - { bus: 0, addr: 0x76, file: ../../plugins/examples/env-sensor.lua, url: plugins/examples/env-sensor.lua }
     serial_plugins:
       - { uart: 1, file: ../../plugins/examples/aq-sensor.wasm, url: plugins/examples/aq-sensor.wasm }
+
+  - id: lcd4
+    name: Waveshare RP2350-LCD-4
+    description: 480×480 ST7701 RGB LCD (PIO parallel bus, bit-banged init) · QMI8658 IMU + PCF85063 RTC on I2C1 · XL2515 CAN on SPI0 · RS485 on UART1 · buzzer
+    package: qfn80
+    scope: [23, 20]
+    logic:
+      uart: { bus: 0, tx: 46, rx: 45, baud: 115200 }
+      i2c: { sda: 6, scl: 7 }
+      spi: { bus: 0, sck: 2, mosi: 3, miso: 4, cs: 5 }
+    lcd:
+      kind: st7701rgb
+      cs: 18
+      sck: 2
+      sda: 3
+      rst: 19
+      de: 20
+      vsync: 21
+      hsync: 22
+      pclk: 23
+      data0: 24
+      width: 480
+      height: 480
+      rotation: 0
+      backlight: 40
+      backlight_inverted: true
+    imu:
+      bus: 1
+      addr: 0x6b
+      int: 41
+    can:
+      bus: 0
+      cs: 5
+      int: 44
+      peer_id: 0x123
+      reply_id: 0x124
+    audio:
+      kind: pwm
+      pin: 1
+      rate: 48000
+    i2c_presets:
+      - { bus: 1, preset: pcf85063, addr: 0x51, int: 0 }
+
+  - id: touch-lcd4
+    name: Waveshare RP2350-Touch-LCD-4
+    description: 480×480 ST7701 RGB touch LCD · GT911 touch + QMI8658 IMU + PCF85063 RTC on I2C1 · XL2515 CAN on SPI0 · RS485 on UART1 · buzzer
+    package: qfn80
+    scope: [23, 20]
+    logic:
+      uart: { bus: 0, tx: 46, rx: 45, baud: 115200 }
+      i2c: { sda: 6, scl: 7 }
+      spi: { bus: 0, sck: 2, mosi: 3, miso: 4, cs: 5 }
+    lcd:
+      kind: st7701rgb
+      cs: 18
+      sck: 2
+      sda: 3
+      rst: 19
+      de: 20
+      vsync: 21
+      hsync: 22
+      pclk: 23
+      data0: 24
+      width: 480
+      height: 480
+      rotation: 0
+      backlight: 40
+      backlight_inverted: true
+    touch:
+      kind: gt911
+      bus: 1
+      addr: 0x5d
+      int: 17
+      rst: 16
+      width: 480
+      height: 480
+      rotation: 0
+      targets:
+        - { id: centre, label: Centre, x: 220, y: 220, w: 40, h: 40 }
+        - { id: top_left, label: Top-left, x: 16, y: 16, w: 32, h: 32 }
+        - { id: bottom_right, label: Bottom-right, x: 432, y: 432, w: 32, h: 32 }
+    imu:
+      bus: 1
+      addr: 0x6b
+      int: 41
+    can:
+      bus: 0
+      cs: 5
+      int: 44
+      peer_id: 0x123
+      reply_id: 0x124
+    audio:
+      kind: pwm
+      pin: 1
+      rate: 48000
+    i2c_presets:
+      - { bus: 1, preset: pcf85063, addr: 0x51, int: 0 }
+    scenarios:
+      - name: tap-centre
+        description: Waveshare C lcd_touch demo — wait for GT911 init, tap the centre and check its report
+        steps:
+          - wait_console: { text: "GT911_ID:", timeout: 3s }
+          - tap: { target: centre, hold: 200ms }
+          - wait: 100ms
+          - assert_console: "x[0]:"
 
   - id: poe-eth
     name: Waveshare RP2350-POE-ETH

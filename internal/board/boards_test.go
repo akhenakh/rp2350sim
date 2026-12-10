@@ -85,6 +85,59 @@ func TestNRF24BoardDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestLCD4BoardKinds(t *testing.T) {
+	boards, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lcd4, err := Find(boards, "lcd4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lcd4.LCD == nil || lcd4.LCD.Kind != "st7701rgb" || lcd4.LCD.Data0 != 24 || lcd4.Package != "qfn80" {
+		t.Fatalf("lcd4 lcd = %+v package %q", lcd4.LCD, lcd4.Package)
+	}
+	if lcd4.Touch != nil {
+		t.Fatal("lcd4 (non-touch) has a touch controller")
+	}
+	tl4, err := Find(boards, "touch-lcd4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl4.Touch == nil || tl4.Touch.Kind != "gt911" || tl4.Touch.Addr != 0x5D {
+		t.Fatalf("touch-lcd4 touch = %+v", tl4.Touch)
+	}
+	if len(tl4.Scenarios) != 1 {
+		t.Fatalf("touch-lcd4 scenarios = %d, want the tap-centre demo", len(tl4.Scenarios))
+	}
+	if len(tl4.I2CPresets) != 1 || tl4.I2CPresets[0].Preset != "pcf85063" {
+		t.Fatalf("touch-lcd4 presets = %+v", tl4.I2CPresets)
+	}
+
+	// The st7789 kind is the default when kind is omitted.
+	plain, err := parseBoards([]byte(`boards:
+  - id: plain
+    lcd: { spi: 1, cs: 9, dc: 8, rst: 12, width: 240, height: 135 }
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain[0].LCD.Kind != "st7789" || plain[0].Touch != nil {
+		t.Fatalf("default kinds = %q", plain[0].LCD.Kind)
+	}
+
+	for _, src := range []string{
+		"boards:\n  - id: bad\n    lcd: { kind: oled, cs: 1, rst: 2, width: 10, height: 10 }\n",
+		"boards:\n  - id: bad\n    lcd: { kind: st7701rgb, cs: 18, rst: 19, width: 480, height: 480 }\n",
+		"boards:\n  - id: bad\n    lcd: { kind: st7701rgb, cs: 18, sck: 2, sda: 3, rst: 19, de: 20, vsync: 21, hsync: 22, pclk: 23, data0: 40, width: 480, height: 480 }\n",
+		"boards:\n  - id: bad\n    touch: { kind: ft6336, bus: 1, addr: 0x38, int: 17, width: 480, height: 480 }\n",
+	} {
+		if _, err := parseBoards([]byte(src), ""); err == nil {
+			t.Fatalf("accepted %q", src)
+		}
+	}
+}
+
 func TestNRF24ScenarioCompiles(t *testing.T) {
 	boards, err := parseBoards([]byte(`boards:
   - id: radio

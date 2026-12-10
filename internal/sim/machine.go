@@ -202,7 +202,7 @@ type OTPState struct {
 type Machine struct {
 	mu        sync.Mutex
 	chip      *rp2350.Chip
-	lcd       *devices.ST7789
+	lcd       devices.Display
 	audio     *devices.AudioDecoder
 	img       *firmware.Image
 	debugInfo *debug.Info
@@ -291,7 +291,7 @@ type Machine struct {
 	gdb gdbState
 
 	ws      *devices.WS2812B
-	touch   *devices.CST816D
+	touch   devices.TouchController
 	imu     *devices.QMI8658
 	sd      *devices.SDCard
 	blPin   int
@@ -865,8 +865,8 @@ func quadraturePhase(phase uint8) (a, b bool) {
 	}
 }
 
-// SetTouch injects a touch point in panel coordinates (the CST816D's own
-// 240x320 frame, not the rotated display frame).
+// SetTouch injects a touch point in panel coordinates (the touch
+// controller's own frame, not the rotated display frame).
 func (e *Machine) SetTouch(x, y int, pressed bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1555,22 +1555,40 @@ func (e *Machine) resetChip() {
 		}
 
 		if d := b.LCD; d != nil {
-			// boards.yaml carries the logical (landscape) size; the panel's
-			// native address space is the swap for a 90/270 rotation.
-			w, h := d.Width, d.Height
-			if d.Rotation == 90 || d.Rotation == 270 {
-				w, h = h, w
-			}
-			e.lcd = devices.NewST7789(c, d.CS, d.DC, d.RST, w, h)
 			e.blPin = d.BacklightPin()
-			attachSPI(d.SPI, d.CS, e.lcd.Transfer)
+			if d.Kind == "st7701rgb" {
+				e.lcd = devices.NewST7701RGB(c, devices.ST7701Pins{
+					CS: d.CS, SCK: d.SCK, SDA: d.SDA, RST: d.RST,
+					DE: d.DE, VSYNC: d.VSYNC, HSYNC: d.HSYNC, PCLK: d.PCLK, Data0: d.Data0,
+				}, d.Width, d.Height)
+			} else {
+				// boards.yaml carries the logical (landscape) size; the
+				// panel's native address space is the swap for a 90/270
+				// rotation.
+				w, h := d.Width, d.Height
+				if d.Rotation == 90 || d.Rotation == 270 {
+					w, h = h, w
+				}
+				st := devices.NewST7789(c, d.CS, d.DC, d.RST, w, h)
+				e.lcd = st
+				attachSPI(d.SPI, d.CS, st.Transfer)
+			}
 		}
 		if d := b.Touch; d != nil {
-			e.touch = devices.NewCST816D(c, uint8(d.Addr), d.RSTPin(), d.INT)
-			e.touch.Width, e.touch.Height = d.Width, d.Height
-			e.touch.TouchRotate = d.Rotation
-			c.AttachI2C(d.Bus, uint8(d.Addr), e.touch)
-			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, e.touch.Tick)
+			if d.Kind == "gt911" {
+				t := devices.NewGT911(c, uint8(d.Addr), d.RSTPin(), d.INT, d.Width, d.Height)
+				t.TouchRotate = d.Rotation
+				e.touch = t
+				c.AttachI2C(d.Bus, uint8(d.Addr), t)
+				c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, t.Tick)
+			} else {
+				t := devices.NewCST816D(c, uint8(d.Addr), d.RSTPin(), d.INT)
+				t.Width, t.Height = d.Width, d.Height
+				t.TouchRotate = d.Rotation
+				e.touch = t
+				c.AttachI2C(d.Bus, uint8(d.Addr), t)
+				c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, t.Tick)
+			}
 		}
 		if d := b.IMU; d != nil {
 			e.imu = devices.NewQMI8658(c, uint8(d.Addr), d.INT, d.INT2Pin())
@@ -3552,9 +3570,12 @@ func (e *Machine) Snapshot() MachineState {
 		duty := float32(1)
 		if e.blPin >= 0 {
 			duty = e.chip.PinBrightness(e.blPin)
+			if e.board != nil && e.board.LCD != nil && e.board.LCD.BacklightInverted {
+				duty = 1 - duty
+			}
 		}
 		if g := e.lcd.VisualGeneration(); g != e.lcdGen || duty != e.lcdDuty {
-			e.lcd.Brightness = duty
+			e.lcd.SetBrightness(duty)
 			e.lcdFrame = e.lcd.Framebuffer()
 			e.lcdGen = g
 			e.lcdDuty = duty

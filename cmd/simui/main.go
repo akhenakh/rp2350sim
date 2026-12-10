@@ -1454,8 +1454,13 @@ func lcdPanel(snap MachineState) {
 		Container(Attrs(Row, CrossMid, Gap(8)), func() {
 			Label("LCD", FontSize(16), FontWeight(700))
 			if d := selectedBoard.LCD; d != nil {
-				Label(fmt.Sprintf("ST7789 %d×%d · SPI%d · CS GP%d · DC GP%d · RST GP%d",
-					d.Width, d.Height, d.SPI, d.CS, d.DC, d.RST), FontSize(12))
+				if d.Kind == "st7701rgb" {
+					Label(fmt.Sprintf("ST7701 RGB %d×%d · DE GP%d · PCLK GP%d · DATA GP%d-%d · RST GP%d",
+						d.Width, d.Height, d.DE, d.PCLK, d.Data0, d.Data0+15, d.RST), FontSize(12))
+				} else {
+					Label(fmt.Sprintf("ST7789 %d×%d · SPI%d · CS GP%d · DC GP%d · RST GP%d",
+						d.Width, d.Height, d.SPI, d.CS, d.DC, d.RST), FontSize(12))
+				}
 			}
 			Filler(1)
 			if line := hoverLine(); line != "" {
@@ -3186,10 +3191,14 @@ func boardDevices(b *BoardDef) []boardBusDevice {
 		out = append(out, boardBusDevice{name: name, where: where})
 	}
 	if d := b.LCD; d != nil {
-		add("ST7789 LCD", fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+		if d.Kind == "st7701rgb" {
+			add("ST7701 RGB LCD", fmt.Sprintf("DE GP%d · PCLK GP%d · DATA GP%d", d.DE, d.PCLK, d.Data0))
+		} else {
+			add("ST7789 LCD", fmt.Sprintf("SPI%d CS%d", d.SPI, d.CS))
+		}
 	}
 	if d := b.Touch; d != nil {
-		add("CST816D touch", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))
+		add(d.ControllerName()+" touch", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))
 	}
 	if d := b.IMU; d != nil {
 		add("QMI8658 IMU", fmt.Sprintf("I2C%d 0x%02x", d.Bus, d.Addr))

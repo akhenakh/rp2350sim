@@ -1092,32 +1092,50 @@ func main() {
 		watchSnapshotSignal()
 	}
 
-	var lcd *devices.ST7789
+	var lcd devices.Display
+	var lcdTransfer func(byte) byte // SPI panels only; the RGB panel is pin-driven
 	lcdSPI := 1
 	lcdCS := 9
-	var touch *devices.CST816D
+	var touch devices.TouchController
 	var imu *devices.QMI8658
 	var card *devices.SDCard
 	spiCardBus := 1
 	sdCS := 25
 	if boardMode {
 		if d := boardDef.LCD; d != nil {
-			w, h := d.Width, d.Height
-			if d.Rotation == 90 || d.Rotation == 270 {
-				w, h = h, w
-			}
-			lcd = devices.NewST7789(c, d.CS, d.DC, d.RST, w, h)
-			lcdSPI, lcdCS = d.SPI, d.CS
-			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
-				lcd.Logger = debugLog()
+			if d.Kind == "st7701rgb" {
+				lcd = devices.NewST7701RGB(c, devices.ST7701Pins{
+					CS: d.CS, SCK: d.SCK, SDA: d.SDA, RST: d.RST,
+					DE: d.DE, VSYNC: d.VSYNC, HSYNC: d.HSYNC, PCLK: d.PCLK, Data0: d.Data0,
+				}, d.Width, d.Height)
+			} else {
+				w, h := d.Width, d.Height
+				if d.Rotation == 90 || d.Rotation == 270 {
+					w, h = h, w
+				}
+				st := devices.NewST7789(c, d.CS, d.DC, d.RST, w, h)
+				lcd, lcdTransfer = st, st.Transfer
+				lcdSPI, lcdCS = d.SPI, d.CS
+				if os.Getenv("RP2350SIM_LCD_LOG") != "" {
+					st.Logger = debugLog()
+				}
 			}
 		}
 		if d := boardDef.Touch; d != nil {
-			touch = devices.NewCST816D(c, uint8(d.Addr), d.RSTPin(), d.INT)
-			touch.Width, touch.Height = d.Width, d.Height
-			touch.TouchRotate = d.Rotation
-			c.AttachI2C(d.Bus, uint8(d.Addr), touch)
-			c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, touch.Tick)
+			if d.Kind == "gt911" {
+				t := devices.NewGT911(c, uint8(d.Addr), d.RSTPin(), d.INT, d.Width, d.Height)
+				t.TouchRotate = d.Rotation
+				touch = t
+				c.AttachI2C(d.Bus, uint8(d.Addr), t)
+				c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, t.Tick)
+			} else {
+				t := devices.NewCST816D(c, uint8(d.Addr), d.RSTPin(), d.INT)
+				t.Width, t.Height = d.Width, d.Height
+				t.TouchRotate = d.Rotation
+				touch = t
+				c.AttachI2C(d.Bus, uint8(d.Addr), t)
+				c.AddPeriodicHook(rp2350.CyclesPerMicrosecond, t.Tick)
+			}
 		}
 		if d := boardDef.IMU; d != nil {
 			imu = devices.NewQMI8658(c, uint8(d.Addr), d.INT, d.INT2Pin())
@@ -1142,10 +1160,11 @@ func main() {
 		}
 	} else {
 		if *lcdFlag || (*lcdPNG != "" && !*touchLCD2) {
-			lcd = devices.NewST7789(c, 9, 8, 12, 135, 240)
+			st := devices.NewST7789(c, 9, 8, 12, 135, 240)
+			lcd, lcdTransfer = st, st.Transfer
 			lcdSPI = 1
 			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
-				lcd.Logger = debugLog()
+				st.Logger = debugLog()
 			}
 		}
 		if *touchLCD2 {
@@ -1153,10 +1172,11 @@ func main() {
 				log.Error("-lcd and -touch-lcd2 are mutually exclusive")
 				exit(2)
 			}
-			lcd = devices.NewST7789(c, 17, 16, 20, 240, 320)
+			st := devices.NewST7789(c, 17, 16, 20, 240, 320)
+			lcd, lcdTransfer = st, st.Transfer
 			lcdSPI = 0
 			if os.Getenv("RP2350SIM_LCD_LOG") != "" {
-				lcd.Logger = debugLog()
+				st.Logger = debugLog()
 			}
 			touch = devices.NewCST816D(c, 0x15, 20, 29)
 			c.AttachI2C(0, 0x15, touch)
@@ -1300,11 +1320,11 @@ func main() {
 			spi0 = append(spi0, spiDev{ethCS, w5500.Transfer})
 		}
 	}
-	if lcd != nil {
+	if lcdTransfer != nil {
 		if lcdSPI == 1 {
-			spi1 = append(spi1, spiDev{lcdCS, lcd.Transfer})
+			spi1 = append(spi1, spiDev{lcdCS, lcdTransfer})
 		} else {
-			spi0 = append(spi0, spiDev{lcdCS, lcd.Transfer})
+			spi0 = append(spi0, spiDev{lcdCS, lcdTransfer})
 		}
 	}
 	if card != nil {
@@ -1884,9 +1904,10 @@ func main() {
 			geom = automation.Geometry{DisplayW: 320, DisplayH: 240, PanelW: 240, PanelH: 320, Rotation: 90, HasLCD: true}
 		case lcd != nil:
 			// -lcd without touch is unrotated; its panel is the display.
+			b := lcd.Framebuffer().Bounds()
 			geom = automation.Geometry{
-				DisplayW: lcd.Width, DisplayH: lcd.Height,
-				PanelW: lcd.Width, PanelH: lcd.Height,
+				DisplayW: b.Dx(), DisplayH: b.Dy(),
+				PanelW: b.Dx(), PanelH: b.Dy(),
 				HasLCD: true,
 			}
 		}
@@ -1973,7 +1994,17 @@ func main() {
 		logicCap.attach(c)
 	}
 	var audioDec *devices.AudioDecoder
-	if *audioOut != "" || *audioI2S != "" || *audioPDM != "" || *audioPWM >= 0 {
+	// A board's audio block (e.g. the LCD-4 buzzer) only supplies decoder
+	// defaults; it must not force -audio-out on every run. Only an
+	// explicitly given source flag requires an output file.
+	explicitAudio := false
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "audio-i2s", "audio-pdm", "audio-pwm":
+			explicitAudio = true
+		}
+	})
+	if *audioOut != "" || explicitAudio {
 		if *audioOut == "" {
 			log.Error("-audio-i2s/-audio-pdm/-audio-pwm need -audio-out")
 			exit(2)
@@ -2328,7 +2359,7 @@ func main() {
 			slog.String("pc", hex(c.CPU1.R[15])), slog.String("lr", hex(c.CPU1.R[14])), slog.String("sp", hex(c.CPU1.R[13])))
 	}
 	if lcd != nil && !*quiet {
-		log.Info("lcd", slog.Int("pixels", lcd.PixelsWritten()), slog.Bool("on", lcd.On()))
+		log.Info("lcd", slog.Uint64("pixels", lcd.PixelCount()), slog.Bool("on", lcd.On()))
 	}
 	if card != nil {
 		if err := card.Sync(); err != nil {

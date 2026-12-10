@@ -127,8 +127,8 @@ func (bc *boardControls) StepEncoder(id string, delta int) bool {
 // again.
 type cliScriptHost struct {
 	chip     *rp2350.Chip
-	lcd      *devices.ST7789
-	touch    *devices.CST816D
+	lcd      devices.Display
+	touch    devices.TouchController
 	nrf      *devices.NRF24
 	controls *boardControls
 	console  func([]byte)
@@ -190,7 +190,7 @@ func (h *cliScriptHost) PixelsWritten() (uint64, bool) {
 	if h.lcd == nil {
 		return 0, false
 	}
-	return uint64(h.lcd.PixelsWritten()), true
+	return h.lcd.PixelCount(), true
 }
 
 func (h *cliScriptHost) Draws() (uint64, bool) {
