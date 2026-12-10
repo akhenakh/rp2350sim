@@ -54,6 +54,42 @@ type pioBlock struct {
 	// word).
 	irqLines   uint8
 	irqLinesOK bool
+
+	// stats, when non-nil (Chip.EnablePIOStats), collects tickWithInputs
+	// visit classification for scheduler telemetry. Nil in normal runs:
+	// one predictable branch per visit. Host-side only, not serialized
+	// in snapshots (like PinState listeners).
+	stats *PIOVisitStats
+}
+
+// PIOVisitStats classifies tickWithInputs visits per SM: unpulsed
+// (divider not yet due), blocked by stall kind, consuming instruction
+// delay, or ticked (executed/resumed an instruction).
+type PIOVisitStats struct {
+	Calls    uint64
+	Unpulsed [4]uint64
+	Blocked  [4][8]uint64 // indexed [sm][pioStallKind]
+	Delay    [4]uint64
+	Ticked   [4]uint64
+}
+
+// EnablePIOStats starts visit telemetry for one PIO block (see
+// PIOVisitStats). It is off by default and costs one branch per visit
+// while enabled.
+func (c *Chip) EnablePIOStats(block int) {
+	if block >= 0 && block < len(c.pio) && c.pio[block] != nil {
+		c.pio[block].stats = &PIOVisitStats{}
+	}
+}
+
+// PIOStats returns a copy of the block's visit counters, or nil if
+// telemetry was never enabled for it.
+func (c *Chip) PIOStats(block int) *PIOVisitStats {
+	if block < 0 || block >= len(c.pio) || c.pio[block] == nil || c.pio[block].stats == nil {
+		return nil
+	}
+	s := *c.pio[block].stats
+	return &s
 }
 
 type pioSM struct {
@@ -2035,6 +2071,10 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 	if !settled {
 		p.syncInputs(raw)
 	}
+	st := p.stats
+	if st != nil {
+		st.Calls++
+	}
 	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
 		mask &^= 1 << uint(i)
@@ -2044,13 +2084,26 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		// evaluating on a pulsed cycle.
 		pulsed := s.clockTick()
 		if !pulsed && (!s.stalled || s.stallSource != pioSourceForced) {
+			if st != nil {
+				st.Unpulsed[i]++
+			}
 			continue
 		}
 		if s.stalled && s.stallSource != pioSourceForced && s.stallBlocked() {
 			// The instruction cannot complete this cycle; the wait is
 			// re-evaluated every cycle, so it passes on the same
 			// cycle it would have through the full tick.
+			if st != nil {
+				st.Blocked[i][s.stallKind]++
+			}
 			continue
+		}
+		if st != nil {
+			if s.enabled && s.delay > 0 {
+				st.Delay[i]++
+			} else {
+				st.Ticked[i]++
+			}
 		}
 		s.tickPulsed(pulsed)
 	}
