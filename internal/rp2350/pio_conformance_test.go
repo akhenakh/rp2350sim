@@ -1169,3 +1169,95 @@ func TestPIOLeavingFuncReleasesPin(t *testing.T) {
 		t.Fatal("pad still driven after FUNCSEL left PIO")
 	}
 }
+
+// A flag set and cleared on the same PIO cycle stays set (datasheet
+// 11.2.8/11.4.11.3); a clear on a later cycle does lower it.
+func TestPIOIRQSetWinsOverSameCycleClear(t *testing.T) {
+	for _, order := range []struct {
+		name     string
+		setFirst bool
+	}{
+		{"set then clear", true},
+		{"clear then set", false},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			c := newPIOConformanceChip()
+			p := c.pio[0]
+			set := uint16(0xC000)   // irq set 0
+			clear := uint16(0xC040) // irq clear 0
+			if order.setFirst {
+				p.mem[0], p.mem[1] = set, clear
+			} else {
+				p.mem[0], p.mem[1] = clear, set
+			}
+			c.Write32(pioBase0, 1|2) // enable SM0 and SM1
+			p.sm[1].pc = 1           // SM1 runs the contrasting instruction
+			p.tick()
+			if p.irq&1 == 0 {
+				t.Fatalf("same-cycle IRQ set was lost to clear: irq=%#x", p.irq)
+			}
+			c.Write32(pioBase0+0x30, 1) // host clear on a later cycle
+			if p.irq&1 != 0 {
+				t.Fatalf("later cycle IRQ clear ignored: irq=%#x", p.irq)
+			}
+		})
+	}
+}
+
+// FIFO join edge cases: both joins disable both FIFOs, and a disabled FIFO
+// reports both full and empty in FSTAT.
+func TestPIOFIFOJoinBothAndFSTAT(t *testing.T) {
+	c := newPIOConformanceChip()
+	both := uint32(1<<30 | 1<<31 | 2<<2)
+	c.Write32(pioBase0+0xD0, both)
+	if got := c.Read32(pioBase0 + 0x04); got&(1<<0|1<<8|1<<16|1<<24) != (1<<0 | 1<<8 | 1<<16 | 1<<24) {
+		t.Fatalf("both-join FSTAT=%#x, want RXFULL/RXEMPTY/TXFULL/TXEMPTY all set", got)
+	}
+	if got := c.Read32(pioBase0 + 0x0C); got != 0 {
+		t.Fatalf("both-join FLEVEL=%#x, want 0", got)
+	}
+
+	// FJOIN_RX disables TX: both TXFULL and TXEMPTY must read set.
+	rxOnly := uint32(1<<31 | 2<<2)
+	c.Write32(pioBase0+0xD0, rxOnly)
+	if got := c.Read32(pioBase0 + 0x04); got&(1<<16|1<<24) != (1<<16 | 1<<24) {
+		t.Fatalf("join-RX FSTAT=%#x, want TXFULL and TXEMPTY set", got)
+	}
+	// FJOIN_TX disables RX: both RXFULL and RXEMPTY must read set.
+	txOnly := uint32(1<<30 | 2<<2)
+	c.Write32(pioBase0+0xD0, txOnly)
+	if got := c.Read32(pioBase0 + 0x04); got&(1<<0|1<<8) != (1<<0 | 1<<8) {
+		t.Fatalf("join-TX FSTAT=%#x, want RXFULL and RXEMPTY set", got)
+	}
+}
+
+// Side-set applies on the first cycle of a stalled instruction only; an OUT
+// that completes later drives its main pin write without the old side-set
+// overriding it again.
+func TestPIOSideSetNotReappliedOnStallCompletion(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	s := &p.sm[0]
+	c.Pins.Func[0] = pioFuncSel(0)
+	c.Pins.OE |= 1 << 0
+	c.Write32(pioBase0+0xDC, 1<<29|1<<20) // side-set GP0, OUT GP0
+	s.shiftctrl = 1 << 17                 // autopull
+	s.osr = 0
+	s.outCount = 32
+	p.mem[0] = 0x7001 // out pins, 1 side 1
+	p.mem[1] = 0x0001 // jmp 1
+	c.Write32(pioBase0, 1)
+	p.tick() // stalls on empty TX FIFO; side-set drives GP0 high
+	if !s.stalled || !c.Pins.Level(0) {
+		t.Fatalf("stalled OUT: stalled=%v pin0=%v, want stalled and side-set high", s.stalled, c.Pins.Level(0))
+	}
+	c.Write32(pioBase0+0x10, 0) // TX word with low bit
+	p.tick()                    // refill OSR
+	p.tick()                    // complete OUT PINS
+	if s.stalled {
+		t.Fatal("OUT stayed stalled after TX push")
+	}
+	if c.Pins.Level(0) {
+		t.Fatal("side-set was re-applied on stall completion and overrode OUT")
+	}
+}

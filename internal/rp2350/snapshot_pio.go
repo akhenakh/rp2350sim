@@ -92,6 +92,9 @@ func (p *pioBlock) snapshot() PIOState {
 func (p *pioBlock) restore(s PIOState) {
 	p.mem = s.Mem
 	p.irq = s.IRQ
+	p.irqStamp = 0
+	p.irqSetCycle = ^uint64(0)
+	p.irqSetMask = 0
 	p.outVal = s.OutVal
 	p.outOE = s.OutOE
 	p.fdebug = s.FDebug

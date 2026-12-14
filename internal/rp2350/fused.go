@@ -1049,7 +1049,7 @@ func (f *fusedState) execPulse() {
 	f.hs.writePinRange(f.hs.sideBase, f.hs.sideCount, pu.sideV, false)
 	if pu.irqFlag >= 0 {
 		p := f.hs.p
-		p.irq |= 1 << uint(pu.irqFlag)
+		p.setIRQFlags(1<<uint(pu.irqFlag), p.irqStamp)
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
@@ -1410,6 +1410,7 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 			for _, p := range c.pio {
 				if p != nil {
 					p.tickCount += d
+					p.irqStamp++
 				}
 			}
 			c.Cycles = next

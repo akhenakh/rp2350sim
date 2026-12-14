@@ -55,6 +55,13 @@ type pioBlock struct {
 	irqLines   uint8
 	irqLinesOK bool
 
+	// irqStamp identifies the current PIO cycle; irqSetCycle/irqSetMask
+	// record which IRQ flags were set in it so a same-cycle clear cannot
+	// override a set (datasheet 11.2.8 / 11.4.11.3).
+	irqStamp    uint64
+	irqSetCycle uint64
+	irqSetMask  uint8
+
 	// Generation counters bump on every change to state a stalled SM's
 	// resume condition reads: the raw IRQ flag word (irqGen), the
 	// synchronized input levels (inputGen), and the TX/RX FIFO occupancy
@@ -292,7 +299,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 	p.block.clearFn = func(c *Chip, off, v uint32) {
 		switch off {
 		case 0x30: // IRQ is write-1-to-clear
-			p.irq &^= v & 0xFF
+			p.clearIRQFlags(v, p.nextIRQStamp())
 			p.bumpIRQGen()
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
@@ -328,6 +335,9 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 func (p *pioBlock) reset() {
 	p.mem = [32]uint16{}
 	p.irq = 0
+	p.irqStamp = 0
+	p.irqSetCycle = ^uint64(0)
+	p.irqSetMask = 0
 	p.outVal = 0
 	p.outOE = 0
 	p.fdebug = 0
@@ -479,13 +489,13 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 	case off >= 0x020 && off < 0x030: // RXF writes are ignored
 		return
 	case off == 0x030: // IRQ, write 1 to clear
-		p.irq &^= v & 0xFF
+		p.clearIRQFlags(v, p.nextIRQStamp())
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		return
 	case off == 0x034: // IRQ_FORCE
-		p.irq |= v & 0xFF
+		p.setIRQFlags(v, p.nextIRQStamp())
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
@@ -585,6 +595,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		case 0x0C: // ADDR is read-only
 			return
 		case 0x10: // INSTR executes immediately, including while disabled
+			p.nextIRQStamp()
 			s.forceInstruction(uint16(v))
 		case 0x14: // PINCTRL
 			s.pinctrl = v
@@ -606,6 +617,38 @@ func normalizePIOFIFOJoin(v uint32) uint32 {
 		v &^= 1<<14 | 1<<15
 	}
 	return v
+}
+
+// setIRQFlags raises flags for cycle, recording the set for same-cycle
+// precedence. clearIRQFlags lowers flags except those set this cycle: the
+// datasheet specifies that a simultaneous set and clear leaves the flag set.
+func (p *pioBlock) nextIRQStamp() uint64 {
+	p.irqStamp++
+	return p.irqStamp
+}
+
+func (p *pioBlock) setIRQFlags(mask uint32, cycle uint64) {
+	mask &= 0xFF
+	if mask == 0 {
+		return
+	}
+	if p.irqSetCycle != cycle {
+		p.irqSetCycle = cycle
+		p.irqSetMask = 0
+	}
+	p.irqSetMask |= uint8(mask)
+	p.irq |= mask
+}
+
+func (p *pioBlock) clearIRQFlags(mask uint32, cycle uint64) {
+	mask &= 0xFF
+	if mask == 0 {
+		return
+	}
+	if p.irqSetCycle == cycle {
+		mask &^= uint32(p.irqSetMask)
+	}
+	p.irq &^= mask
 }
 
 // updateIRQ drives the two PIO interrupt lines from shared flags, FIFO status,
@@ -777,7 +820,7 @@ func (p *pioBlock) fstat() uint32 {
 		if s.rxN == 0 || s.rxCap() == 0 {
 			v |= 1 << uint(8+i)
 		}
-		if s.txCap() > 0 && s.txN >= s.txCap() {
+		if s.txN >= s.txCap() {
 			v |= 1 << uint(16+i)
 		}
 		if s.txN == 0 || s.txCap() == 0 {
@@ -821,21 +864,37 @@ func (s *pioSM) restart() {
 }
 
 func (s *pioSM) txCap() int {
-	if s.shiftctrl&(1<<30) != 0 {
-		return 8
-	}
-	if s.shiftctrl&(1<<31) != 0 || s.rxPut() || s.rxGet() {
+	if s.rxPut() || s.rxGet() {
 		return 0
+	}
+	tx := s.shiftctrl&(1<<30) != 0 // FJOIN_TX: TX steals RX storage
+	rx := s.shiftctrl&(1<<31) != 0 // FJOIN_RX: TX storage is taken
+	if tx && rx {
+		return 0 // both joins request the other's storage: both disabled
+	}
+	if rx {
+		return 0
+	}
+	if tx {
+		return 8
 	}
 	return 4
 }
 
 func (s *pioSM) rxCap() int {
-	if s.shiftctrl&(1<<31) != 0 {
-		return 8
-	}
-	if s.shiftctrl&(1<<30) != 0 || s.rxPut() || s.rxGet() {
+	if s.rxPut() || s.rxGet() {
 		return 0
+	}
+	tx := s.shiftctrl&(1<<30) != 0
+	rx := s.shiftctrl&(1<<31) != 0
+	if tx && rx {
+		return 0
+	}
+	if tx {
+		return 0
+	}
+	if rx {
+		return 8
 	}
 	return 4
 }
@@ -1027,9 +1086,8 @@ func (s *pioSM) resumeStalled() {
 	s.stallKind = pioStallNone
 	s.execStalled = false
 	s.p.forced &^= 1 << uint(s.idx)
-	// Side-set belongs to the instruction, not the resource wait: a resumed
-	// OUT/JMP still drives its side-set pins in the cycle it completes.
-	s.applySide(instr)
+	// Side-set only takes place on the first cycle of an instruction, even
+	// when the instruction stalls; do not re-apply it on completion.
 	s.finishInstruction(instr, source)
 }
 
@@ -1785,7 +1843,7 @@ func (s *pioSM) execWait(instr uint16) bool {
 			return false
 		}
 		if pol {
-			p.irq &^= 1 << uint(flag)
+			p.clearIRQFlags(1<<uint(flag), s.p.irqStamp)
 			p.bumpIRQGen()
 			p.block.regs[0x30/4] = p.irq
 			p.updateIRQ()
@@ -2111,7 +2169,7 @@ func (s *pioSM) execIrq(instr uint16) bool {
 	}
 	switch action {
 	case 0: // set
-		p.irq |= 1 << uint(flag)
+		p.setIRQFlags(1<<uint(flag), s.p.irqStamp)
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
@@ -2119,14 +2177,14 @@ func (s *pioSM) execIrq(instr uint16) bool {
 		if s.stalled && s.stallKind == pioStallIRQ {
 			return p.irq&(1<<uint(flag)) == 0
 		}
-		p.irq |= 1 << uint(flag)
+		p.setIRQFlags(1<<uint(flag), s.p.irqStamp)
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
 		s.beginStall(pioStallIRQ, instr, s.instructionSource)
 		return false
 	case 2, 3: // clear (Clear overrides Wait)
-		p.irq &^= 1 << uint(flag)
+		p.clearIRQFlags(1<<uint(flag), s.p.irqStamp)
 		p.bumpIRQGen()
 		p.block.regs[0x30/4] = p.irq
 		p.updateIRQ()
@@ -2594,6 +2652,7 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		}
 		return
 	}
+	p.irqStamp++
 	fullMask := mask
 	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
