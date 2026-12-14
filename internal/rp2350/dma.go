@@ -37,6 +37,12 @@ type dmaBlock struct {
 	runnable  uint16
 	pioTXWait [3][4]uint16
 	pioRXWait [3][4]uint16
+	// stepping masks channels whose transfer is currently between its
+	// read and write. A flash/PSRAM read charges bus latency through
+	// advanceEngines, which ticks the engines (including DMA); without
+	// this mask the same channel would issue another transfer before its
+	// address/count writeback.
+	stepping uint16
 }
 
 type dmaChannel struct {
@@ -319,6 +325,7 @@ func (d *dmaBlock) reset() {
 	d.runnable = ^uint16(0)
 	d.pioTXWait = [3][4]uint16{}
 	d.pioRXWait = [3][4]uint16{}
+	d.stepping = 0
 	d.syncIRQ()
 }
 
@@ -463,7 +470,7 @@ func (d *dmaBlock) tick() {
 		d.abort = 0
 		d.block.regs[0x464/4] = 0
 	}
-	mask := d.active & d.enabled & d.runnable
+	mask := d.active & d.enabled & d.runnable &^ d.stepping
 	if mask == 0 {
 		return
 	}
@@ -584,6 +591,11 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	}
 	size := int((ch.ctrl >> 2) & 3)
 	var value uint32
+	// Mark the channel in flight before the bus accesses: an external-memory
+	// read advances the clock and ticks the engines, which must not re-enter
+	// this channel before its address and count are updated.
+	bit := uint16(1) << uint(n)
+	d.stepping |= bit
 	// DMA is a bus master in its own right; its transfers are not subject to
 	// the MPU of whichever core happens to be executing.
 	d.chip.remoteBus++
@@ -612,6 +624,7 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	default:
 		d.chip.Write32(ch.write, value)
 	}
+	d.stepping &^= bit
 	d.chip.remoteBus--
 	if treq := int((ch.ctrl >> 17) & 0x3F); treq >= 32 && treq < 44 && d.dreqCount[n] > 0 {
 		d.dreqCount[n]--

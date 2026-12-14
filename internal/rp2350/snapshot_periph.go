@@ -70,6 +70,7 @@ func (d *dmaBlock) restore(s DMAState) {
 	d.runnable = ^uint16(0)
 	d.pioTXWait = [3][4]uint16{}
 	d.pioRXWait = [3][4]uint16{}
+	d.stepping = 0
 	for i := range d.ch {
 		c := s.Channels[i]
 		d.ch[i] = dmaChannel{

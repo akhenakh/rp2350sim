@@ -658,3 +658,30 @@ func TestDMANullTriggerNeedsEnable(t *testing.T) {
 		t.Fatal("enabled quiet channel did not raise INTR")
 	}
 }
+
+// A DMA copy from XIP flash pays cache-miss latency through advanceEngines;
+// the same channel must not re-enter its transfer before address/count
+// writeback.
+func TestDMAFlashReadWithXIPLatency(t *testing.T) {
+	c := New()
+	c.CPU0.Parked = true
+	c.CPU1.Parked = true
+	c.ConfigureXIP(16)
+	const fb = uint32(0x2000)
+	src := append([]byte("Hello, world! (from DMA)"), 0)
+	for i, b := range src {
+		c.Flash[int(fb)+i] = b
+	}
+	dst := uint32(SRAMBase + 0x100)
+	dmaConfigure(c, 0, FlashBase+fb, dst, uint32(len(src)), 2<<2|dmaCtrlINCRRead|dmaCtrlINCRWrit)
+	c.Write32(dmaBase+0x0C, dmaCtrlEN|2<<2|dmaCtrlINCRRead|dmaCtrlINCRWrit)
+	c.Run(400)
+	if got := c.Read32(dmaBase + 0x0C); got&dmaCtrlBusy != 0 {
+		t.Fatalf("DMA still busy: %#x", got)
+	}
+	for i, want := range src {
+		if got := c.Read8(dst + uint32(i)); got != want {
+			t.Fatalf("dst[%d] = %#x, want %#x", i, got, want)
+		}
+	}
+}
