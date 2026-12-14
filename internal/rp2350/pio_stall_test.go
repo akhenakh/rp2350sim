@@ -510,6 +510,9 @@ func assertFusedSMsEqual(t *testing.T, ref, got *Chip) {
 				i, rp.inputSync1, rp.inputSync2, rp.inputLast,
 				gp.inputSync1, gp.inputSync2, gp.inputLast)
 		}
+		if rp.irq != gp.irq || rp.block.regs[0x30/4] != gp.block.regs[0x30/4] {
+			t.Fatalf("PIO%d IRQ flags diverged: ref=%#x got=%#x", i, rp.irq, gp.irq)
+		}
 	}
 }
 

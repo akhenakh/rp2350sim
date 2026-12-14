@@ -47,12 +47,15 @@ type fusedMatch struct {
 	rgbBlock   int
 	rgbIdx     int
 	rgbOutBase int
+	rgbBottom  uint8
 	rgbWait0DE uint8
 	rgbWait1DE uint8
 	rgbPullPC  uint8
 	rgbWait0PC uint8
 	rgbWait1PC uint8
 	rgbJmpPC   uint8
+	rgbIRQPC   uint8
+	rgbIRQFlag int
 	deGpio     int
 	pclkGpio   int
 
@@ -102,6 +105,9 @@ type fusedState struct {
 	pixelAt     uint64 // scheduled OUT cycle, ^0 = none
 	pullAt      uint64 // scheduled PULL cycle, ^0 = none
 	pulled      bool   // PULL executed for the next pixel (OSR loaded)
+	rowIRQAt    uint64 // scheduled trailing pixel-loop IRQ cycle
+	lastRowIRQ  uint64 // cycle the trailing IRQ executed
+	rowIRQDone  bool   // trailing IRQ emitted for the current row
 
 	cfgGen      uint64
 	pwmNext     uint64 // cached absolute next PWM pulse cycle
@@ -359,15 +365,18 @@ func (m *fusedMatch) matchPixelSM(s *pioSM) bool {
 	if irq>>13 != 6 || int(irq>>5)&7 != 0 || int(irq>>3)&3 != 0 {
 		return false
 	}
+	m.rgbIRQFlag = int(irq & 7)
 	if s.outCountPins() != 16 {
 		return false
 	}
 	m.rgbWait0DE = uint8(bottom + 1)
 	m.rgbWait1DE = uint8(bottom + 2)
 	m.rgbPullPC = uint8(bottom + 3)
+	m.rgbBottom = uint8(bottom)
 	m.rgbWait0PC = uint8(bottom + 4)
 	m.rgbWait1PC = uint8(bottom + 6)
 	m.rgbJmpPC = uint8(bottom + 7)
+	m.rgbIRQPC = uint8(bottom + 8)
 	m.rgbOutBase = int(s.pinctrl & 0x1F)
 	m.deGpio = de0
 	m.pclkGpio = pc0
@@ -729,6 +738,7 @@ func (c *Chip) tryEngageFused() bool {
 		engageCycle: c.Cycles, engageAcc: uint64(hs.acc), divThr: uint64(hs.divThr),
 		raw: raw, cfgGen: c.cfgGen, pixelAt: fusedNever, pullAt: fusedNever,
 		lastFall: fusedNever, lastRise: fusedNever, lastOut: fusedNever,
+		rowIRQAt: fusedNever, lastRowIRQ: fusedNever,
 		bailWhy: -1, pollFirst: pollFirst, usbNextPoll: fusedNever,
 		dmaAt: fusedNever,
 	}
@@ -1073,9 +1083,12 @@ func (f *fusedState) execPulse() {
 	if prev == 0 && cur == 1 {
 		f.lastRise = c.Cycles
 		// The rise after an OUT: the next PULL executes at +4
-		// (wait1 completes +2, jmp +3, pull +4).
+		// (wait1 completes +2, jmp +3, pull +4). After the last pixel the
+		// same wait1/jmp path reaches the trailing IRQ at +4.
 		if f.rowActive && !f.freshRow && f.pixelsLeft > 0 && f.lastOut != fusedNever && f.pullAt == fusedNever {
 			f.pullAt = c.Cycles + 4
+		} else if f.lastOut != fusedNever && f.pixelsLeft == 0 {
+			f.scheduleRowIRQ(c.Cycles)
 		}
 	}
 	f.prevSideV = pu.sideV
@@ -1116,6 +1129,12 @@ func (f *fusedState) tickWaiter(i int) {
 			f.pixelsLeft = int(f.rgb.y) + 1
 			f.rgb.x = f.rgb.y
 			f.deRiseCycle = c.Cycles
+			f.lastOut = fusedNever
+			f.lastRise = fusedNever
+			f.rowIRQAt = fusedNever
+			f.rowIRQDone = false
+			f.lastRowIRQ = fusedNever
+			f.pulled = false
 			// A fall pulse in this same cycle already ran
 			// (execPulse precedes waiter ticks): schedule the
 			// first pixel from it, pull latency included.
@@ -1134,10 +1153,47 @@ func (f *fusedState) tickWaiter(i int) {
 	f.waiterAt[i] = f.waiterWake(s)
 }
 
+// scheduleRowIRQ arms the pixel loop's trailing IRQ instruction for the
+// current row. After the last OUT the machine clocks wait1 PCLK, jmp (not
+// taken, x wraps), then irq at wait1Done+2.
+func (f *fusedState) scheduleRowIRQ(now uint64) {
+	if f.rowIRQDone || f.rowIRQAt != fusedNever {
+		return
+	}
+	if f.pixelsLeft > 0 || f.lastOut == fusedNever {
+		return
+	}
+	if (f.raw>>uint(f.m.pclkGpio))&1 == 0 {
+		return // wait for the rising PCLK edge that releases wait1
+	}
+	wait1Done := f.lastOut + 1
+	if f.lastRise != fusedNever && f.lastRise+2 > wait1Done {
+		wait1Done = f.lastRise + 2
+	}
+	if now > wait1Done {
+		wait1Done = now
+	}
+	f.rowIRQAt = wait1Done + 2
+}
+
+func (f *fusedState) doRowIRQ() {
+	c := f.hs.p.chip
+	f.rowIRQAt = fusedNever
+	f.lastRowIRQ = c.Cycles
+	f.rowIRQDone = true
+	if f.m.rgbIRQFlag < 0 {
+		return
+	}
+	p := f.rgb.p
+	p.setIRQFlags(1<<uint(f.m.rgbIRQFlag), p.irqStamp)
+	p.bumpIRQGen()
+	p.block.regs[0x30/4] = p.irq
+	p.updateIRQ()
+}
+
 // doPull executes the pixel loop's PULL at its real cycle (after the
-// previous pixel's jmp, or deRise+3 for the first pixel): refill,
-// popTx into OSR. Keeping the pull explicit keeps osr/outCount exact
-// at every sync point.
+// previous pixel's jmp, or deRise+3 for the first pixel): popTx into OSR.
+// Keeping the pull explicit keeps osr/outCount exact at every sync point.
 func (f *fusedState) doPull() {
 	s := f.rgb
 	f.pullAt = fusedNever
@@ -1181,6 +1237,9 @@ func (f *fusedState) doPixel() {
 	f.pixelsLeft--
 	f.freshRow = false
 	f.pulled = false
+	if f.pixelsLeft == 0 && f.rowActive {
+		f.scheduleRowIRQ(c.Cycles)
+	}
 	c.fusedPixels++
 }
 
@@ -1257,21 +1316,60 @@ func (f *fusedState) syncRGB(now uint64) {
 	s := f.rgb
 	m := f.m
 	deHi := f.raw>>uint(m.deGpio)&1 == 1
+	notStalled := func(pc uint8) {
+		s.pc = pc
+		s.stalled = false
+		s.stallKind = pioStallNone
+		s.delay = 0
+	}
 	switch {
+	case f.pixelsLeft == 0 && f.lastOut != fusedNever:
+		// After the last OUT: wait1PCLK, jmp (x=0 falls through and
+		// wraps to -1), trailing IRQ, then mov x,y and the DE waits.
+		if f.rowIRQAt == fusedNever && !f.rowIRQDone {
+			s.x = 0
+			f.setRGBStall(m.rgbWait1PC)
+			break
+		}
+		if !f.rowIRQDone {
+			wait1Done := f.rowIRQAt - 2
+			switch {
+			case now < wait1Done:
+				s.x = 0
+				f.setRGBStall(m.rgbWait1PC)
+			case now == wait1Done:
+				s.x = 0
+				notStalled(m.rgbJmpPC)
+			case now == wait1Done+1:
+				s.x = 0xFFFFFFFF
+				notStalled(m.rgbIRQPC)
+			default:
+				s.x = 0xFFFFFFFF
+				notStalled(m.rgbBottom)
+			}
+			break
+		}
+		// IRQ has executed; mov and the DE wait follow.
+		s.x = s.y
+		switch {
+		case f.lastRowIRQ != fusedNever && now == f.lastRowIRQ:
+			s.x = 0xFFFFFFFF
+			notStalled(m.rgbBottom)
+		case f.lastRowIRQ != fusedNever && now == f.lastRowIRQ+1:
+			notStalled(m.rgbWait0DE)
+		case deHi:
+			f.setRGBStall(m.rgbWait0DE)
+		case f.lastRowIRQ != fusedNever && now == f.lastRowIRQ+2:
+			notStalled(m.rgbWait1DE)
+		default:
+			f.setRGBStall(m.rgbWait1DE)
+		}
 	case !f.rowActive:
 		s.x = s.y
 		if deHi {
 			f.setRGBStall(m.rgbWait0DE)
 		} else {
 			f.setRGBStall(m.rgbWait1DE)
-		}
-	case f.pixelsLeft == 0:
-		if now < f.lastRise+2 {
-			f.setRGBStall(m.rgbWait1PC)
-			s.x = 0
-		} else {
-			s.x = s.y
-			f.setRGBStall(m.rgbWait0DE)
 		}
 	default:
 		// Mid-row. Phases after an OUT at lastOut (PCLK fall F,
@@ -1285,12 +1383,6 @@ func (f *fusedState) syncRGB(now uint64) {
 		// in wait1/jmp phases x == pixelsLeft. An empty TX FIFO
 		// with no pull yet means the real SM is stalled at PULL.
 		pullStalled := s.txN == 0 && !f.pulled
-		notStalled := func(pc uint8) {
-			s.pc = pc
-			s.stalled = false
-			s.stallKind = pioStallNone
-			s.delay = 0
-		}
 		switch {
 		case f.lastOut == fusedNever:
 			s.x = s.y
@@ -1359,7 +1451,7 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 			break
 		}
 		next := f.nextPulse
-		next = min(next, f.pixelAt, f.pullAt, c.nextMicros, c.nextEventCycle())
+		next = min(next, f.pixelAt, f.pullAt, f.rowIRQAt, c.nextMicros, c.nextEventCycle())
 		next = min(next, f.dmaAt)
 		if f.usbTracked {
 			next = min(next, f.usbNextPoll)
@@ -1461,6 +1553,10 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 		}
 		if f.pixelAt == c.Cycles {
 			f.doPixel()
+			progress = true
+		}
+		if f.rowIRQAt == c.Cycles {
+			f.doRowIRQ()
 			progress = true
 		}
 		if c.Cycles >= c.deadlineNext {
