@@ -287,6 +287,18 @@ func lcd4Like(t *testing.T) (c *Chip, events *[][3]uint64) {
 // (-1 = unlimited) for TX-empty fault injection.
 func lcd4LikeN(t *testing.T, feedLimit int) (c *Chip, events *[][3]uint64) {
 	t.Helper()
+	return lcd4WithFeed(t, false, false, feedLimit)
+}
+
+// lcd4DMALike feeds the pixel SM from a real SRAM-backed DMA channel instead
+// of a host hook, the streaming shape used by the lcd4 firmware.
+func lcd4DMALike(t *testing.T, sramSource bool) (c *Chip, events *[][3]uint64) {
+	t.Helper()
+	return lcd4WithFeed(t, true, sramSource, -1)
+}
+
+func lcd4WithFeed(t *testing.T, useDMA, sramSource bool, feedLimit int) (c *Chip, events *[][3]uint64) {
+	t.Helper()
 	c = New()
 	c.CPU0.Sleeping = true
 	c.CPU1.Parked = true
@@ -368,13 +380,42 @@ func lcd4LikeN(t *testing.T, feedLimit int) (c *Chip, events *[][3]uint64) {
 	c.pio[2].sm[0].pushTx(479)
 	rgb := &c.pio[2].sm[1]
 	rgb.pushTx(479)
-	next := uint32(0)
-	c.AddPeriodicHook(1, func() {
-		for rgb.txN < rgb.txCap() && (feedLimit < 0 || int(next) < feedLimit) {
-			rgb.pushTx(next)
-			next++
+	if useDMA {
+		// Keep Run on the per-cycle/fused path so listener timestamps match
+		// the reference Step loop (a bare DMA-busy chip may use advanceBurst,
+		// which freezes chip.Cycles during its cycles).
+		c.AddPeriodicHook(1, func() {})
+		const dmaWords = 8000
+		base := uint32(FlashBase + 0x1000)
+		if sramSource {
+			base = SRAMBase + 0x1000
 		}
-	})
+		for i := range dmaWords {
+			v := uint16(i)
+			if base >= SRAMBase {
+				off := int(base-SRAMBase) + i*2
+				c.SRAM[off] = byte(v)
+				c.SRAM[off+1] = byte(v >> 8)
+			} else {
+				off := int(base-FlashBase) + i*2
+				c.Flash[off] = byte(v)
+				c.Flash[off+1] = byte(v >> 8)
+			}
+		}
+		const dmaBase = 0x50000000
+		c.Write32(dmaBase+0x00, base)
+		c.Write32(dmaBase+0x04, uint32(pioBase2)+0x10+1*4)
+		c.Write32(dmaBase+0x08, dmaWords)
+		c.Write32(dmaBase+0x0C, dmaCtrlEN|17<<17|1<<2|dmaCtrlINCRRead)
+	} else {
+		next := uint32(0)
+		c.AddPeriodicHook(1, func() {
+			for rgb.txN < rgb.txCap() && (feedLimit < 0 || int(next) < feedLimit) {
+				rgb.pushTx(next)
+				next++
+			}
+		})
+	}
 	c.Write32(pioBase1, 0b11)
 	c.Write32(pioBase2, 0b11)
 	return c, &ev
@@ -885,4 +926,47 @@ func TestFusedPollHostUART(t *testing.T) {
 	if !got.FusedActive() {
 		t.Fatal("fused unexpectedly disengaged")
 	}
+}
+
+// A real SRAM-backed DMA stream feeding the pixel FIFO must match the
+// interpreter's pin events, SM state, and DMA address/count timing cycle for
+// cycle.
+func TestFusedScanlineDMAEquivalence(t *testing.T) {
+	got, evGot := lcd4DMALike(t, true)
+	ref, evRef := lcd4DMALike(t, true)
+	got.Run(300000)
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	if _, _, pixels, eng, _ := got.FusedStats(); eng == 0 || pixels == 0 {
+		t.Fatalf("fusion did not engage over DMA feed: eng=%d pixels=%d", eng, pixels)
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
+	for ch := range ref.dma.ch {
+		a, b := ref.dma.ch[ch], got.dma.ch[ch]
+		if a.active != b.active || a.read != b.read || a.write != b.write || a.count != b.count {
+			t.Fatalf("DMA channel %d diverged: ref active=%v read=%#x write=%#x count=%d | got active=%v read=%#x write=%#x count=%d",
+				ch, a.active, a.read, a.write, a.count, b.active, b.read, b.write, b.count)
+		}
+	}
+	if ref.dma.intr != got.dma.intr {
+		t.Fatalf("DMA INTR diverged: ref=%#x got=%#x", ref.dma.intr, got.dma.intr)
+	}
+}
+
+// A DMA read whose source is XIP flash must hand the cycle back to the
+// interpreter instead of charging bus latency through fused state.
+func TestFusedRejectsExternalDMASource(t *testing.T) {
+	got, evGot := lcd4DMALike(t, false)
+	ref, evRef := lcd4DMALike(t, false)
+	got.Run(30000)
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	if _, _, _, eng, _ := got.FusedStats(); eng != 0 {
+		t.Fatalf("fused engaged with XIP-backed DMA source: engagements=%d", eng)
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
 }

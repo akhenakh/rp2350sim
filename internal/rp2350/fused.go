@@ -115,6 +115,8 @@ type fusedState struct {
 	usbTracked  bool   // USB was active/running at engagement
 	usbTick0    int    // usb.pollTick at engagement
 	usbNextPoll uint64 // next cycle usb.pollEndpoints is due
+
+	dmaAt uint64 // next cycle the bound DMA channel should be ticked
 }
 
 const fusedNever = ^uint64(0)
@@ -644,7 +646,8 @@ func (c *Chip) tryEngageFused() bool {
 		(c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0)) ||
 		(c.hstx != nil && c.hstx.active()) ||
 		(c.sha != nil && c.sha.pending) ||
-		(c.usb != nil && !c.usb.idleForSkip()) {
+		(c.usb != nil && !c.usb.idleForSkip()) ||
+		(c.dma != nil && c.dma.abort != 0) {
 		c.fusedBlockWhy[0]++
 		return false
 	}
@@ -658,6 +661,13 @@ func (c *Chip) tryEngageFused() bool {
 	if m == nil {
 		c.fusedBlockWhy[1]++
 		return false
+	}
+	if m.dmaCh >= 0 && c.dma != nil {
+		ch := &c.dma.ch[m.dmaCh]
+		if ch.active && !fusedDMAReadFast(ch.read, dmaTransferSize(ch.ctrl)) {
+			c.fusedBlockWhy[0]++
+			return false
+		}
 	}
 	hs := &c.pio[m.hsBlock].sm[m.hsIdx]
 	rgb := &c.pio[m.rgbBlock].sm[m.rgbIdx]
@@ -720,6 +730,7 @@ func (c *Chip) tryEngageFused() bool {
 		raw: raw, cfgGen: c.cfgGen, pixelAt: fusedNever, pullAt: fusedNever,
 		lastFall: fusedNever, lastRise: fusedNever, lastOut: fusedNever,
 		bailWhy: -1, pollFirst: pollFirst, usbNextPoll: fusedNever,
+		dmaAt: fusedNever,
 	}
 	if c.usb != nil && c.usb.attached && c.usb.enabled() && c.usb.state == usbHostRunning {
 		f.usbTracked = true
@@ -727,6 +738,7 @@ func (c *Chip) tryEngageFused() bool {
 		ticksToPoll := 64 - f.usbTick0
 		f.usbNextPoll = pollFirst + uint64(ticksToPoll-1)*8
 	}
+	f.scheduleDMA(f.engageCycle)
 	f.nextPulse = f.pulseCycleAt(0)
 	// Current side-set value from the raw levels.
 	for b := range hs.sideCount {
@@ -950,23 +962,83 @@ func (f *fusedState) bailCheck() int {
 		return bailGate
 	case c.usb != nil && !c.usb.idleForSkip():
 		return bailGate
+	case c.dma != nil && (c.dma.abort != 0 || !f.dmaShapeOK()):
+		return bailDMA
 	}
 	return -1
 }
 
-// refillDMA batches the bound channel's transfers into free TX space.
-func (f *fusedState) refillDMA() {
-	if f.m.dmaCh < 0 {
-		return
+// dmaShapeOK verifies that no DMA channel outside the matched template has
+// become active (for example a chain target started by a completion).
+func (f *fusedState) dmaShapeOK() bool {
+	d := f.hs.p.chip.dma
+	if d == nil {
+		return true
 	}
+	if f.m.dmaCh < 0 {
+		return d.active == 0
+	}
+	return d.active&^uint16(1<<uint(f.m.dmaCh)) == 0
+}
+
+func dmaTransferSize(ctrl uint32) int {
+	// size bits: 0=8-bit, 1=16-bit, 2/3=32-bit
+	switch (ctrl >> 2) & 3 {
+	case 0:
+		return 1
+	case 1:
+		return 2
+	default:
+		return 4
+	}
+}
+
+// fusedDMAReadFast reports whether a DMA source read is direct SRAM/ROM and
+// will not charge bus latency through advanceEngines (which ticks PIO inside
+// fused execution).
+func fusedDMAReadFast(addr uint32, size int) bool {
+	end := addr + uint32(size)
+	if end < addr {
+		return false
+	}
+	if addr < ROMSize && end <= ROMSize {
+		return true
+	}
+	return addr >= SRAMBase && end <= SRAMBase+SRAMSize
+}
+
+// dmaTransferDue reports whether the bound channel would issue a transfer on
+// the current dma tick, and whether that read is safe inside fused execution.
+func (f *fusedState) dmaExternalTransfer() bool {
 	c := f.hs.p.chip
 	d := c.dma
+	if d == nil || f.m.dmaCh < 0 {
+		return false
+	}
 	ch := &d.ch[f.m.dmaCh]
-	for range 16 {
-		if !ch.active || ch.count == 0 || f.rgb.txFull() || !d.dreq(f.m.dmaCh) {
-			return
-		}
-		d.step(f.m.dmaCh, ch)
+	bit := uint16(1) << uint(f.m.dmaCh)
+	if d.active&bit == 0 || d.enabled&bit == 0 || d.runnable&bit == 0 || d.stepping&bit != 0 {
+		return false
+	}
+	if !d.dreq(f.m.dmaCh) {
+		return false
+	}
+	return !fusedDMAReadFast(ch.read, dmaTransferSize(ch.ctrl))
+}
+
+// scheduleDMA arms the next DMA tick cycle when the bound channel can run.
+func (f *fusedState) scheduleDMA(now uint64) {
+	c := f.hs.p.chip
+	d := c.dma
+	if d == nil || f.m.dmaCh < 0 {
+		return
+	}
+	if d.active&d.enabled&d.runnable&^d.stepping == 0 {
+		return
+	}
+	at := now + 1
+	if f.dmaAt == fusedNever || at < f.dmaAt {
+		f.dmaAt = at
 	}
 }
 
@@ -1072,8 +1144,8 @@ func (f *fusedState) doPull() {
 	if f.pulled {
 		return
 	}
-	f.refillDMA()
 	w, ok := s.popTx()
+	f.scheduleDMA(f.hs.p.chip.Cycles)
 	if !ok {
 		f.txEmpty = true
 		return
@@ -1092,8 +1164,8 @@ func (f *fusedState) doPixel() {
 	s := f.rgb
 	f.pixelAt = fusedNever
 	if !f.pulled {
-		f.refillDMA()
 		w, ok := s.popTx()
+		f.scheduleDMA(c.Cycles)
 		if !ok {
 			f.txEmpty = true
 			return
@@ -1105,7 +1177,6 @@ func (f *fusedState) doPixel() {
 	v := s.shiftOutValue(16, s.outShiftRight())
 	s.writePinRange(f.m.rgbOutBase, 16, v, false)
 	f.updateRawAfterWrite(f.m.dataMask)
-	f.refillDMA()
 	f.lastOut = c.Cycles
 	f.pixelsLeft--
 	f.freshRow = false
@@ -1289,8 +1360,19 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 		}
 		next := f.nextPulse
 		next = min(next, f.pixelAt, f.pullAt, c.nextMicros, c.nextEventCycle())
+		next = min(next, f.dmaAt)
 		if f.usbTracked {
 			next = min(next, f.usbNextPoll)
+		}
+		if f.dmaAt != fusedNever && f.dmaAt == next && f.dmaAt > c.Cycles && f.dmaExternalTransfer() {
+			// The transfer would charge external-memory latency, whose
+			// advanceEngines ticks would re-enter the interpreter's PIO
+			// path. Leave this event to the per-cycle interpreter.
+			if f.bailWhy < 0 {
+				f.bailWhy = bailDMA
+			}
+			disengage = true
+			break
 		}
 		for _, w := range f.waiterAt {
 			next = min(next, w)
@@ -1352,6 +1434,14 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 		}
 		if f.usbTracked && f.usbNextPoll == c.Cycles {
 			f.pollUSBEndpoints()
+			progress = true
+		}
+		if f.dmaAt == c.Cycles {
+			f.dmaAt = fusedNever
+			if c.dma != nil {
+				c.dma.tick()
+				f.scheduleDMA(c.Cycles)
+			}
 			progress = true
 		}
 		if f.nextPulse == c.Cycles {
