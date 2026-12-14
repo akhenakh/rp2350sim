@@ -321,6 +321,7 @@ contains "virtual Wi-Fi netdev" "wifi echo: hello wifi" "$out"
 contains "virtual Wi-Fi network" "ip=10.0.0.5" "$out"
 
 # --- UART over TCP ----------------------------------------------------------
+rm -f "$BUILD/serial.log"
 "$EMU" -fw "$BUILD/serialbridge.elf" -seconds 4 -serial-tcp 1:127.0.0.1:0 \
 	>"$BUILD/serial.log" 2>&1 &
 serialpid=$!
