@@ -278,6 +278,14 @@ func (m *fusedMatch) matchPixelSM(s *pioSM) bool {
 		return false
 	}
 	at := func(i int) uint16 { return s.p.mem[bottom+i] }
+	// The fused pixel schedule hard-codes each instruction's cycle latency;
+	// a nonzero delay field would shift the whole loop relative to the
+	// interpreter.
+	for i := range 9 {
+		if s.instructionDelay(at(i)) != 0 {
+			return false
+		}
+	}
 	mov := at(0)
 	if mov>>13 != 5 || int(mov>>5)&7 != 1 || int(mov>>3)&3 != 0 || int(mov&7) != 2 {
 		return false
@@ -292,7 +300,8 @@ func (m *fusedMatch) matchPixelSM(s *pioSM) bool {
 		if idx >= s.inCountPins() {
 			return 0, false
 		}
-		return int((s.pinctrl>>15)&0x1F) + idx, true
+		// PIN waits wrap modulo 32 through the block's GPIO window.
+		return s.p.pinAt(int((s.pinctrl>>15)&0x1F) + idx), true
 	}
 	de0, ok1 := waitPin(1, false)
 	de1, ok2 := waitPin(2, true)
@@ -330,8 +339,8 @@ func (m *fusedMatch) matchPixelSM(s *pioSM) bool {
 	m.rgbWait1PC = uint8(bottom + 6)
 	m.rgbJmpPC = uint8(bottom + 7)
 	m.rgbOutBase = int(s.pinctrl & 0x1F)
-	m.deGpio = s.p.gpioBaseVal + de0
-	m.pclkGpio = s.p.gpioBaseVal + pc0
+	m.deGpio = de0
+	m.pclkGpio = pc0
 	return true
 }
 
@@ -397,10 +406,15 @@ func (c *Chip) detectFusedMatch() *fusedMatch {
 		return nil
 	}
 	// The rgb PCLK wait pin must be one of the hsync side pins; that
-	// pin's side bit is the PCLK bit.
-	hsGpioBase := hs.p.gpioBaseVal
-	m.pclkBit = m.pclkGpio - (hsGpioBase + hs.sideBase)
-	if m.pclkBit < 0 || m.pclkBit >= hs.sideCount {
+	// pin's side bit is the PCLK bit. PIO pin mappings wrap modulo 32.
+	m.pclkBit = -1
+	for b := range hs.sideCount {
+		if hs.p.pinAt(hs.sideBase+b) == m.pclkGpio {
+			m.pclkBit = b
+			break
+		}
+	}
+	if m.pclkBit < 0 {
 		return nil
 	}
 	// Every other enabled SM must be a waiter; find the DE driver.
@@ -430,6 +444,21 @@ func (c *Chip) detectFusedMatch() *fusedMatch {
 	}
 	if m.deWaiter == nil || len(m.waiters) == 0 {
 		return nil
+	}
+	// Fused events are processed in a fixed order: hsync pulse, companion
+	// waiters, then the pixel SM. The interpreter ticks PIO blocks and state
+	// machines in ascending (block, SM) order, so only a template whose SMs
+	// sit in the same order can share pins or IRQ flags cycle-exactly.
+	hsOrd := hs.p.id*4 + hs.idx
+	rgbOrd := rgb.p.id*4 + rgb.idx
+	if rgbOrd <= hsOrd {
+		return nil
+	}
+	for _, w := range m.waiters {
+		wo := w.p.id*4 + w.idx
+		if wo <= hsOrd || wo >= rgbOrd {
+			return nil
+		}
 	}
 	// No forced instructions anywhere.
 	for _, p := range c.pio {
@@ -464,28 +493,37 @@ func (c *Chip) detectFusedMatch() *fusedMatch {
 			}
 		}
 	}
-	// Pin masks and pad conditions.
+	// Pin masks and pad conditions. Every range maps modulo 32 through
+	// the block's GPIO window, and writers must be disjoint so fused's
+	// fixed SM order cannot change the hardware's highest-SM priority.
 	pins := c.Pins
-	hsBase := hsGpioBase + hs.sideBase
 	for b := range hs.sideCount {
-		bit := uint64(1) << uint(hsBase+b)
+		bit := uint64(1) << uint(hs.p.pinAt(hs.sideBase+b))
 		m.hsPinsMask |= bit
 		m.waitedMask |= bit
 		m.fusedMask |= bit
 	}
-	rgbBase := rgb.p.gpioBaseVal + m.rgbOutBase
+	dataWriter := uint64(0)
 	for b := range 16 {
-		bit := uint64(1) << uint(rgbBase+b)
+		bit := uint64(1) << uint(rgb.p.pinAt(m.rgbOutBase+b))
 		m.dataMask |= bit
+		dataWriter |= bit
 		m.fusedMask |= bit
 	}
+	if dataWriter&m.hsPinsMask != 0 {
+		return nil
+	}
 	for _, w := range m.waiters {
-		base := w.p.gpioBaseVal + w.sideBase
+		wm := uint64(0)
 		for b := range w.sideCount {
-			bit := uint64(1) << uint(base+b)
-			m.fusedMask |= bit
+			bit := uint64(1) << uint(w.p.pinAt(w.sideBase+b))
+			wm |= bit
 			m.waitedMask |= bit
 		}
+		if wm&(m.fusedMask|dataWriter) != 0 {
+			return nil
+		}
+		m.fusedMask |= wm
 	}
 	m.waitedMask |= 1 << uint(m.deGpio)
 	if pins.padISO&m.fusedMask != 0 || pins.padOD&m.fusedMask != 0 ||
@@ -638,9 +676,8 @@ func (c *Chip) tryEngageFused() bool {
 	}
 	f.nextPulse = f.pulseCycleAt(0)
 	// Current side-set value from the raw levels.
-	hsBase := hs.p.gpioBaseVal + hs.sideBase
 	for b := range hs.sideCount {
-		if raw&(1<<uint(hsBase+b)) != 0 {
+		if raw&(1<<uint(hs.p.pinAt(hs.sideBase+b))) != 0 {
 			f.prevSideV |= 1 << uint(b)
 		}
 	}
@@ -662,9 +699,10 @@ func (m *fusedMatch) pinWakeable(pin int) bool {
 		return true
 	}
 	for _, w := range m.waiters {
-		base := w.p.gpioBaseVal + w.sideBase
-		if pin >= base && pin < base+w.sideCount {
-			return true
+		for b := range w.sideCount {
+			if w.p.pinAt(w.sideBase+b) == pin {
+				return true
+			}
 		}
 	}
 	return false
@@ -673,9 +711,10 @@ func (m *fusedMatch) pinWakeable(pin int) bool {
 // pinOwnerWaiter returns the waiter index driving pin via side-set.
 func (m *fusedMatch) pinOwnerWaiter(pin int) (int, bool) {
 	for i, w := range m.waiters {
-		base := w.p.gpioBaseVal + w.sideBase
-		if pin >= base && pin < base+w.sideCount {
-			return i, true
+		for b := range w.sideCount {
+			if w.p.pinAt(w.sideBase+b) == pin {
+				return i, true
+			}
 		}
 	}
 	return 0, false
@@ -683,12 +722,12 @@ func (m *fusedMatch) pinOwnerWaiter(pin int) (int, bool) {
 
 // pinToSideBit maps an absolute GPIO to its hsync side-set bit.
 func (f *fusedState) pinToSideBit(pin int) (int, bool) {
-	base := f.hs.p.gpioBaseVal + f.hs.sideBase
-	bit := pin - base
-	if bit < 0 || bit >= f.hs.sideCount {
-		return 0, false
+	for b := range f.hs.sideCount {
+		if f.hs.p.pinAt(f.hs.sideBase+b) == pin {
+			return b, true
+		}
 	}
-	return bit, true
+	return 0, false
 }
 
 // waiterWake computes the next cycle a waiter SM must be ticked: the
@@ -762,6 +801,9 @@ func (f *fusedState) waiterWake(s *pioSM) uint64 {
 			continue
 		}
 		idx := (f.schedIdx + k) % len(f.sched.pulses)
+		if idx < 0 {
+			idx += len(f.sched.pulses)
+		}
 		if lvl := (f.sched.pulses[idx].sideV>>uint(bit))&1 == 1; lvl == s.waitPol {
 			if wake := f.pulseCycleAt(uint64(int64(f.pulseN)+int64(k))) + 2; wake > c.Cycles {
 				return wake

@@ -754,3 +754,57 @@ func TestAdvancePIOIdleStalledPull(t *testing.T) {
 		t.Fatalf("osr = %#x, want %#x", s.osr, 0x1234)
 	}
 }
+
+// A companion waiter that stays pin-stalled across an hsync wrap must not
+// index the pulse schedule with a negative modulo.
+func TestFusedWaiterWakeAtWrap(t *testing.T) {
+	c := New()
+	c.Cycles = 100
+	hs := &c.pio[0].sm[0]
+	hs.p = c.pio[0]
+	hs.sideBase = 0
+	hs.sideCount = 1
+	w := &c.pio[1].sm[0]
+	w.p = c.pio[1]
+	w.stalled = true
+	w.stallKind = pioStallWait
+	w.stallFastValid = true
+	w.waitInRange = true
+	w.waitPol = true
+	w.waitPin = 0
+	f := &fusedState{
+		hs: hs,
+		m:  &fusedMatch{},
+		sched: &hsyncSched{pulses: []fusedPulse{
+			{sideV: 0}, {sideV: 1}, {sideV: 0},
+		}},
+		schedIdx:    0,
+		pulseN:      3,
+		engageCycle: 100,
+		engageAcc:   0,
+		divThr:      256,
+	}
+	// The next matching pin level is pulse 1 of the next line.
+	if got := f.waiterWake(w); got != 107 {
+		t.Fatalf("waiter wake = %d, want 107", got)
+	}
+}
+
+// A pixel loop carrying instruction delay cycles cannot use the fixed-latency
+// fused schedule; fusion must decline the template and match the interpreter.
+func TestFusedRejectsPixelDelay(t *testing.T) {
+	got, evGot := lcd4Like(t)
+	// OUT PINS, 16 with delay 2.
+	got.pio[2].mem[24] |= 2 << 8
+	got.Run(50000)
+	if lines, _, pixels, eng, _ := got.FusedStats(); eng != 0 || lines != 0 || pixels != 0 {
+		t.Fatalf("fused engaged on delayed pixel loop: lines=%d pixels=%d eng=%d", lines, pixels, eng)
+	}
+	ref, evRef := lcd4Like(t)
+	ref.pio[2].mem[24] |= 2 << 8
+	for ref.Cycles < got.Cycles {
+		ref.Step()
+	}
+	assertFusedEventsEqual(t, evRef, evGot)
+	assertFusedSMsEqual(t, ref, got)
+}
