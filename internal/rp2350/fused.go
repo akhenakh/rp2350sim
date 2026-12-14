@@ -106,9 +106,15 @@ type fusedState struct {
 	cfgGen      uint64
 	pwmNext     uint64 // cached absolute next PWM pulse cycle
 	bail        bool   // finish the line, then disengage
-	bailWhy     int    // reason for bail (see bail* consts)
+	bailWhy     int    // reason for bail (see bail* consts), -1 unset
 	txEmpty     bool   // a pixel pull found the TX FIFO empty
 	justWrapped bool
+
+	// Host-facing polling on the interpreter's 8-cycle usbPoll grid.
+	pollFirst   uint64 // cycle of the first poll slot after engagement
+	usbTracked  bool   // USB was active/running at engagement
+	usbTick0    int    // usb.pollTick at engagement
+	usbNextPoll uint64 // next cycle usb.pollEndpoints is due
 }
 
 const fusedNever = ^uint64(0)
@@ -119,8 +125,10 @@ const (
 	bailCPUWake
 	bailTXEmpty
 	bailWake // unsupported waiter wake (foreign pin, delay, stall kind)
+	bailReset
 	bailSync // raw-level log unavailable at a waiter tick
 	bailGate // ADC/SHA/USB/HSTX/paused gate
+	bailDMA
 	bailStep // disengaged via Step/StepDebug/snapshot (host action)
 	bailN
 )
@@ -135,24 +143,44 @@ func (c *Chip) noteCfgWrite(addr uint32) {
 	}
 }
 
+// fusedBlockOffset maps a 4 KB register block and its +0x1000/+0x2000/
+// +0x3000 atomic aliases back to the primary register offset.
+func fusedBlockOffset(addr, base uint32) (uint32, bool) {
+	if addr < base || addr >= base+0x4000 {
+		return 0, false
+	}
+	return (addr - base) & 0xFFF, true
+}
+
 func isFusedCfgAddr(addr uint32) bool {
-	switch {
-	case addr >= 0x50000000 && addr < 0x50001000: // DMA
+	if _, ok := fusedBlockOffset(addr, 0x50000000); ok { // DMA
 		return true
-	case addr >= pwmBase && addr < pwmBase+0x1000: // PWM
+	}
+	if _, ok := fusedBlockOffset(addr, pwmBase); ok { // PWM
 		return true
-	case addr >= 0x40028000 && addr < 0x40029000: // IO_BANK0
+	}
+	if _, ok := fusedBlockOffset(addr, 0x40028000); ok { // IO_BANK0
 		return true
-	case addr >= padsBase && addr < padsBase+0x1000: // PADS_BANK0
+	}
+	if _, ok := fusedBlockOffset(addr, padsBase); ok { // PADS_BANK0
 		return true
-	case addr >= SIOBase && addr < SIOBase+0x8000: // SIO
+	}
+	if _, ok := fusedBlockOffset(addr, 0x400B0000); ok { // TIMER0
 		return true
-	case addr >= pioBase0 && addr < pioBase2+0x1000: // PIO0/1/2 (0x100000 apart)
-		off := addr & 0xFFFFF
-		if off >= 0x10 && off < 0x30 {
-			return false // TXF/RXF
+	}
+	if _, ok := fusedBlockOffset(addr, 0x400B8000); ok { // TIMER1
+		return true
+	}
+	if addr >= SIOBase && addr < SIOBase+0x8000 { // SIO
+		return true
+	}
+	for _, base := range pioBases {
+		if off, ok := fusedBlockOffset(addr, uint32(base)); ok {
+			if off >= 0x10 && off < 0x30 {
+				return false // TXF/RXF, including atomic alias flushes
+			}
+			return true
 		}
-		return true
 	}
 	return false
 }
@@ -171,10 +199,10 @@ func (c *Chip) FusedActive() bool { return c.fused != nil }
 func (c *Chip) disengageFused() {
 	if c.fused != nil {
 		why := c.fused.bailWhy
-		if why == 0 && c.fused.txEmpty {
+		if why < 0 && c.fused.txEmpty {
 			why = bailTXEmpty
 		}
-		if why == 0 {
+		if why < 0 {
 			why = bailStep
 		}
 		c.fusedBailWhy[why]++
@@ -563,6 +591,9 @@ func (f *fusedState) fusedCanContinue() (bool, int) {
 	if c.cfgGen != f.cfgGen {
 		return false, bailCfg
 	}
+	if c.pendingReset {
+		return false, bailReset
+	}
 	if c.Paused {
 		return false, bailGate
 	}
@@ -597,6 +628,16 @@ func (c *Chip) tryEngageFused() bool {
 	}
 	if c.Debug != nil && c.Debug.Stopped {
 		return false
+	}
+	if c.pendingReset {
+		c.fusedBlockWhy[0]++
+		return false
+	}
+	for _, t := range c.tmr {
+		if t.source&1 != 0 {
+			c.fusedBlockWhy[0]++
+			return false
+		}
 	}
 	if !coreIdle(c.CPU0) || !coreIdle(c.CPU1) ||
 		c.ppb[0].hasPending() || c.ppb[1].hasPending() ||
@@ -668,11 +709,23 @@ func (c *Chip) tryEngageFused() bool {
 		// reconstruction needs a seed entry regardless.
 		c.logRawLevels(c.Cycles, raw)
 	}
+	usbPoll := c.usbPoll
+	if usbPoll < 0 || usbPoll >= 8 {
+		usbPoll = 0
+	}
+	pollFirst := c.Cycles + uint64(8-usbPoll)
 	f := &fusedState{
 		m: m, hs: hs, rgb: rgb, sched: m.sched, schedIdx: startIdx,
 		engageCycle: c.Cycles, engageAcc: uint64(hs.acc), divThr: uint64(hs.divThr),
 		raw: raw, cfgGen: c.cfgGen, pixelAt: fusedNever, pullAt: fusedNever,
 		lastFall: fusedNever, lastRise: fusedNever, lastOut: fusedNever,
+		bailWhy: -1, pollFirst: pollFirst, usbNextPoll: fusedNever,
+	}
+	if c.usb != nil && c.usb.attached && c.usb.enabled() && c.usb.state == usbHostRunning {
+		f.usbTracked = true
+		f.usbTick0 = c.usb.pollTick & 63
+		ticksToPoll := 64 - f.usbTick0
+		f.usbNextPoll = pollFirst + uint64(ticksToPoll-1)*8
 	}
 	f.nextPulse = f.pulseCycleAt(0)
 	// Current side-set value from the raw levels.
@@ -833,6 +886,72 @@ func (f *fusedState) refreshRaw() {
 	// hook-side recompute cannot miss a transition.
 	f.raw = c.pioInputLevelsAt(c.Cycles)
 	f.prevDE = uint32((f.raw >> uint(f.m.deGpio)) & 1)
+}
+
+// pollCallsThrough counts the interpreter's 8-cycle usbPoll tick calls
+// completed at or before now since engagement.
+func (f *fusedState) pollCallsThrough(now uint64) uint64 {
+	if now < f.pollFirst {
+		return 0
+	}
+	return (now-f.pollFirst)/8 + 1
+}
+
+// pollHost services the host input paths that tickPeripherals reaches on its
+// 8-cycle usbPoll grid. Fused jumps over most of those cycles; UART bytes are
+// queued from host goroutines and USB endpoint polling must keep draining
+// firmware IN packets.
+func (f *fusedState) pollHost() {
+	c := f.hs.p.chip
+	for _, u := range c.uart {
+		if u != nil && u.irqPending.Load() {
+			u.tick()
+		}
+	}
+	if c.usb != nil {
+		c.usb.syncIRQ(c)
+	}
+}
+
+// pollUSBPollEndpoints runs the endpoint poll due at this cycle and schedules
+// the next one 64 usbPoll slots later.
+func (f *fusedState) pollUSBEndpoints() {
+	c := f.hs.p.chip
+	u := c.usb
+	u.pollTick = 0
+	u.syncIRQ(c)
+	u.pollEndpoints(c)
+	u.syncIRQ(c)
+	f.usbNextPoll = c.Cycles + 512
+}
+
+// bailCheck reports an immediate bail reason, or -1 when fused execution can
+// continue. Checked before every event jump and again at line boundaries so a
+// CPU wake, reset, config change or peripheral gate is honoured on the cycle
+// it occurs instead of at the next hsync wrap.
+func (f *fusedState) bailCheck() int {
+	c := f.hs.p.chip
+	switch {
+	case c.cfgGen != f.cfgGen:
+		return bailCfg
+	case c.pendingReset:
+		return bailReset
+	case c.Paused:
+		return bailGate
+	case !coreIdle(c.CPU0) || !coreIdle(c.CPU1):
+		return bailCPUWake
+	case c.ppb[0].hasPending() || c.ppb[1].hasPending():
+		return bailCPUWake
+	case c.adc != nil && (c.adc.inProgress || c.adc.block.regs[0]&adcCSStartMany != 0):
+		return bailGate
+	case c.hstx != nil && c.hstx.active():
+		return bailGate
+	case c.sha != nil && c.sha.pending:
+		return bailGate
+	case c.usb != nil && !c.usb.idleForSkip():
+		return bailGate
+	}
+	return -1
 }
 
 // refillDMA batches the bound channel's transfers into free TX space.
@@ -1037,6 +1156,30 @@ func (f *fusedState) syncFields() {
 	}
 	hs.unpark()
 	f.syncRGB(c.Cycles)
+	// Companion blocks have not been shifted every cycle; rebuild every
+	// block's two-stage synchronizer to the state the interpreter would hold
+	// at this cycle before returning to it (or taking a snapshot).
+	if c.rawLogValid && !c.rawLogBroken {
+		for _, p := range c.pio {
+			if p != nil {
+				p.reconstructSync(c.Cycles)
+			}
+		}
+	}
+	if f.pollFirst != 0 {
+		calls := f.pollCallsThrough(c.Cycles)
+		next := f.pollFirst + calls*8
+		delta := next - c.Cycles
+		if delta < 1 {
+			delta = 1
+		} else if delta > 8 {
+			delta = 8
+		}
+		c.usbPoll = int(8 - delta)
+		if f.usbTracked && c.usb != nil {
+			c.usb.pollTick = int((uint64(f.usbTick0) + calls) % 64)
+		}
+	}
 }
 
 func (f *fusedState) syncRGB(now uint64) {
@@ -1137,8 +1280,18 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 	limit := start + budget
 	disengage := false
 	for {
+		if why := f.bailCheck(); why >= 0 {
+			if f.bailWhy < 0 {
+				f.bailWhy = why
+			}
+			disengage = true
+			break
+		}
 		next := f.nextPulse
 		next = min(next, f.pixelAt, f.pullAt, c.nextMicros, c.nextEventCycle())
+		if f.usbTracked {
+			next = min(next, f.usbNextPoll)
+		}
 		for _, w := range f.waiterAt {
 			next = min(next, w)
 		}
@@ -1191,10 +1344,15 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 		if c.Cycles >= c.nextMicros {
 			c.tickMicros()
 			f.refreshRaw()
+			f.pollHost()
 			progress = true
 		}
 		if c.pwm != nil && c.pwm.busy() {
 			c.pwm.tick()
+		}
+		if f.usbTracked && f.usbNextPoll == c.Cycles {
+			f.pollUSBEndpoints()
+			progress = true
 		}
 		if f.nextPulse == c.Cycles {
 			f.execPulse()
@@ -1227,7 +1385,7 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 			c.fusedLines++
 			ok, why := f.fusedCanContinue()
 			if f.bail || f.txEmpty || !ok {
-				if f.bailWhy == 0 {
+				if f.bailWhy < 0 {
 					if f.txEmpty {
 						f.bailWhy = bailTXEmpty
 					} else {
@@ -1246,6 +1404,9 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 	consumed := c.Cycles - start
 	if disengage {
 		c.disengageFused()
+		// The interpreter executes the core instruction for this cycle
+		// after tickPeripherals; do the same before resuming per-cycle.
+		c.stepCores()
 		return consumed, false
 	}
 	return consumed, true

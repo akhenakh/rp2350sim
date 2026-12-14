@@ -753,13 +753,15 @@ func (c *Chip) Run(n uint64) uint64 {
 			consumed, engaged := c.runFusedLine(n - done)
 			done += consumed
 			if !engaged {
-				// Disengaged mid-call: fall through to the
-				// interpreter paths below.
-			} else if consumed == 0 {
-				return done
-			} else {
+				// Fused already synced the SMs and stepped the cores
+				// for the cycle it stopped on; resume the interpreter
+				// on the next cycle.
 				continue
 			}
+			if consumed == 0 {
+				return done
+			}
+			continue
 		} else if !c.DisableSMFusion && c.tryEngageFused() {
 			continue
 		}
@@ -1083,6 +1085,13 @@ func (c *Chip) Step() {
 
 	c.tickPeripherals()
 
+	c.stepCores()
+}
+
+// stepCores executes the cores for the current cycle after the periphery has
+// ticked. Fused execution calls it when it stops on a cycle that woke a core,
+// so the core instruction lands in the same cycle as the interpreter's.
+func (c *Chip) stepCores() {
 	if !c.Paused {
 		// Sleeping and parked cores need no work; checking here avoids two
 		// function calls per cycle for the common idle case. A debugger stop

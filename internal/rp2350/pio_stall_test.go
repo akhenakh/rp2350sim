@@ -1,6 +1,9 @@
 package rp2350
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
 // An OUT_REFILL stall whose refill pop already succeeded holds its word in
 // OSR and shifts on the next pulsed cycle: it is runnable, not idle, even
@@ -459,6 +462,14 @@ func assertFusedSMsEqual(t *testing.T, ref, got *Chip) {
 				b.pc, b.x, b.y, b.acc, b.osr, b.outCount, b.stalled, b.stallKind)
 		}
 	}
+	for i := range ref.pio {
+		rp, gp := ref.pio[i], got.pio[i]
+		if rp.inputSync1 != gp.inputSync1 || rp.inputSync2 != gp.inputSync2 || rp.inputLast != gp.inputLast {
+			t.Fatalf("PIO%d sync diverged: ref %#x/%#x/%#x got %#x/%#x/%#x",
+				i, rp.inputSync1, rp.inputSync2, rp.inputLast,
+				gp.inputSync1, gp.inputSync2, gp.inputLast)
+		}
+	}
 }
 
 // TestFusedBailOnConfigWrite: a config-register write on both chips
@@ -807,4 +818,71 @@ func TestFusedRejectsPixelDelay(t *testing.T) {
 	}
 	assertFusedEventsEqual(t, evRef, evGot)
 	assertFusedSMsEqual(t, ref, got)
+}
+
+func TestFusedConfigAddressCoverage(t *testing.T) {
+	cases := []struct {
+		name string
+		addr uint32
+		want bool
+	}{
+		{"dma primary", 0x5000000C, true},
+		{"dma set alias", 0x5000200C, true},
+		{"dma clear alias", 0x5000300C, true},
+		{"pio0 txf", pioBase0 + 0x10, false},
+		{"pio2 alias ctrl", pioBase2 + 0x2000, true},
+		{"pio2 alias txf", pioBase2 + 0x1000 + 0x10, false},
+		{"pwm alias ctrl", pwmBase + 0x2000, true},
+		{"io alias ctrl", 0x40028000 + 0x1000 + 4, true},
+		{"pads alias", padsBase + 0x3000 + 4, true},
+		{"timer0 source", 0x400B0038, true},
+		{"timer1 alias source", 0x400B8000 + 0x2000 + 0x38, true},
+		{"sio doorbell", SIOBase + 0x180, true},
+		{"sram untouched", SRAMBase + 0x100, false},
+	}
+	for _, tc := range cases {
+		if got := isFusedCfgAddr(tc.addr); got != tc.want {
+			t.Errorf("%s (%#x): isFusedCfgAddr=%v, want %v", tc.name, tc.addr, got, tc.want)
+		}
+	}
+}
+
+// A delayed reset scheduled during fused streaming must be noticed on the
+// event cycle, not left until a hsync line boundary or the run budget ends.
+func TestFusedHonoursPendingReset(t *testing.T) {
+	got, _ := lcd4Like(t)
+	binary.LittleEndian.PutUint32(got.Flash[0:], SRAMBase+0x1000)
+	binary.LittleEndian.PutUint32(got.Flash[4:], FlashBase+0x101)
+	d := got.AddDeadline(func() { got.requestReset("review", 0) })
+	d.Schedule(got.Cycles + 5000)
+	got.Run(6000)
+	if got.BootCount() != 1 || got.LastResetReason() != "review" {
+		t.Fatalf("reset not applied: boots=%d reason=%q", got.BootCount(), got.LastResetReason())
+	}
+	why := got.FusedBailWhy()
+	if why[bailReset] == 0 {
+		t.Fatalf("fused did not bail on pending reset: %v", why)
+	}
+}
+
+// Host UART input delivered during fused streaming is polled onto the UART
+// state instead of staying stuck in irqPending until fusion disengages.
+func TestFusedPollHostUART(t *testing.T) {
+	got, _ := lcd4Like(t)
+	u := got.uart[0]
+	d := got.AddDeadline(func() { got.SendUART(0, []byte{'x'}) })
+	d.Schedule(got.Cycles + 1000)
+	got.Run(20000)
+	if u.irqPending.Load() {
+		t.Fatal("UART host input stayed unserviced during fused streaming")
+	}
+	u.rxMu.Lock()
+	n := len(u.rx) + len(u.hostRx)
+	u.rxMu.Unlock()
+	if n != 1 {
+		t.Fatalf("UART queued bytes = %d, want 1", n)
+	}
+	if !got.FusedActive() {
+		t.Fatal("fused unexpectedly disengaged")
+	}
 }
