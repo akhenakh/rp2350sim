@@ -10,7 +10,8 @@ func TestSIOOutputHonoursExternalPullUp(t *testing.T) {
 	const pin = 5
 	c.Pins.padISO &^= 1 << pin
 	c.Pins.ExtPullUp |= 1 << pin
-	c.Pins.Out |= 1 << pin
+	c.Write32(0x40028004+uint32(pin)*8, sioFuncSel)
+	c.Write32(SIOBase+0x18, 1<<pin) // SIO output high while OE is off
 	rises := 0
 	c.Pins.AddChangeListener(func(p int, level bool) {
 		if p == pin && level {
@@ -257,6 +258,7 @@ func TestPadInputEnableGatesPeripheralInput(t *testing.T) {
 // stay on the wire, and clearing ISO makes the live controls transparent again.
 func TestPadIsolationLatchesOutputAndPulls(t *testing.T) {
 	c := New()
+	c.Write32(0x40028004+uint32(3)*8, sioFuncSel)
 	// At reset every pad is isolated with output disabled.
 	c.Write32(SIOBase+0x38, 1<<3) // GPIO_OE_SET
 	c.Write32(SIOBase+0x18, 1<<3) // GPIO_OUT_SET
@@ -298,6 +300,7 @@ func TestPadIsolationLatchesOutputAndPulls(t *testing.T) {
 // output enable from the core, PIO and PWM.
 func TestPadOutputDisableReleasesDrive(t *testing.T) {
 	c := New()
+	c.Write32(0x40028004, sioFuncSel)
 	c.Write32(padsBase+padReg(0), 0x056)
 	c.Write32(SIOBase+0x38, 1)
 	c.Write32(SIOBase+0x18, 1)
@@ -403,5 +406,45 @@ func TestLevelsHonorPadIsolationForPWM(t *testing.T) {
 	}
 	if p.Levels()&bit != 0 {
 		t.Fatal("Levels used the PWM override through isolation")
+	}
+}
+
+// SIO output writes only reach pads whose FUNCSEL is SIO (function 5), while
+// the SIO latch itself still reads back and reapplies when the function is
+// selected again.
+func TestSIOOutputRespectsFuncSel(t *testing.T) {
+	c := New()
+	configurePads(c)
+	// Pin 0 is driven by PIO0, not SIO.
+	c.pio[0].outVal = 1 << 0
+	c.pio[0].outOE = 1 << 0
+	c.Write32(0x40028004, uint32(pioFuncSel(0)))
+	c.Pins.setOutput(0, true)
+	c.Pins.setOE(0, true)
+	c.Write32(SIOBase+0x20, 1) // SIO_OUT_CLR bit 0
+	if !c.Pins.Level(0) {
+		t.Fatal("SIO write cleared a PIO-driven pad")
+	}
+	if got := c.Read32(SIOBase + 0x10); got&1 != 0 {
+		t.Fatalf("SIO GPIO_OUT readback = %#x, want bit 0 clear", got)
+	}
+	// Pin 1 uses SIO.
+	c.Write32(0x40028004+8, sioFuncSel)
+	c.Write32(SIOBase+0x38, 1<<1) // SIO_OE_SET
+	c.Write32(SIOBase+0x18, 1<<1)
+	if !c.Pins.Level(1) {
+		t.Fatal("SIO output did not reach a FUNCSEL=SIO pad")
+	}
+	// Leaving SIO releases the pad but preserves the SIO latch.
+	c.Write32(0x40028004+8, 0x1F)
+	if c.Pins.Level(1) {
+		t.Fatal("leaving FUNCSEL=SIO left the pad driven")
+	}
+	if got := c.Read32(SIOBase + 0x10); got&(1<<1) == 0 {
+		t.Fatalf("SIO latch lost while deselected: %#x", got)
+	}
+	c.Write32(0x40028004+8, sioFuncSel)
+	if !c.Pins.Level(1) {
+		t.Fatal("SIO latch not restored when FUNCSEL returned to SIO")
 	}
 }

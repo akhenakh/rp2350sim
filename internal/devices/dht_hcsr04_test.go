@@ -10,10 +10,12 @@ const sioOutSet = 0xd0000018
 
 func padsOutput(c *rp2350.Chip, pin int) {
 	c.Write32(0x40038004+uint32(pin)*4, 1<<6)
+	c.Write32(0x40028004+uint32(pin)*8, 5) // FUNCSEL=SIO
 }
 
 func padsPullUp(c *rp2350.Chip, pin int) {
 	c.Write32(0x40038004+uint32(pin)*4, 1<<3|1<<6)
+	c.Write32(0x40028004+uint32(pin)*8, 5) // FUNCSEL=SIO
 }
 
 func hostLow(c *rp2350.Chip, pin int, us uint64) {

@@ -63,6 +63,9 @@ type PinState struct {
 	// pioPinsMask[b] is the set of pins currently routed to PIO block b,
 	// maintained on FUNCSEL writes for the bulk level-write fast path.
 	pioPinsMask [3]uint64
+	// sioPinsMask is the set of pins with FUNCSEL=SIO; only those pads see
+	// the SIO output latches.
+	sioPinsMask uint64
 	// irqChange is the GPIO interrupt bank's optional hot-path observer. It is
 	// installed only after firmware first reads or enables GPIO interrupts.
 	irqChange func(pin int, level bool)
@@ -100,6 +103,7 @@ func (p *PinState) reset() {
 	p.pullUpMask = 0
 	p.pwmPins = 0
 	p.pioPinsMask = [3]uint64{}
+	p.sioPinsMask = 0
 	p.padIE = 0
 	p.padOD = 0
 	p.padISO = 1<<48 - 1
@@ -484,7 +488,8 @@ type ioBank struct {
 }
 
 const (
-	padsBase = 0x40038000
+	padsBase   = 0x40038000
+	sioFuncSel = 5
 	// gpioIRQ is IO_IRQ_BANK0. PROC0 and PROC1 have separate enables but the
 	// same interrupt number in each core's NVIC.
 	gpioIRQ = 21
@@ -519,6 +524,25 @@ func (io *ioBank) init(c *Chip) {
 					c.Pins.setOutput(pin, false)
 					c.Pins.setOE(pin, false)
 				}
+			}
+			// Entering SIO selects the SIO latches for this pad.
+			if c.Pins.Func[pin] == sioFuncSel {
+				c.Pins.setOutput(pin, c.sio.out&bit != 0)
+				c.Pins.setOE(pin, c.sio.oe&bit != 0)
+			}
+			// Leaving SIO for a non-PIO, non-SIO function releases the pad;
+			// PWM re-drives it through updatePinDrive below.
+			if old == sioFuncSel && c.Pins.Func[pin] != sioFuncSel {
+				newID := int(c.Pins.Func[pin]) - 6
+				if newID < 0 || newID >= len(c.pio) || c.pio[newID] == nil {
+					c.Pins.setOutput(pin, false)
+					c.Pins.setOE(pin, false)
+				}
+			}
+			if c.Pins.Func[pin] == sioFuncSel {
+				c.Pins.sioPinsMask |= bit
+			} else {
+				c.Pins.sioPinsMask &^= bit
 			}
 			if c.Pins.Func[pin] == pwmFuncSel {
 				c.Pins.pwmPins |= bit
@@ -660,6 +684,9 @@ const (
 )
 
 type sioBlock struct {
+	// Output latches for the pads whose FUNCSEL is SIO (function 5).
+	out, oe uint64
+
 	fifo [2][]uint32 // fifo[i] is core i's receive queue
 	// fifoStWOF is set when a write finds the peer queue full; ROE on
 	// overflow of the local queue. Both are write-1-to-clear.
@@ -701,6 +728,7 @@ func (s *sioBlock) init(c *Chip) {
 }
 
 func (s *sioBlock) reset() {
+	s.out, s.oe = 0, 0
 	s.fifo[0] = s.fifo[0][:0]
 	s.fifo[1] = s.fifo[1][:0]
 	s.spinlock = 0
@@ -740,13 +768,13 @@ func (s *sioBlock) peek(c *Chip, off uint32) uint32 {
 		}
 		return v
 	case 0x10:
-		return uint32(c.Pins.Out)
+		return uint32(s.out)
 	case 0x14:
-		return uint32(c.Pins.Out >> 32)
+		return uint32(s.out >> 32)
 	case 0x30:
-		return uint32(c.Pins.OE)
+		return uint32(s.oe)
 	case 0x34:
-		return uint32(c.Pins.OE >> 32)
+		return uint32(s.oe >> 32)
 	case 0x50: // FIFO_ST
 		src := c.core
 		v := uint32(0)
@@ -822,39 +850,40 @@ func (s *sioBlock) write(c *Chip, off, v uint32) {
 		s.spinlock &^= uint32(1) << n
 	}
 	oldOut, oldOE := c.Pins.Out, c.Pins.OE
+	sioOut, sioOE := s.out, s.oe
 	switch off {
 	case 0x10:
-		c.Pins.Out = c.Pins.Out&^0xFFFFFFFF | uint64(v)
+		sioOut = sioOut&^0xFFFFFFFF | uint64(v)
 	case 0x14:
-		c.Pins.Out = c.Pins.Out&0xFFFFFFFF | uint64(v)<<32
+		sioOut = sioOut&0xFFFFFFFF | uint64(v)<<32
 	case 0x18: // GPIO_OUT_SET
-		c.Pins.Out |= uint64(v)
+		sioOut |= uint64(v)
 	case 0x1C:
-		c.Pins.Out |= uint64(v) << 32
+		sioOut |= uint64(v) << 32
 	case 0x20: // GPIO_OUT_CLR
-		c.Pins.Out &^= uint64(v)
+		sioOut &^= uint64(v)
 	case 0x24:
-		c.Pins.Out &^= uint64(v) << 32
+		sioOut &^= uint64(v) << 32
 	case 0x28: // GPIO_OUT_XOR
-		c.Pins.Out ^= uint64(v)
+		sioOut ^= uint64(v)
 	case 0x2C:
-		c.Pins.Out ^= uint64(v) << 32
+		sioOut ^= uint64(v) << 32
 	case 0x30:
-		c.Pins.OE = c.Pins.OE&^0xFFFFFFFF | uint64(v)
+		sioOE = sioOE&^0xFFFFFFFF | uint64(v)
 	case 0x34:
-		c.Pins.OE = c.Pins.OE&0xFFFFFFFF | uint64(v)<<32
+		sioOE = sioOE&0xFFFFFFFF | uint64(v)<<32
 	case 0x38:
-		c.Pins.OE |= uint64(v)
+		sioOE |= uint64(v)
 	case 0x3C:
-		c.Pins.OE |= uint64(v) << 32
+		sioOE |= uint64(v) << 32
 	case 0x40:
-		c.Pins.OE &^= uint64(v)
+		sioOE &^= uint64(v)
 	case 0x44:
-		c.Pins.OE &^= uint64(v) << 32
+		sioOE &^= uint64(v) << 32
 	case 0x48:
-		c.Pins.OE ^= uint64(v)
+		sioOE ^= uint64(v)
 	case 0x4C:
-		c.Pins.OE ^= uint64(v) << 32
+		sioOE ^= uint64(v) << 32
 	case 0x50: // FIFO_ST: write-1-to-clear
 		if v&(1<<2) != 0 {
 			s.fifoWOF[c.core] = false
@@ -895,6 +924,15 @@ func (s *sioBlock) write(c *Chip, off, v uint32) {
 	if off >= 0x100 && off < 0x180 {
 		n := (off - 0x100) / 4
 		s.spinlock &^= uint32(1) << n
+	}
+	if sioOut != s.out || sioOE != s.oe {
+		s.out, s.oe = sioOut, sioOE
+		mask := c.Pins.sioPinsMask
+		c.Pins.Out = c.Pins.Out&^mask | sioOut&mask
+		c.Pins.OE = c.Pins.OE&^mask | sioOE&mask
+		if c.Pins.Out != oldOut || c.Pins.OE != oldOE {
+			c.Pins.pinsGen++
+		}
 	}
 	if c.Pins.Out != oldOut || c.Pins.OE != oldOE {
 		c.pinsChanged(oldOut, oldOE)

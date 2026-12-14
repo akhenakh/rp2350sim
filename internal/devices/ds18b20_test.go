@@ -15,6 +15,7 @@ func runUS(c *rp2350.Chip, us uint64) {
 func oneWireMaster(c *rp2350.Chip) {
 	// PADS_BANK0: pull-up enable + input enable, isolation released.
 	c.Write32(0x40038004+uint32(oneWirePin)*4, 1<<3|1<<6)
+	c.Write32(0x40028004+uint32(oneWirePin)*8, 5) // FUNCSEL=SIO
 }
 
 const (

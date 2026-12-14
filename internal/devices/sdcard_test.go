@@ -36,6 +36,8 @@ func TestSDDeselectOnCSRise(t *testing.T) {
 	}
 	// Let the pad drive, then raise CS through SIO.
 	card.Chip.Write32(0x40038000+0x04+uint32(cs)*4, 0x116&^(1<<8))
+	card.Chip.Write32(0x40028004+uint32(cs)*8, 5) // FUNCSEL=SIO
+	card.Chip.Write32(rp2350.SIOBase+0x38, 1<<cs) // GPIO_OE_SET
 	card.Chip.Write32(rp2350.SIOBase+0x18, 1<<cs) // GPIO_OUT_SET
 	if card.cmdLen != 0 {
 		t.Fatalf("CS rise left a partial command: len=%d", card.cmdLen)

@@ -11,7 +11,7 @@ import (
 
 // snapshotVersion is stored in the file so a binary refuses a layout it does
 // not understand instead of silently decoding partial state.
-const snapshotVersion = 2
+const snapshotVersion = 3
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
@@ -454,6 +454,12 @@ func (p *PinState) restore(s PinStateSnapshot) {
 	p.pullUpMask = s.PullUpMask
 	p.pwmPins = s.PwmPins
 	p.pioPinsMask = s.PioPinsMask
+	p.sioPinsMask = 0
+	for pin := range p.Func {
+		if p.Func[pin] == sioFuncSel {
+			p.sioPinsMask |= uint64(1) << uint(pin)
+		}
+	}
 	p.ExtLevel = s.ExtLevel
 	p.ExtValid = s.ExtValid
 	p.Analog = s.Analog

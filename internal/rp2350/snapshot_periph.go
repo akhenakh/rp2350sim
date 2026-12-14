@@ -530,6 +530,8 @@ func (s *shaBlock) restore(st SHAState) {
 
 // SIOState is the inter-core FIFOs, doorbells and launch handshake.
 type SIOState struct {
+	SIOOut      uint64
+	SIOOE       uint64
 	FIFO0       []uint32
 	FIFO1       []uint32
 	FifoWOF     [2]bool
@@ -548,6 +550,8 @@ type SIOState struct {
 
 func (s *sioBlock) snapshot() SIOState {
 	st := SIOState{
+		SIOOut:      s.out,
+		SIOOE:       s.oe,
 		FIFO0:       append([]uint32(nil), s.fifo[0]...),
 		FIFO1:       append([]uint32(nil), s.fifo[1]...),
 		FifoWOF:     s.fifoWOF,
@@ -571,6 +575,7 @@ func (s *sioBlock) snapshot() SIOState {
 }
 
 func (s *sioBlock) restore(st SIOState) {
+	s.out, s.oe = st.SIOOut, st.SIOOE
 	s.fifo[0] = append(s.fifo[0][:0], st.FIFO0...)
 	s.fifo[1] = append(s.fifo[1][:0], st.FIFO1...)
 	s.fifoWOF = st.FifoWOF
