@@ -1261,3 +1261,48 @@ func TestPIOSideSetNotReappliedOnStallCompletion(t *testing.T) {
 		t.Fatal("side-set was re-applied on stall completion and overrode OUT")
 	}
 }
+
+// Two state machines writing the same GPIO on one cycle are collated to the
+// highest-numbered SM's write; edge observers must not see the intermediate
+// lower-SM value.
+func TestPIOPinWriteCollationNoSpuriousEdges(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	c.Pins.Func[0] = pioFuncSel(0)
+	c.Pins.OE |= 1 << 0
+	c.Write32(pioBase0+0xDC, 1<<5) // SET_BASE=0, SET_COUNT=1
+	var rises, falls int
+	c.Pins.AddChangeListener(func(pin int, level bool) {
+		if pin != 0 {
+			return
+		}
+		if level {
+			rises++
+		} else {
+			falls++
+		}
+	})
+	p.mem[0] = 0xE001 // set pins, 1 (SM0)
+	p.mem[1] = 0xE000 // set pins, 0 (SM1)
+	c.Write32(pioBase0, 1|2)
+	p.sm[0].pc = 0
+	p.sm[1].pc = 1
+	p.tick()
+	if c.Pins.Level(0) {
+		t.Fatal("highest-numbered SM did not win pin collation")
+	}
+	if rises != 0 || falls != 0 {
+		t.Fatalf("collated same-cycle writes emitted spurious edges rises=%d falls=%d", rises, falls)
+	}
+
+	// Both SMs drive high: exactly one rising edge is reported.
+	p.mem[0] = 0xE001
+	p.mem[1] = 0xE001
+	p.sm[0].pc = 0
+	p.sm[1].pc = 1
+	rises, falls = 0, 0
+	p.tick()
+	if !c.Pins.Level(0) || rises != 1 || falls != 0 {
+		t.Fatalf("net rise: level=%v rises=%d falls=%d, want true/1/0", c.Pins.Level(0), rises, falls)
+	}
+}

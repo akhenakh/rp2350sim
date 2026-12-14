@@ -2653,6 +2653,9 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		return
 	}
 	p.irqStamp++
+	pins := p.chip.Pins
+	oldOut, oldOE := pins.Out, pins.OE
+	pins.suppressNotify++
 	fullMask := mask
 	for mask != 0 {
 		i := bits.TrailingZeros8(mask)
@@ -2700,6 +2703,11 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		}
 		s.tickPulsed(pulsed)
 	}
+	pins.suppressNotify--
+	// Report only the net per-pin transition after all SMs' writes in
+	// this cycle are collated (highest-numbered SM wins per GPIO). Flush
+	// even when the final latch matches the start: no net edge is emitted.
+	p.chip.flushPinChanges(oldOut, oldOE)
 	// Cache the all-parked stamp (and maintain parkNextWake for Run's
 	// jump pre-check: 0 whenever anything visited is unparked).
 	if fullMask&^p.parkedMask == 0 {

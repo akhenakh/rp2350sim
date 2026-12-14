@@ -67,6 +67,13 @@ type PinState struct {
 	// installed only after firmware first reads or enables GPIO interrupts.
 	irqChange func(pin int, level bool)
 
+	// suppressNotify defers edge notifications while a PIO block collates
+	// all SMs' writes for one cycle; touched pins are flushed once in
+	// first-touch order with their net final level.
+	suppressNotify int
+	notifyQueue    [48]int
+	notifyN        int
+
 	// LevelOverride, when it returns ok, supplies a pin's level from a
 	// peripheral that drives it between microsecond ticks (the PWM slices).
 	LevelOverride func(pin int) (level bool, ok bool)
@@ -105,6 +112,8 @@ func (p *PinState) reset() {
 	for i := range p.Func {
 		p.Func[i] = 0x1F // FUNCSEL_NULL
 	}
+	p.suppressNotify = 0
+	p.notifyN = 0
 	p.pinsGen++
 }
 
@@ -384,6 +393,18 @@ func (p *PinState) DataWordFast(data0 int) (uint16, bool) {
 
 // fireChange reports one resolved-level transition to every observer.
 func (p *PinState) fireChange(pin int, level bool) {
+	if p.suppressNotify > 0 {
+		for i := range p.notifyN {
+			if p.notifyQueue[i] == pin {
+				return
+			}
+		}
+		if p.notifyN < len(p.notifyQueue) {
+			p.notifyQueue[p.notifyN] = pin
+			p.notifyN++
+		}
+		return
+	}
 	if p.OnChange != nil {
 		p.OnChange(pin, level)
 	}
@@ -1015,6 +1036,37 @@ func (p *PinState) levelWith(out, oe uint64, pin int) bool {
 	// Match rawLevel: an external module pull-up is part of the resolved
 	// level, or enabling OE on a pin it already holds high looks like a rise.
 	return p.pullUpEnabled(pin) || p.ExtPullUp&bit != 0
+}
+
+// flushPinChanges reports the net per-pin transitions queued during a PIO
+// block tick in first-touch order.
+func (c *Chip) flushPinChanges(oldOut, oldOE uint64) {
+	pins := c.Pins
+	n := pins.notifyN
+	pins.notifyN = 0
+	if pins.OnChange == nil && pins.irqChange == nil && len(pins.changeListeners) == 0 {
+		return
+	}
+	for i := range n {
+		pin := pins.notifyQueue[i]
+		if c.Pins.padISO&(1<<uint(pin)) != 0 || c.Pins.padOD&(1<<uint(pin)) != 0 {
+			continue
+		}
+		if c.Pins.LevelOverridePWM && c.pwm != nil {
+			if c.pwm.drivesPin(pin) {
+				continue
+			}
+		} else if c.Pins.LevelOverride != nil {
+			if _, ok := c.Pins.LevelOverride(pin); ok {
+				continue
+			}
+		}
+		old := c.Pins.levelWith(oldOut, oldOE, pin)
+		now := c.Pins.Level(pin)
+		if old != now {
+			c.Pins.fireChange(pin, now)
+		}
+	}
 }
 
 // pinsChanged notifies the board model about levels that changed because the
