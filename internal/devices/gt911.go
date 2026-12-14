@@ -172,8 +172,8 @@ func (d *GT911) writePoint() {
 		d.regs[gt911PointBase+7] = 0 // reserved
 		return
 	}
-	for i := uint16(0); i < gt911MaxPoints*8; i++ {
-		d.regs[gt911PointBase+i] = 0
+	for i := range gt911MaxPoints * 8 {
+		d.regs[gt911PointBase+uint16(i)] = 0
 	}
 }
 
