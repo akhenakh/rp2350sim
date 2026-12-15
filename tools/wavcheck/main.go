@@ -12,7 +12,9 @@ import (
 
 func main() {
 	rate := flag.Int("rate", 0, "required sample rate (0 = any)")
+	rateTol := flag.Int("rate-tol", 0, "sample rate tolerance in Hz")
 	channels := flag.Int("channels", 0, "required channel count (0 = any)")
+	channel := flag.Int("channel", 0, "channel to analyse for frequency/RMS")
 	minRMS := flag.Float64("min-rms", 0, "minimum RMS in 0..1")
 	freq := flag.Float64("freq", 0, "expected fundamental in Hz (0 = skip)")
 	tol := flag.Float64("freq-tol", 20, "frequency tolerance in Hz")
@@ -29,14 +31,24 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if *rate != 0 && info.rate != *rate {
-		failf("rate %d, want %d", info.rate, *rate)
+	if *rate != 0 && absInt(info.rate-*rate) > *rateTol {
+		failf("rate %d, want %d +/- %d", info.rate, *rate, *rateTol)
 	}
 	if *channels != 0 && info.channels != *channels {
 		failf("channels %d, want %d", info.channels, *channels)
 	}
 	if len(samples) == 0 {
 		failf("no samples")
+	}
+	if info.channels > 1 {
+		if *channel < 0 || *channel >= info.channels {
+			failf("channel %d is outside 0..%d", *channel, info.channels-1)
+		}
+		mono := make([]int16, len(samples)/info.channels)
+		for i := range mono {
+			mono[i] = samples[i*info.channels+*channel]
+		}
+		samples = mono
 	}
 	var sum float64
 	for _, v := range samples {
@@ -161,4 +173,11 @@ func fail(err error) {
 func failf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "wavcheck: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

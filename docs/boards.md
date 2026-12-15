@@ -21,6 +21,7 @@ and reference firmware. In short:
 | `pico2-dvi` | `-dvi-png PATH` |
 | `pico2b` | `-rp2350b` |
 | `pico2-audio` | `-audio-pwm 0 -audio-out PATH` |
+| `pico2-pcm5102a` | `-audio-i2s 3,4,2,format=left -audio-out PATH` |
 | `pico2-midi` | `-usb-midi -midi-monitor` |
 | `pico2-midi-uart` | `-midi-uart 1 -midi-monitor` |
 | `pico2-ws2812` | `-ws2812 0` |
@@ -399,10 +400,13 @@ output or bit timing.
 Audio, MIDI and HID are host-side taps on GPIO or USB; no board wiring is needed
 beyond the pins the firmware drives.
 
-- **Audio:** `-audio-pwm PIN`, `-audio-i2s bclk,lrclk,data[,bits]` or
-  `-audio-pdm data,clock[,decimation]`, plus `-audio-out out.wav`. UI boards
-  `pico2-audio` (`audio: {kind: pwm, pin: 0}`) and any `audio:` key in
-  `boards.yaml`. Reference firmware: `firmware/audio` (GP0 square wave).
+- **Audio:** `-audio-pwm PIN`, `-audio-i2s bclk,lrclk,data[,bits][,format=...]`
+  or `-audio-pdm data,clock[,decimation]`, plus `-audio-out out.wav` and/or
+  `-audio-play`. UI boards `pico2-audio` (`audio: {kind: pwm, pin: 0}`) and
+  `pico2-pcm5102a` (`audio: {kind: i2s, bclk: 3, lrclk: 4, data: 2,
+  format: left}`) plus any `audio:` key in `boards.yaml`. Reference firmware:
+  `firmware/audio` (GP0 square wave) and `firmware/pcm5102a` (PCM5102A stereo
+  I2S tone).
 - **MIDI:** `-usb-midi` for the USB-MIDI class endpoint, `-midi-uart N` for a
   31250-baud UART, `-midi-monitor` and `-midi-udp ADDR` for the bridge. UI
   boards `pico2-midi` (USB-MIDI) and `pico2-midi-uart` (UART1 GP4/GP5).

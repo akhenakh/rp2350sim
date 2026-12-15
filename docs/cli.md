@@ -781,16 +781,18 @@ rp2350sim -fw build/protocols.elf -seconds 0.2 \
 
 ### Audio capture
 
-The runner decodes one audio source from GPIO pins and writes a WAV file when
-the run ends. Exactly one source flag is required, plus `-audio-out`.
+The runner decodes one audio source from GPIO pins and either writes a WAV
+file, plays the capture on the host, or both. Exactly one source flag is
+required, plus `-audio-out` and/or `-audio-play`.
 
 | flag | meaning |
 |---|---|
 | `-audio-out PATH` | write the decoded capture as 16-bit PCM WAV |
-| `-audio-i2s bclk,lrclk,data[,bits]` | Philips I2S, `bits` 16/24/32 (default 16) |
+| `-audio-play` | play a DC-blocked, attenuated copy on the host after the run |
+| `-audio-i2s bclk,lrclk,data[,bits][,format=i2s\|left]` | I2S input; `bits` 16/20/24/32 or `auto`; `format=left` selects left-justified (PCM5102A FMT high) |
 | `-audio-pdm data,clock[,decimation]` | PDM microphone bitstream, density averaged (default 64 clocks per sample) |
 | `-audio-pwm PIN` | PWM or plain GPIO pin: average the duty cycle over the sample period |
-| `-audio-rate HZ` | output sample rate (default 48000) |
+| `-audio-rate HZ` | output sample rate (default 48000; `0` auto-detects I2S LRCK) |
 
 ```sh
 rp2350sim -fw build/audio.elf -seconds 1 -audio-pwm 0 -audio-out tone.wav
@@ -800,13 +802,23 @@ tools/wavcheck -rate 48000 -channels 1 -freq 440 -freq-tol 30 -min-rms 0.1 tone.
 The PWM/GPIO mode is the useful one for TinyGo programs without an audio
 codec: it measures the pin's high time over one output sample period, so a
 square wave becomes a square wave and a hardware PWM carrier does not alias.
-I2S and PDM are decoded from edge streams and are covered by synthetic tests;
-`firmware/audio` is the PWM example. The capture is capped at ten minutes to
-bound memory.
+I2S supports Philips framing (`format=i2s`, LRCK low = left, one delay bit) and
+left-justified framing (`format=left`, LRCK high = left), matching the
+PCM5102A FMT pin. With `bits=auto` (the default) the slot width is measured
+from the BCLK/LRCK ratio, and `-audio-rate 0` measures the LRCK rate; both are
+what the PCM5102A does itself. PDM is decoded from the bitstream. The capture
+is capped at ten minutes to bound memory.
+
+```sh
+# PCM5102A: left-justified, auto 16-bit slots and 44.1 kHz LRCK
+rp2350sim -fw build/pcm5102a.elf -seconds 2 \
+  -audio-i2s 3,4,2,format=left,bits=auto -audio-rate 0 \
+  -audio-out pcm5102a.wav -audio-play
+```
 
 A decoded GPIO square wave is full scale (0 dBFS), and a pin parked high
-decodes as DC. The saved WAV is the raw capture, so attenuate it and remove
-any DC offset before playing it on a host.
+decodes as DC. The saved WAV is the raw capture; `-audio-play` and the UI
+remove the DC offset and attenuate before playback.
 
 ### MIDI
 

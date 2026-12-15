@@ -563,29 +563,38 @@ Reference board: `pico2-analog`. Task: `task ui:logic`.
 
 ## Audio
 
-GPIO/PWM audio, I2S and PDM can be decoded into a WAV file, and the UI can
-play the capture. The decoder samples pins on every emulated cycle, so it
-needs no firmware support.
+GPIO/PWM audio, I2S and PDM can be decoded into a WAV file, played on the
+host, and shown in the UI. The decoder samples pins on every emulated cycle,
+so it needs no firmware support.
 
-**Headless.** Exactly one source, plus `-audio-out`:
+**Headless.** Exactly one source, plus `-audio-out` and/or `-audio-play`:
 
 ```sh
 rp2350sim -fw build/audio.elf -seconds 1 -audio-pwm 0 -audio-out tone.wav
 rp2350sim -fw fw.elf -seconds 2 -audio-i2s 4,5,6,16 -audio-out i2s.wav
 rp2350sim -fw fw.elf -seconds 2 -audio-pdm 6,7,64 -audio-out mic.wav
+# PCM5102A left-justified I2S, auto bits and rate, then play it
+rp2350sim -fw build/pcm5102a.elf -seconds 2 \
+  -audio-i2s 3,4,2,format=left,bits=auto -audio-rate 0 -audio-play
 ```
 
 `-audio-pwm` averages the pin's high time over one output sample period, which
 works for both hardware PWM (the duty becomes the sample) and a plain GPIO
 square wave (TinyGo's `time.Sleep` toggle). A disabled PWM slice parks at the
-low rail, so its raw capture is DC; UI playback removes that offset. I2S
-decodes Philips framing with 16/24/32-bit slots; PDM averages one bit density
-over the decimation window.
-`-audio-rate` sets the output rate (48 kHz default). `tools/wavcheck` asserts
-the rate, channels, RMS and fundamental frequency in CI:
+low rail, so its raw capture is DC; playback removes that offset.
+
+I2S follows the PCM5102A: `format=i2s` is Philips framing (LRCK low = left,
+one delay bit), `format=left` is left-justified (LRCK high = left, MSB at the
+LRCK edge, the PCM5102A FMT pin high). `bits=auto` measures the slot width
+from the BCLK/LRCK ratio (16/20/24/32 bits) and `-audio-rate 0` measures LRCK,
+so a firmware that does not state its format still decodes. PDM averages one
+bit density over the decimation window. `tools/wavcheck` asserts rate,
+channels, RMS and the fundamental; `-channel N` analyses one channel of a
+stereo capture:
 
 ```sh
-tools/wavcheck -rate 48000 -channels 1 -freq 440 -freq-tol 30 -min-rms 0.1 tone.wav
+tools/wavcheck -rate 44100 -rate-tol 50 -channels 2 -channel 0 \
+  -freq 440 -freq-tol 20 -min-rms 0.1 pcm5102a.wav
 ```
 
 **UI.** The **Audio** tab shows the capture as a waveform with **Save WAV**,
@@ -596,8 +605,11 @@ hearing at system volume. The saved WAV is the unmodified capture.
 
 ![Audio tab](images/audio.png)
 
-Reference board: `pico2-audio`; firmware `audio`. Tasks: `task run:audio`
-(headless WAV), `task audio:test` (CI assertion), `task ui:audio`.
+Reference boards: `pico2-audio` (PWM on GP0) and `pico2-pcm5102a` (PCM5102A
+DIN GP2, BCK GP3, LRCK GP4, left-justified); firmware `audio` and
+`pcm5102a`. Tasks: `task run:audio`, `task run:pcm5102a`,
+`task audio:test`, `task audio:test:pcm5102a`, `task ui:audio`,
+`task ui:pcm5102a`.
 
 ## MIDI
 

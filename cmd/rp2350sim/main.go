@@ -319,10 +319,11 @@ func main() {
 		mcpStdio     = flag.Bool("mcp-stdio", false, "serve the MCP JSON-RPC server on stdin/stdout (firmware console goes to the MCP buffers)")
 		mcpHTTP      = flag.String("mcp-http", "", "serve the MCP server over HTTP on HOST:PORT (a busy port is incremented; 127.0.0.1:0 picks a free port)")
 		audioOut     = flag.String("audio-out", "", "write decoded audio to this WAV file")
-		audioI2S     = flag.String("audio-i2s", "", "decode I2S audio on bclk,lrclk,data[,bits]")
+		audioPlay    = flag.Bool("audio-play", false, "play the decoded capture on the host after the run")
+		audioI2S     = flag.String("audio-i2s", "", "decode I2S audio on bclk,lrclk,data[,bits][,format=i2s|left]")
 		audioPDM     = flag.String("audio-pdm", "", "decode PDM audio on data,clock[,decimation]")
 		audioPWM     = flag.Int("audio-pwm", -1, "decode PWM/GPIO audio on this GPIO")
-		audioRate    = flag.Int("audio-rate", 48000, "audio sample rate in Hz")
+		audioRate    = flag.Int("audio-rate", 48000, "audio sample rate in Hz (0 = auto for I2S)")
 		usbMIDI      = flag.Bool("usb-midi", false, "enable the USB-MIDI class endpoint")
 		usbHID       = flag.Bool("usb-hid", false, "log decoded USB HID reports (keyboard, mouse, gamepad)")
 		hidOut       = flag.String("hid-out", "", "send one host-to-device HID report after enumeration (hex)")
@@ -545,6 +546,11 @@ func main() {
 				spec := fmt.Sprintf("%d,%d,%d", a.BCLK, a.LRCLK, a.Data)
 				if a.Bits > 0 {
 					spec += fmt.Sprintf(",%d", a.Bits)
+				} else {
+					spec += ",bits=auto"
+				}
+				if a.Format != "" {
+					spec += ",format=" + a.Format
 				}
 				*audioI2S = spec
 			case "pdm":
@@ -556,9 +562,7 @@ func main() {
 			default:
 				*audioPWM = a.Pin
 			}
-			if a.Rate > 0 {
-				*audioRate = a.Rate
-			}
+			*audioRate = a.Rate
 		}
 		if m := b.MIDI; m != nil {
 			if m.Kind == "usb" {
@@ -630,8 +634,8 @@ func main() {
 		case *dviPNG != "" && !b.HSTX:
 			fmt.Fprintln(os.Stderr, "-dvi-png needs hstx: true in the board")
 			exit(2)
-		case *audioOut != "" && b.Audio == nil:
-			fmt.Fprintln(os.Stderr, "-audio-out needs audio in the board")
+		case (*audioOut != "" || *audioPlay) && b.Audio == nil:
+			fmt.Fprintln(os.Stderr, "-audio-out/-audio-play need audio in the board")
 			exit(2)
 		case (*cywPcap != "" || *cywBLELog != "") && (b.Wifi == nil || b.Wifi.Kind != "cyw43439"):
 			fmt.Fprintln(os.Stderr, "the CYW43439 capture flags need wifi kind cyw43439 in the board")
@@ -2006,9 +2010,13 @@ func main() {
 			explicitAudio = true
 		}
 	})
-	if *audioOut != "" || explicitAudio {
-		if *audioOut == "" {
-			log.Error("-audio-i2s/-audio-pdm/-audio-pwm need -audio-out")
+	if *audioOut != "" || *audioPlay || explicitAudio {
+		if *audioOut == "" && !*audioPlay {
+			log.Error("-audio-i2s/-audio-pdm/-audio-pwm need -audio-out or -audio-play")
+			exit(2)
+		}
+		if *audioI2S == "" && *audioPDM == "" && *audioPWM < 0 {
+			log.Error("-audio-play needs an audio source (-audio-i2s, -audio-pdm, -audio-pwm or a board audio block)")
 			exit(2)
 		}
 		var audioErr error
@@ -2453,6 +2461,11 @@ func main() {
 			log.Error("audio wav", slog.String("path", *audioOut), slog.Any("err", err))
 		} else if !*quiet {
 			log.Info("audio saved", slog.String("path", *audioOut), slog.Int("samples", audioDec.Len()))
+		}
+	}
+	if audioDec != nil && *audioPlay {
+		if err := playAudioCapture(audioDec, log); err != nil {
+			log.Error("audio play", slog.Any("err", err))
 		}
 	}
 	if midiBr != nil {

@@ -683,6 +683,18 @@ boards:
       pin: 0
       rate: 48000
 
+  - id: pico2-pcm5102a
+    name: RP2350 + PCM5102A I2S DAC
+    description: PCM5102A stereo DAC · DIN GP2, BCK GP3, LRCK GP4 · Audio tab, WAV export and host playback
+    audio:
+      kind: i2s
+      bclk: 3
+      lrclk: 4
+      data: 2
+      format: left
+      bits: 0
+      rate: 0
+
   - id: pico2-midi
     name: RP2350 + USB-MIDI
     description: USB-MIDI device · MIDI tab monitor and virtual keyboard

@@ -1552,16 +1552,24 @@
           "minimum": 0,
           "maximum": 47
         },
+        "format": {
+          "type": "string",
+          "enum": [
+            "i2s",
+            "left"
+          ],
+          "description": "I2S framing: i2s (Philips, LRCK low = left) or left (left-justified, LRCK high = left; PCM5102A FMT high)"
+        },
         "bits": {
           "type": "integer",
-          "description": "Sample bits",
-          "minimum": 1,
+          "description": "Sample bits; 0 auto-detects the I2S slot width from the BCLK/LRCK ratio",
+          "minimum": 0,
           "maximum": 32
         },
         "rate": {
           "type": "integer",
-          "description": "Sample rate",
-          "minimum": 1
+          "description": "Sample rate; 0 auto-detects the I2S LRCK rate",
+          "minimum": 0
         },
         "decimation": {
           "type": "integer",

@@ -45,16 +45,65 @@ func TestNewAudioDecoderSources(t *testing.T) {
 
 func TestNewAudioDecoderDefaults(t *testing.T) {
 	c := rp2350.New()
-	_, err := newAudioDecoder(c, "4,5,6", "", -1, 0)
-	if err == nil {
-		t.Fatal("rate 0 should be rejected")
+	if _, err := newAudioDecoder(c, "4,5,6", "", -1, -1); err == nil {
+		t.Fatal("negative rate should be rejected")
 	}
-	dec, err := newAudioDecoder(c, "4,5,6,24", "", -1, 44100)
+	dec, err := newAudioDecoder(c, "4,5,6", "", -1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := dec.Config()
+	if cfg.Kind != devices.AudioI2S || cfg.Bits != 0 || cfg.Channels != 2 ||
+		cfg.Delay != 1 || cfg.LeftHigh || cfg.Rate != 0 {
+		t.Fatalf("auto config = %+v", cfg)
+	}
+	dec, err = newAudioDecoder(c, "4,5,6,24", "", -1, 44100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = dec.Config()
 	if cfg.Kind != devices.AudioI2S || cfg.Bits != 24 || cfg.Channels != 2 || cfg.Delay != 1 || cfg.Rate != 44100 {
 		t.Fatalf("config = %+v", cfg)
+	}
+}
+
+func TestNewAudioDecoderPCM5102A(t *testing.T) {
+	c := rp2350.New()
+	// Left-justified, auto slot width and rate: the PCM5102A FMT pin high
+	// and a piolib-style transmitter.
+	dec, err := newAudioDecoder(c, "3,4,2,format=left,bits=auto", "", -1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := dec.Config()
+	if cfg.Delay != 0 || !cfg.LeftHigh || cfg.Bits != 0 || cfg.Rate != 0 {
+		t.Fatalf("left-justified config = %+v", cfg)
+	}
+	// Explicit options and the legacy numeric bit count still parse.
+	dec, err = newAudioDecoder(c, "3,4,2,24,format=left", "", -1, 44100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = dec.Config()
+	if cfg.Bits != 24 || cfg.Delay != 0 || !cfg.LeftHigh || cfg.Rate != 44100 {
+		t.Fatalf("explicit config = %+v", cfg)
+	}
+	dec, err = newAudioDecoder(c, "3,4,2,delay=0,left=high", "", -1, 48000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = dec.Config()
+	if cfg.Delay != 0 || !cfg.LeftHigh {
+		t.Fatalf("manual left config = %+v", cfg)
+	}
+	for _, spec := range []string{
+		"3,4,2,format=right",
+		"3,4,2,bits=40",
+		"3,4,2,left=maybe",
+		"3,4,2,unknown=1",
+	} {
+		if _, err := newAudioDecoder(c, spec, "", -1, 48000); err == nil {
+			t.Fatalf("%q was accepted", spec)
+		}
 	}
 }

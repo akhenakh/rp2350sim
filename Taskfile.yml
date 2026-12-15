@@ -192,6 +192,7 @@ tasks:
       - build
       - firmware:blinky
       - firmware:audio
+      - firmware:pcm5102a
       - firmware:midi
       - firmware:hid
       - firmware:hidgamepad
@@ -286,6 +287,14 @@ tasks:
       - '{{.EMU}} -fw {{.BUILD}}/audio.elf -seconds 1 -quiet -audio-pwm 0 -audio-out {{.BUILD}}/audio.wav'
       - '{{.BUILD}}/wavcheck -rate 48000 -channels 1 -freq 440 -freq-tol 30 -min-rms 0.1 {{.BUILD}}/audio.wav'
 
+  audio:test:pcm5102a:
+    desc: Run the PCM5102A I2S firmware and check the exported stereo WAV
+    deps: [build, firmware:pcm5102a]
+    cmds:
+      - go build -o {{.BUILD}}/wavcheck ./tools/wavcheck
+      - '{{.EMU}} -board pico2-pcm5102a -fw {{.BUILD}}/pcm5102a.elf -seconds 1 -quiet -audio-out {{.BUILD}}/pcm5102a.wav'
+      - '{{.BUILD}}/wavcheck -rate 44100 -rate-tol 50 -channels 2 -channel 0 -freq 440 -freq-tol 20 -min-rms 0.1 {{.BUILD}}/pcm5102a.wav'
+
   run:audio:
     desc: Decode the PWM audio demo to a WAV and report its properties
     deps: [build, firmware:audio]
@@ -293,6 +302,12 @@ tasks:
       - go build -o {{.BUILD}}/wavcheck ./tools/wavcheck
       - '{{.EMU}} -fw {{.BUILD}}/audio.elf -seconds 1 -audio-pwm 0 -audio-out {{.BUILD}}/audio-demo.wav'
       - '{{.BUILD}}/wavcheck {{.BUILD}}/audio-demo.wav'
+
+  run:pcm5102a:
+    desc: Play the PCM5102A I2S demo on the host and save the WAV
+    deps: [build, firmware:pcm5102a]
+    cmds:
+      - '{{.EMU}} -board pico2-pcm5102a -fw {{.BUILD}}/pcm5102a.elf -seconds 2 -audio-out {{.BUILD}}/pcm5102a.wav -audio-play'
 
   run:midi:
     desc: Run the USB-MIDI demo with the message monitor
@@ -341,6 +356,19 @@ tasks:
     cmds:
       - mkdir -p ../../{{.BUILD}}
       - '{{.TINYGO}} build -target={{.TARGET}} -o ../../{{.BUILD}}/audio.elf .'
+
+  firmware:pcm5102a:
+    desc: Build the PCM5102A I2S DAC example
+    dir: firmware/pcm5102a
+    sources:
+      - main.go
+      - go.mod
+      - go.sum
+    generates:
+      - '../../{{.BUILD}}/pcm5102a.elf'
+    cmds:
+      - mkdir -p ../../{{.BUILD}}
+      - '{{.TINYGO}} build -target={{.TARGET}} -o ../../{{.BUILD}}/pcm5102a.elf .'
 
   firmware:midi:
     desc: Build the TinyGo USB-MIDI + UART MIDI example
@@ -1226,6 +1254,13 @@ tasks:
     dir: cmd/simui
     cmds:
       - go run . --board pico2-audio --tab audio '../../{{.BUILD}}/audio.elf'
+
+  ui:pcm5102a:
+    desc: Run the UI on the PCM5102A I2S board and open the Audio tab
+    deps: [firmware:pcm5102a]
+    dir: cmd/simui
+    cmds:
+      - go run . --board pico2-pcm5102a --tab audio '../../{{.BUILD}}/pcm5102a.elf'
 
   ui:midi:
     desc: Run the UI on the USB-MIDI board and open the MIDI tab

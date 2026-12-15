@@ -61,6 +61,18 @@ if [ -x "$BUILD/wavcheck" ]; then
 	fi
 fi
 
+# --- PCM5102A I2S DAC: auto-detected 44.1 kHz stereo tone -------------------
+if [ -x "$BUILD/wavcheck" ] && [ -f "$BUILD/pcm5102a.elf" ]; then
+	"$EMU" -board pico2-pcm5102a -fw "$BUILD/pcm5102a.elf" -seconds 1 -quiet \
+		-audio-out "$BUILD/pcm5102a.wav" >/dev/null 2>&1
+	if "$BUILD/wavcheck" -rate 44100 -rate-tol 50 -channels 2 -channel 0 \
+		-freq 440 -freq-tol 20 -min-rms 0.1 "$BUILD/pcm5102a.wav" >>"$SMOKE_LOG" 2>&1; then
+		ok "PCM5102A I2S WAV"
+	else
+		bad "PCM5102A I2S WAV" "$(cat "$SMOKE_LOG")"
+	fi
+fi
+
 # --- USB-MIDI class endpoint and monitor -------------------------------------
 if [ -f "$BUILD/midi.elf" ]; then
 	out=$("$EMU" -fw "$BUILD/midi.elf" -seconds 1 -usb-midi -midi-monitor 2>&1)

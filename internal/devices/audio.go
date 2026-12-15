@@ -24,11 +24,17 @@ type AudioConfig struct {
 	BCLK, LRCLK, Data int
 	// PDM: Data and Clock; PWM/GPIO: Pin.
 	Clock, Pin int
-	// I2S slot width in bits (16, 24 or 32). PDM ignores it.
+	// I2S slot width in bits (16, 20, 24 or 32). Zero selects automatic
+	// detection from the BCLK/LRCK ratio, as the PCM5102A does. PDM and PWM
+	// ignore it.
 	Bits int
-	// I2S data delay in BCLK edges after WS (1 for Philips I2S, 0 for
-	// left-justified).
+	// I2S data delay in BCLK edges after the LRCK edge (1 for Philips I2S,
+	// 0 for left-justified).
 	Delay int
+	// LeftHigh selects the LRCK level that marks the left channel: false for
+	// Philips I2S (left is low), true for left-justified (left is high), as
+	// selected by the PCM5102A FMT pin.
+	LeftHigh bool
 	// PDM decimation (ones per sample).
 	Decimation int
 	// Output sample rate for the WAV file. Defaults to 48000.
@@ -57,6 +63,19 @@ type AudioDecoder struct {
 	haveL   bool
 	haveR   bool
 
+	// I2S format/clock tracking. autoBits follows the PCM5102A: the slot
+	// width is the BCLK count of the previous half-frame minus the format's
+	// delay bit. armed gates output until the first left slot after the
+	// width is known, so a discarded frame cannot mispair the channels.
+	autoBits      bool
+	curBits       int
+	bitsKnown     bool
+	armed         bool
+	halfEdges     int
+	slotDone      bool
+	lastLeftCycle uint64
+	detectedRate  int
+
 	pdmBits int
 	pdmOnes int
 
@@ -66,14 +85,24 @@ type AudioDecoder struct {
 	pwmWindow    uint64
 }
 
-// NewAudio creates a decoder. cfg.Rate/Channels/Bits/Decimation are filled in
-// with defaults when zero.
+// NewAudio creates a decoder. Channels and Decimation are filled in with
+// defaults when zero. For I2S, Bits=0 and Rate=0 select automatic slot-width
+// and LRCK-rate detection; PDM/PWM use 16 bits and 48 kHz when zero.
 func NewAudio(chip *rp2350.Chip, cfg AudioConfig) *AudioDecoder {
-	if cfg.Rate <= 0 {
-		cfg.Rate = 48000
-	}
-	if cfg.Bits <= 0 || cfg.Bits > 32 {
-		cfg.Bits = 16
+	if cfg.Kind == AudioI2S {
+		if cfg.Bits < 0 || cfg.Bits > 32 {
+			cfg.Bits = 0
+		}
+		if cfg.Rate < 0 {
+			cfg.Rate = 0
+		}
+	} else {
+		if cfg.Rate <= 0 {
+			cfg.Rate = 48000
+		}
+		if cfg.Bits <= 0 || cfg.Bits > 32 {
+			cfg.Bits = 16
+		}
 	}
 	if cfg.Decimation <= 0 {
 		cfg.Decimation = 64
@@ -86,9 +115,21 @@ func NewAudio(chip *rp2350.Chip, cfg AudioConfig) *AudioDecoder {
 		}
 	}
 	d := &AudioDecoder{chip: chip, cfg: cfg}
-	// Ten minutes is plenty for a test capture and bounds memory.
-	d.limit = cfg.Rate * cfg.Channels * 60 * 10
-	d.pwmWindow = uint64(rp2350.SysClkHz) / uint64(cfg.Rate)
+	d.autoBits = cfg.Kind == AudioI2S && cfg.Bits == 0
+	d.curBits = cfg.Bits
+	if d.curBits <= 0 {
+		d.curBits = 16
+	}
+	d.bitsKnown = !d.autoBits
+	d.armed = !d.autoBits
+	// Ten minutes is plenty for a test capture and bounds memory. An
+	// automatic rate uses the 48 kHz default until LRCK is measured.
+	limitRate := cfg.Rate
+	if limitRate <= 0 {
+		limitRate = 48000
+	}
+	d.limit = limitRate * cfg.Channels * 60 * 10
+	d.pwmWindow = uint64(rp2350.SysClkHz) / uint64(limitRate)
 	if d.pwmWindow == 0 {
 		d.pwmWindow = 1
 	}
@@ -106,8 +147,29 @@ func NewAudio(chip *rp2350.Chip, cfg AudioConfig) *AudioDecoder {
 	return d
 }
 
-// Config returns the effective configuration.
+// Config returns the effective configuration. Bits and Rate are zero for
+// automatic I2S detection.
 func (d *AudioDecoder) Config() AudioConfig { return d.cfg }
+
+// Rate returns the WAV sample rate: the configured rate, or the rate measured
+// from LRCK when automatic.
+func (d *AudioDecoder) Rate() int {
+	if d.cfg.Rate > 0 {
+		return d.cfg.Rate
+	}
+	if d.detectedRate > 0 {
+		return d.detectedRate
+	}
+	return 48000
+}
+
+// DetectedBits returns the I2S slot width currently in use (configured or
+// measured).
+func (d *AudioDecoder) DetectedBits() int { return d.curBits }
+
+// DetectedRate returns the LRCK rate measured from the wire, or zero before a
+// full frame has been seen.
+func (d *AudioDecoder) DetectedRate() int { return d.detectedRate }
 
 // onPin consumes one edge. I2S samples the data line on BCLK rises, PDM on
 // clock rises, and PWM/GPIO integrates the high time instead of polling.
@@ -133,23 +195,49 @@ func (d *AudioDecoder) onPin(pin int, level bool) {
 }
 
 func (d *AudioDecoder) sampleI2S() {
+	now := d.chip.Cycles
 	ws := d.chip.Pins.Level(d.cfg.LRCLK)
 	if !d.started {
-		// The first observed frame is a frame boundary even when LRCLK is
-		// already low, so apply the Philips delay for it too.
+		// The first observed half-frame is a boundary even when LRCK is
+		// already at either level, so apply the format's delay for it too.
 		d.started = true
 		d.lastWS = ws
-		d.skip = d.cfg.Delay
-		d.bits = 0
-		d.shift = 0
+		if ws == d.cfg.LeftHigh {
+			d.lastLeftCycle = now
+		}
+		d.beginSlot()
 	} else if ws != d.lastWS {
+		// The half-frame just completed measured the BCLK/LRCK ratio. For
+		// Philips I2S one of those edges is the delay bit; left-justified
+		// starts at the data MSB.
+		if d.autoBits {
+			if n := d.halfEdges - d.cfg.Delay; n >= 8 && n <= 32 {
+				d.curBits = n
+				d.bitsKnown = true
+			}
+		}
+		// Measure full frames between left-channel starts, not half-frames:
+		// the LRCK change is observed on the first BCK rise after it, and
+		// the two half-frames can carry a different number of low cycles.
+		if ws == d.cfg.LeftHigh {
+			if d.lastLeftCycle != 0 && now > d.lastLeftCycle {
+				period := now - d.lastLeftCycle
+				rate := int((uint64(rp2350.SysClkHz) + period/2) / period)
+				if rate >= 1000 && rate <= 384000 {
+					d.detectedRate = rate
+				}
+			}
+			d.lastLeftCycle = now
+		}
 		d.lastWS = ws
-		d.skip = d.cfg.Delay
-		d.bits = 0
-		d.shift = 0
+		d.beginSlot()
 	}
+	d.halfEdges++
 	if d.skip > 0 {
 		d.skip--
+		return
+	}
+	if d.slotDone {
 		return
 	}
 	bit := uint32(0)
@@ -158,28 +246,47 @@ func (d *AudioDecoder) sampleI2S() {
 	}
 	d.shift = d.shift<<1 | bit
 	d.bits++
-	if d.bits < d.cfg.Bits {
+	if d.bits < d.curBits {
 		return
 	}
-	sample := sampleFromBits(d.shift, d.cfg.Bits)
+	sample := sampleFromBits(d.shift, d.curBits)
 	d.bits = 0
 	d.shift = 0
+	d.slotDone = true
+	if !d.bitsKnown {
+		return
+	}
 	if d.cfg.Channels == 1 {
 		d.append(sample)
 		return
 	}
-	if ws {
-		d.right = sample
-		d.haveR = true
-	} else {
+	if d.autoBits && !d.armed {
+		if ws != d.cfg.LeftHigh {
+			return
+		}
+		d.armed = true
+	}
+	if ws == d.cfg.LeftHigh {
 		d.left = sample
 		d.haveL = true
+	} else {
+		d.right = sample
+		d.haveR = true
 	}
 	if d.haveL && d.haveR {
 		d.append(d.left)
 		d.append(d.right)
 		d.haveL, d.haveR = false, false
 	}
+}
+
+// beginSlot resets the per-half-frame decode state.
+func (d *AudioDecoder) beginSlot() {
+	d.bits = 0
+	d.shift = 0
+	d.skip = d.cfg.Delay
+	d.halfEdges = 0
+	d.slotDone = false
 }
 
 func (d *AudioDecoder) samplePDM() {
@@ -278,8 +385,9 @@ func (d *AudioDecoder) WAV() []byte {
 	binary.LittleEndian.PutUint32(out[16:], 16)
 	binary.LittleEndian.PutUint16(out[20:], 1) // PCM
 	binary.LittleEndian.PutUint16(out[22:], uint16(d.cfg.Channels))
-	binary.LittleEndian.PutUint32(out[24:], uint32(d.cfg.Rate))
-	binary.LittleEndian.PutUint32(out[28:], uint32(d.cfg.Rate*d.cfg.Channels*2))
+	rate := d.Rate()
+	binary.LittleEndian.PutUint32(out[24:], uint32(rate))
+	binary.LittleEndian.PutUint32(out[28:], uint32(rate*d.cfg.Channels*2))
 	binary.LittleEndian.PutUint16(out[32:], uint16(d.cfg.Channels*2)) // block align
 	binary.LittleEndian.PutUint16(out[34:], 16)
 	copy(out[36:], "data")

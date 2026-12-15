@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -10,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/akhenakh/rp2350sim/internal/devices"
 	. "go.hasen.dev/shirei"
 	. "go.hasen.dev/shirei/widgets"
 )
@@ -25,51 +25,11 @@ var (
 // decoded GPIO/PWM square wave is full scale (0 dBFS), and a pin parked high
 // decodes as DC; either can be loud enough to damage speakers or hearing when
 // played through a system mixer at normal volume.
-const playbackGain = 0.2
+const playbackGain = devices.PlaybackGain
 
 // safePlaybackWAV removes the DC offset and applies playbackGain to a PCM16
 // WAV capture before it is handed to a host player.
-func safePlaybackWAV(wav []byte) []byte {
-	out := append([]byte(nil), wav...)
-	if len(out) <= 44 {
-		return out
-	}
-	raw := out[44:]
-	n := len(raw) / 2
-	if n == 0 {
-		return out
-	}
-	channels := int(binary.LittleEndian.Uint16(out[22:]))
-	if channels < 1 || channels > 8 {
-		channels = 1
-	}
-	// Remove the DC offset per channel: a stereo I2S capture can have a
-	// different bias on each slot.
-	sums := make([]float64, channels)
-	counts := make([]float64, channels)
-	for i := range n {
-		ch := i % channels
-		sums[ch] += float64(int16(binary.LittleEndian.Uint16(raw[i*2:])))
-		counts[ch]++
-	}
-	means := make([]float64, channels)
-	for ch := range channels {
-		if counts[ch] > 0 {
-			means[ch] = sums[ch] / counts[ch]
-		}
-	}
-	for i := range n {
-		ch := i % channels
-		v := (float64(int16(binary.LittleEndian.Uint16(raw[i*2:]))) - means[ch]) * playbackGain
-		if v > 32767 {
-			v = 32767
-		} else if v < -32768 {
-			v = -32768
-		}
-		binary.LittleEndian.PutUint16(raw[i*2:], uint16(int16(v)))
-	}
-	return out
-}
+func safePlaybackWAV(wav []byte) []byte { return devices.PlaybackWAV(wav, playbackGain) }
 
 func audioPanel(snap MachineState) {
 	wave := emu.AudioWave(2048)
@@ -192,30 +152,18 @@ func playAudio(wav []byte) error {
 		return err
 	}
 	_ = f.Close()
-	candidates := [][]string{
-		{"paplay", name},
-		{"aplay", "-q", name},
-		{"afplay", name},
-		{"ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", name},
+	cmd, err := devices.StartHostPlayer(name)
+	if err != nil {
+		_ = os.Remove(name)
+		return err
 	}
-	for _, c := range candidates {
-		if _, err := exec.LookPath(c[0]); err != nil {
-			continue
-		}
-		cmd := exec.Command(c[0], c[1:]...)
-		if err := cmd.Start(); err != nil {
-			continue
-		}
-		audioCmd = cmd
-		audioTmpWAV = name
-		go func() {
-			_ = cmd.Wait()
-			_ = os.Remove(name)
-		}()
-		return nil
-	}
-	_ = os.Remove(name)
-	return fmt.Errorf("no host audio player (paplay, aplay, afplay, ffplay)")
+	audioCmd = cmd
+	audioTmpWAV = name
+	go func() {
+		_ = cmd.Wait()
+		_ = os.Remove(name)
+	}()
+	return nil
 }
 
 func stopAudio() {

@@ -82,8 +82,9 @@ type AudioDevice struct {
 	Data       int    `yaml:"data"`
 	Clock      int    `yaml:"clock"`
 	Pin        int    `yaml:"pin"`
-	Bits       int    `yaml:"bits"`
-	Rate       int    `yaml:"rate"`
+	Format     string `yaml:"format"` // i2s or left (PCM5102A FMT)
+	Bits       int    `yaml:"bits"`   // 0 = auto-detect for I2S
+	Rate       int    `yaml:"rate"`   // 0 = auto-detect for I2S
 	Decimation int    `yaml:"decimation"`
 }
 
@@ -940,14 +941,33 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 					return nil, fmt.Errorf("boards: %s: audio %s: %w", b.ID, d.Kind, err)
 				}
 			}
-			if d.Rate <= 0 {
-				d.Rate = 48000
+			switch strings.ToLower(d.Format) {
+			case "", "i2s", "philips":
+				d.Format = "i2s"
+			case "left", "lj", "left-justified", "leftjustified":
+				d.Format = "left"
+			default:
+				return nil, fmt.Errorf("boards: %s: audio format must be i2s or left", b.ID)
 			}
-			if d.Bits <= 0 {
-				d.Bits = 16
+			if d.Kind != "i2s" && d.Format != "i2s" {
+				return nil, fmt.Errorf("boards: %s: audio format only applies to kind i2s", b.ID)
 			}
-			if d.Bits > 32 {
-				return nil, fmt.Errorf("boards: %s: audio bits must be 1..32", b.ID)
+			if d.Bits < 0 || d.Bits > 32 {
+				return nil, fmt.Errorf("boards: %s: audio bits must be 0 (auto) or 1..32", b.ID)
+			}
+			if d.Kind == "i2s" {
+				// Zero selects automatic slot-width and rate detection, as
+				// the PCM5102A does.
+			} else {
+				if d.Bits == 0 {
+					d.Bits = 16
+				}
+				if d.Rate <= 0 {
+					d.Rate = 48000
+				}
+			}
+			if d.Rate < 0 || d.Rate > 384000 {
+				return nil, fmt.Errorf("boards: %s: audio rate must be 0 (auto) or 1..384000", b.ID)
 			}
 			if d.Decimation <= 0 {
 				d.Decimation = 64

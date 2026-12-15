@@ -424,19 +424,25 @@ must not conflict with another device pin.
 | `bclk`, `lrclk`, `data` | i2s | bit clock, word clock, data |
 | `data`, `clock` | pdm | data and clock |
 | `pin` | pwm | PWM/GPIO audio pin |
-| `bits` | all | sample bits, default 16 (1–32) |
-| `rate` | all | sample rate, default 48000 |
+| `format` | i2s | `i2s` (Philips, LRCK low = left) or `left` (left-justified, LRCK high = left; PCM5102A FMT high) |
+| `bits` | all | sample bits (1–32); `0` auto-detects the I2S slot width from BCLK/LRCK |
+| `rate` | all | sample rate; `0` auto-detects I2S LRCK |
 | `decimation` | pdm | decimation ratio, default 64 |
 
 ```yaml
 audio:
   kind: i2s
-  bclk: 0
-  lrclk: 1
+  bclk: 3
+  lrclk: 4
   data: 2
-  rate: 48000
-  bits: 16
+  format: left
+  bits: 0
+  rate: 0
 ```
+
+The PCM5102A is a pin-only DAC: `format: left`, `bits: 0` and `rate: 0` match
+its FMT pin high, automatic 16/20/24/32-bit detection and LRCK-derived sample
+rate.
 
 ## `midi`
 

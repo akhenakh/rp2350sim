@@ -1207,7 +1207,7 @@ func (e *Machine) AudioInfo() (rate, channels, samples int) {
 		return 0, 0, 0
 	}
 	cfg := e.audio.Config()
-	return cfg.Rate, cfg.Channels, e.audio.Len()
+	return e.audio.Rate(), cfg.Channels, e.audio.Len()
 }
 
 // AudioWave returns the most recent maxSamples, so the waveform view shows a
@@ -1676,10 +1676,15 @@ func (e *Machine) resetChip() {
 			case "pdm":
 				kind = devices.AudioPDM
 			}
+			delay, leftHigh := 1, false
+			switch strings.ToLower(d.Format) {
+			case "left", "lj", "left-justified", "leftjustified":
+				delay, leftHigh = 0, true
+			}
 			e.audio = devices.NewAudio(c, devices.AudioConfig{
 				Kind: kind, BCLK: d.BCLK, LRCLK: d.LRCLK, Data: d.Data,
-				Clock: d.Clock, Pin: d.Pin, Bits: d.Bits, Delay: 1,
-				Decimation: d.Decimation, Rate: d.Rate,
+				Clock: d.Clock, Pin: d.Pin, Bits: d.Bits, Delay: delay,
+				LeftHigh: leftHigh, Decimation: d.Decimation, Rate: d.Rate,
 			})
 		}
 
@@ -3663,7 +3668,7 @@ func (e *Machine) Snapshot() MachineState {
 	}
 	if e.audio != nil {
 		cfg := e.audio.Config()
-		s.AudioRate = cfg.Rate
+		s.AudioRate = e.audio.Rate()
 		s.AudioChannels = cfg.Channels
 		s.AudioSamples = e.audio.Len()
 	}

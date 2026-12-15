@@ -182,3 +182,42 @@ func TestNRF24ScenarioCompiles(t *testing.T) {
 		t.Fatalf("step = %+v", got)
 	}
 }
+
+func TestPCM5102ABoardAudio(t *testing.T) {
+	boards, err := parseBoards([]byte(`boards:
+  - id: pcm
+    audio:
+      kind: i2s
+      bclk: 3
+      lrclk: 4
+      data: 2
+      format: left
+      bits: 0
+      rate: 0
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := boards[0].Audio
+	if a == nil || a.Format != "left" || a.Bits != 0 || a.Rate != 0 || a.BCLK != 3 || a.LRCLK != 4 || a.Data != 2 {
+		t.Fatalf("audio = %+v", a)
+	}
+	for _, yaml := range []string{
+		`boards:
+  - id: badformat
+    audio: {kind: i2s, bclk: 3, lrclk: 4, data: 2, format: right}
+`,
+		`boards:
+  - id: badbits
+    audio: {kind: i2s, bclk: 3, lrclk: 4, data: 2, bits: 40}
+`,
+		`boards:
+  - id: badrate
+    audio: {kind: i2s, bclk: 3, lrclk: 4, data: 2, rate: -1}
+`,
+	} {
+		if _, err := parseBoards([]byte(yaml), ""); err == nil {
+			t.Fatalf("invalid audio board was accepted:\n%s", yaml)
+		}
+	}
+}
