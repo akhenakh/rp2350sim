@@ -1204,6 +1204,37 @@ func TestPIOIRQSetWinsOverSameCycleClear(t *testing.T) {
 	}
 }
 
+// A WAIT IRQ in the same cycle another SM sets the flag must observe the
+// pre-cycle flag: it stays stalled, the set wins, and the following cycle it
+// completes and clears the flag. Clearing on the set cycle while completing
+// would swallow the clear and let one IRQ feed two waits.
+func TestPIOWaitIRQSeesPreCycleFlags(t *testing.T) {
+	c := newPIOConformanceChip()
+	p := c.pio[0]
+	p.mem[0] = 0xC002 // irq set 2
+	p.mem[1] = 0xA042 // nop
+	p.mem[2] = 0x20C2 // wait 1 irq 2
+	p.mem[3] = 0xA042 // nop
+	p.sm[1].pc = 2
+	c.Write32(pioBase0, 1|2) // enable SM0 and SM1
+
+	p.tick()
+	if p.irq&(1<<2) == 0 {
+		t.Fatalf("same-cycle IRQ set was lost: irq=%#x", p.irq)
+	}
+	if !p.sm[1].stalled || p.sm[1].pc != 2 {
+		t.Fatalf("WAIT completed on the set cycle: stalled=%v pc=%d", p.sm[1].stalled, p.sm[1].pc)
+	}
+
+	p.tick()
+	if p.irq&(1<<2) != 0 {
+		t.Fatalf("WAIT did not clear the flag on the next cycle: irq=%#x", p.irq)
+	}
+	if p.sm[1].stalled || p.sm[1].pc != 3 {
+		t.Fatalf("WAIT did not complete on the next cycle: stalled=%v pc=%d", p.sm[1].stalled, p.sm[1].pc)
+	}
+}
+
 // FIFO join edge cases: both joins disable both FIFOs, and a disabled FIFO
 // reports both full and empty in FSTAT.
 func TestPIOFIFOJoinBothAndFSTAT(t *testing.T) {

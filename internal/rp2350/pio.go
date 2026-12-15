@@ -57,10 +57,16 @@ type pioBlock struct {
 
 	// irqStamp identifies the current PIO cycle; irqSetCycle/irqSetMask
 	// record which IRQ flags were set in it so a same-cycle clear cannot
-	// override a set (datasheet 11.2.8 / 11.4.11.3).
-	irqStamp    uint64
-	irqSetCycle uint64
-	irqSetMask  uint8
+	// override a set (datasheet 11.2.8 / 11.4.11.3). irqBefore snapshots the
+	// flags visible at the start of the current block tick: SMs execute in
+	// parallel on a real PIO, so a WAIT or STATUS read in the same cycle
+	// must not observe another SM's set (or its clear may be swallowed).
+	irqStamp     uint64
+	irqSetCycle  uint64
+	irqSetMask   uint8
+	irqBefore    uint32
+	irqGenBefore uint64
+	irqTick      bool
 
 	// Generation counters bump on every change to state a stalled SM's
 	// resume condition reads: the raw IRQ flag word (irqGen), the
@@ -338,6 +344,9 @@ func (p *pioBlock) reset() {
 	p.irqStamp = 0
 	p.irqSetCycle = ^uint64(0)
 	p.irqSetMask = 0
+	p.irqBefore = 0
+	p.irqGenBefore = 0
+	p.irqTick = false
 	p.outVal = 0
 	p.outOE = 0
 	p.fdebug = 0
@@ -617,6 +626,17 @@ func normalizePIOFIFOJoin(v uint32) uint32 {
 		v &^= 1<<14 | 1<<15
 	}
 	return v
+}
+
+// irqVisible returns the IRQ flags visible to an instruction executed during
+// the current block tick. A tick's SMs run concurrently on hardware, so reads
+// see the flags as they were at the start of the cycle; writes still act on
+// p.irq and resolve set-over-clear at the end of the tick.
+func (p *pioBlock) irqVisible() uint32 {
+	if p.irqTick {
+		return p.irqBefore
+	}
+	return p.irq
 }
 
 // setIRQFlags raises flags for cycle, recording the set for same-cycle
@@ -1839,7 +1859,7 @@ func (s *pioSM) execWait(instr uint16) bool {
 		if p == nil {
 			return false
 		}
-		if (p.irq&(1<<uint(flag)) != 0) != pol {
+		if (p.irqVisible()&(1<<uint(flag)) != 0) != pol {
 			return false
 		}
 		if pol {
@@ -2143,7 +2163,7 @@ func (s *pioSM) movStatus() uint32 {
 		} else if n >= 16 && n < 24 {
 			p = s.p.chip.pio[(s.p.id+1)%3]
 		}
-		if p != nil && p.irq&(1<<uint(flag)) != 0 {
+		if p != nil && p.irqVisible()&(1<<uint(flag)) != 0 {
 			return ^uint32(0)
 		}
 	}
@@ -2175,7 +2195,7 @@ func (s *pioSM) execIrq(instr uint16) bool {
 		p.updateIRQ()
 	case 1: // set and wait for software to clear
 		if s.stalled && s.stallKind == pioStallIRQ {
-			return p.irq&(1<<uint(flag)) == 0
+			return p.irqVisible()&(1<<uint(flag)) == 0
 		}
 		p.setIRQFlags(1<<uint(flag), s.p.irqStamp)
 		p.bumpIRQGen()
@@ -2440,7 +2460,7 @@ func (s *pioSM) stallBlocked() bool {
 	switch s.stallKind {
 	case pioStallWait:
 		if s.waitIRQBlock != nil {
-			return (s.waitIRQBlock.irq&s.waitIRQBit != 0) != s.waitPol
+			return (s.waitIRQBlock.irqVisible()&s.waitIRQBit != 0) != s.waitPol
 		}
 		if s.p.inputBypass&s.waitBypassBit != 0 {
 			return false // bypass pins read the raw pad; let tick() decide
@@ -2448,7 +2468,7 @@ func (s *pioSM) stallBlocked() bool {
 		level := s.waitInRange && s.p.inputSync2&(uint64(1)<<uint(s.waitPin)) != 0
 		return level != s.waitPol
 	case pioStallIRQ:
-		return s.waitIRQBlock.irq&s.waitIRQBit != 0
+		return s.waitIRQBlock.irqVisible()&s.waitIRQBit != 0
 	case pioStallPush, pioStallInPush:
 		return s.rxFull()
 	default:
@@ -2529,6 +2549,12 @@ func (s *pioSM) parkSM(now, wakeCycle uint64) {
 	s.wakeGenPtr = s.genPtr(s.wakeKind, s.wakeBlock)
 	if s.wakeGenPtr != nil {
 		s.wakeGen = *s.wakeGenPtr
+		// A same-tick IRQ set is hidden from WAIT reads by the
+		// pre-cycle flag snapshot, so park against the generation
+		// from before this tick: the next tick must wake and see it.
+		if s.wakeKind == wakeIRQ && s.wakeBlock != nil && s.wakeBlock.irqTick {
+			s.wakeGen = s.wakeBlock.irqGenBefore
+		}
 	}
 	s.parkBudget = wakeCycle - now
 }
@@ -2653,6 +2679,9 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		return
 	}
 	p.irqStamp++
+	p.irqBefore = p.irq
+	p.irqGenBefore = p.irqGen
+	p.irqTick = true
 	pins := p.chip.Pins
 	oldOut, oldOE := pins.Out, pins.OE
 	pins.suppressNotify++
@@ -2703,6 +2732,7 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 		}
 		s.tickPulsed(pulsed)
 	}
+	p.irqTick = false
 	pins.suppressNotify--
 	// Report only the net per-pin transition after all SMs' writes in
 	// this cycle are collated (highest-numbered SM wins per GPIO). Flush

@@ -95,6 +95,9 @@ func (p *pioBlock) restore(s PIOState) {
 	p.irqStamp = 0
 	p.irqSetCycle = ^uint64(0)
 	p.irqSetMask = 0
+	p.irqBefore = 0
+	p.irqGenBefore = 0
+	p.irqTick = false
 	p.outVal = s.OutVal
 	p.outOE = s.OutOE
 	p.fdebug = s.FDebug

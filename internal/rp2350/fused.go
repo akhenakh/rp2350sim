@@ -1508,7 +1508,17 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 			c.Cycles = next
 		}
 		// SysTick, then microsecond peripherals, then PWM — the
-		// tickPeripherals order, serviced at this event cycle.
+		// tickPeripherals order, serviced at this event cycle. Snapshot
+		// the PIO IRQ flags before any event action, like one block tick
+		// in the interpreter: SMs execute concurrently, so a WAIT in this
+		// cycle sees the pre-cycle flags even if another SM sets one.
+		for _, p := range c.pio {
+			if p != nil {
+				p.irqBefore = p.irq
+				p.irqGenBefore = p.irqGen
+				p.irqTick = true
+			}
+		}
 		progress := false
 		for i := range c.ppb {
 			if s := &c.ppb[i].tick; s.enabled() && c.Cycles >= s.nextAt {
@@ -1558,6 +1568,11 @@ func (c *Chip) runFusedLine(budget uint64) (uint64, bool) {
 		if f.rowIRQAt == c.Cycles {
 			f.doRowIRQ()
 			progress = true
+		}
+		for _, p := range c.pio {
+			if p != nil {
+				p.irqTick = false
+			}
 		}
 		if c.Cycles >= c.deadlineNext {
 			c.runDeadlines()

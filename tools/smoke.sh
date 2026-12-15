@@ -755,6 +755,16 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 		else
 			bad "UI self-update banner" "$(cat "$SMOKE_LOG")"
 		fi
+		if [ -x "$BUILD/pngcheck" ]; then
+			out=$("$EMU" -board touch-lcd4 -fw "$C_BUILD/lcd4.elf" -seconds 1.2 -quiet \
+				-lcd-png "$BUILD/lcd4-smoke.png" 2>&1)
+			if "$BUILD/pngcheck" -w 480 -h 480 -colors 20 -nonblack-row 400 \
+				"$BUILD/lcd4-smoke.png" >>"$SMOKE_LOG" 2>&1; then
+				ok "ST7701 RGB full-height frame"
+			else
+				bad "ST7701 RGB full-height frame" "$out" "$(cat "$SMOKE_LOG")"
+			fi
+		fi
 		out=$("$EMU" -fw "$C_BUILD/blinky.elf" -seconds 0.6 -trace-pins 25 2>&1)
 		n=$(grep -c '"msg":"pin change","pin":25,' <<<"$out")
 		if [ "$n" -ge 2 ]; then ok "C blinky toggles GP25 ($n edges)"; else bad "C blinky GP25" "$out"; fi
