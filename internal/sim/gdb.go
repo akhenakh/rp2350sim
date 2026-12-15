@@ -131,7 +131,7 @@ func (t *gdbTarget) WriteMemory(addr uint32, data []byte) error {
 	}
 	for i, b := range data {
 		a := addr + uint32(i)
-		if a >= rp2350.FlashBase && a < rp2350.FlashBase+rp2350.FlashSize {
+		if a >= rp2350.FlashBase && a < rp2350.FlashBase+t.m.chip.FlashSize() {
 			t.m.chip.PokeFlash(a, b)
 			continue
 		}

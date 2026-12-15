@@ -1415,7 +1415,7 @@ func (e *Machine) FlashUF2(name string, data []byte) error {
 		e.mu.Unlock()
 		return err
 	}
-	if err := img.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
+	if err := img.ValidateBoot(rp2350.FlashBase, e.flashSizeBytes(), rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
 		e.mu.Lock()
 		e.errText = err.Error()
 		e.mu.Unlock()
@@ -1450,6 +1450,21 @@ func (e *Machine) FlashUF2(name string, data []byte) error {
 	return nil
 }
 
+// flashSizeLocked returns the board's flash size. The caller holds e.mu.
+func (e *Machine) flashSizeLocked() uint32 {
+	if e.board != nil {
+		return e.board.FlashSizeBytes()
+	}
+	return rp2350.FlashSize
+}
+
+// flashSizeBytes returns the board's flash size under the machine lock.
+func (e *Machine) flashSizeBytes() uint32 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.flashSizeLocked()
+}
+
 // resetChip builds a fresh machine and attaches the selected board's devices.
 // Programmed OTP rows are fuses: unless a board was just selected, they are
 // carried into the new chip so Reset, Load and watch reloads behave like a
@@ -1463,6 +1478,11 @@ func (e *Machine) resetChip() {
 		carried = e.chip.OTPRowsCopy()
 	}
 	c := rp2350.New()
+	if b := e.board; b != nil {
+		if err := c.ConfigureFlash(b.FlashSizeBytes()); err != nil {
+			e.errText = err.Error()
+		}
+	}
 	if e.otpFresh {
 		e.otpSeeded = otpfile.Apply(c, e.otpSeed)
 		e.otpFresh = false
@@ -2795,8 +2815,8 @@ func (e *Machine) loadLocked() error {
 		data, err := os.ReadFile(e.flashPath)
 		switch {
 		case err == nil:
-			if len(data) > rp2350.FlashSize {
-				return fmt.Errorf("flash image is %d bytes, limit is %d", len(data), rp2350.FlashSize)
+			if limit := e.flashSizeLocked(); len(data) > int(limit) {
+				return fmt.Errorf("flash image is %d bytes, limit is %d", len(data), limit)
 			}
 			backing = data
 		case os.IsNotExist(err) && e.img != nil:
@@ -2958,15 +2978,16 @@ func (e *Machine) loadFlash(path string, start, preservePause bool) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > rp2350.FlashSize {
-		return fmt.Errorf("flash image is %d bytes, limit is %d", len(data), rp2350.FlashSize)
+	flashSize := e.flashSizeBytes()
+	if len(data) > int(flashSize) {
+		return fmt.Errorf("flash image is %d bytes, limit is %d", len(data), flashSize)
 	}
 	head, err := rp2350.BootVector(data)
 	if err != nil {
 		return err
 	}
 	check := &firmware.Image{Format: "flash", Segments: []firmware.Segment{{Addr: rp2350.FlashBase, Data: head}}}
-	if err := check.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
+	if err := check.ValidateBoot(rp2350.FlashBase, flashSize, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
 		return err
 	}
 	e.mu.Lock()
@@ -3014,7 +3035,7 @@ func (e *Machine) LoadPaused(path string) error {
 func (e *Machine) loadFirmware(path string, start, preservePause bool) error {
 	img, err := firmware.Load(path)
 	if err == nil {
-		err = img.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize)
+		err = img.ValidateBoot(rp2350.FlashBase, e.flashSizeBytes(), rp2350.SRAMBase, rp2350.SRAMSize)
 	}
 	if err != nil {
 		e.mu.Lock()
@@ -3034,7 +3055,7 @@ func (e *Machine) loadFirmware(path string, start, preservePause bool) error {
 func (e *Machine) LoadBytes(name string, data []byte, start bool) error {
 	img, err := firmware.Parse(name, data)
 	if err == nil {
-		err = img.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize)
+		err = img.ValidateBoot(rp2350.FlashBase, e.flashSizeBytes(), rp2350.SRAMBase, rp2350.SRAMSize)
 	}
 	if err != nil {
 		e.mu.Lock()

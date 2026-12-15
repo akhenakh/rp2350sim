@@ -66,6 +66,18 @@ type BoardDef struct {
 	// HSTX enables the DVI tab: it decodes the HSTX command stream into a
 	// framebuffer for Pico DVI demos.
 	HSTX bool `yaml:"hstx"`
+	// FlashSizeMB is the external flash size in MiB (1, 2, 4, 8, 16 or 32).
+	// Zero means the default 16 MiB. A 32 MiB part uses both QMI chip selects
+	// (CS0 + CS1) and replaces PSRAM on CS1.
+	FlashSizeMB int `yaml:"flash_size_mb"`
+}
+
+// FlashSizeBytes returns the board's flash size in bytes, defaulting to 16 MiB.
+func (b *BoardDef) FlashSizeBytes() uint32 {
+	if b == nil || b.FlashSizeMB == 0 {
+		return 16 << 20
+	}
+	return uint32(b.FlashSizeMB) << 20
 }
 
 // MIDIDevice selects the MIDI source for the MIDI tab.
@@ -740,6 +752,15 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 		ids[b.ID] = true
 		if b.Name == "" {
 			b.Name = b.ID
+		}
+		switch b.FlashSizeMB {
+		case 0, 1, 2, 4, 8, 16:
+		case 32:
+			if b.PSRAM != nil {
+				return nil, fmt.Errorf("boards: %s: flash_size_mb 32 uses QMI chip select 1 and conflicts with psram", b.ID)
+			}
+		default:
+			return nil, fmt.Errorf("boards: %s: flash_size_mb must be 0 (16 MiB default), 1, 2, 4, 8, 16 or 32", b.ID)
 		}
 		if b.OTP != nil {
 			if err := PrepareOTP(b.OTP, baseDir); err != nil {

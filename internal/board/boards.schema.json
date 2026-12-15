@@ -52,6 +52,19 @@
           "type": "boolean",
           "description": "Enable the DVI/HSTX tab"
         },
+        "flash_size_mb": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2,
+            4,
+            8,
+            16,
+            32
+          ],
+          "description": "External flash size in MiB; 0/omitted is 16 MiB, 32 uses QMI CS0+CS1 and conflicts with psram"
+        },
         "lcd": {
           "$ref": "#/$defs/lcd"
         },

@@ -221,3 +221,35 @@ func TestPCM5102ABoardAudio(t *testing.T) {
 		}
 	}
 }
+
+func TestFlashSizeBoard(t *testing.T) {
+	boards, err := parseBoards([]byte(`boards:
+  - id: small
+    flash_size_mb: 4
+  - id: default
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := boards[0].FlashSizeBytes(); got != 4<<20 {
+		t.Fatalf("small board flash = %d, want 4 MiB", got)
+	}
+	if got := boards[1].FlashSizeBytes(); got != 16<<20 {
+		t.Fatalf("default board flash = %d, want 16 MiB", got)
+	}
+	for _, yaml := range []string{
+		`boards:
+  - id: bad
+    flash_size_mb: 3
+`,
+		`boards:
+  - id: bad32
+    flash_size_mb: 32
+    psram: {size_mb: 8}
+`,
+	} {
+		if _, err := parseBoards([]byte(yaml), ""); err == nil {
+			t.Fatalf("invalid flash board was accepted:\n%s", yaml)
+		}
+	}
+}

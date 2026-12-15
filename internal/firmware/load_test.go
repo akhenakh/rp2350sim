@@ -99,11 +99,11 @@ func TestValidateBootVectors(t *testing.T) {
 
 func TestLoadRejectsOversizedRawImage(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "oversized.bin")
-	if err := os.WriteFile(path, make([]byte, firmwareFlashSize+1), 0o600); err != nil {
+	if err := os.WriteFile(path, make([]byte, firmwareFlashMaxSize+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(path); err == nil {
-		t.Fatal("raw image larger than flash was accepted")
+		t.Fatal("raw image larger than the 32 MiB flash maximum was accepted")
 	}
 }
 
@@ -140,8 +140,8 @@ func TestLoadELFRejectsInvalidSegments(t *testing.T) {
 		paddr  uint32
 		filesz uint32
 	}{
-		{name: "oversized", paddr: firmwareFlashBase, filesz: firmwareFlashSize + 1},
-		{name: "outside flash", paddr: firmwareFlashBase + firmwareFlashSize - 1, filesz: 4},
+		{name: "oversized", paddr: firmwareFlashBase, filesz: firmwareFlashMaxSize + 1},
+		{name: "outside flash", paddr: firmwareFlashBase + firmwareFlashMaxSize - 1, filesz: 4},
 		{name: "address overflow", paddr: ^uint32(0) - 1, filesz: 4},
 		{name: "unmapped destination", paddr: 0x30000000, filesz: 4},
 	}
@@ -160,7 +160,7 @@ func TestLoadUF2RejectsInvalidSegments(t *testing.T) {
 		addr uint32
 		data []byte
 	}{
-		{name: "past flash", addr: firmwareFlashBase + firmwareFlashSize - 1, data: []byte{1, 2}},
+		{name: "past flash", addr: firmwareFlashBase + firmwareFlashMaxSize - 1, data: []byte{1, 2}},
 		{name: "address overflow", addr: ^uint32(0), data: []byte{1, 2}},
 		{name: "unmapped destination", addr: 0x30000000, data: []byte{1}},
 	}
@@ -178,5 +178,38 @@ func TestValidateSegmentsRejectsOverflow(t *testing.T) {
 	img := &Image{Segments: []Segment{{Addr: ^uint32(0), Data: []byte{1, 2}}}}
 	if err := img.ValidateSegments(); err == nil {
 		t.Fatal("wrapping segment was accepted")
+	}
+}
+
+// TestValidateBootFlashSizes checks that firmware flash segments are bounded
+// by the configured flash size, including CS1 for a 32 MiB part.
+func TestValidateBootFlashSizes(t *testing.T) {
+	base := []byte{
+		0x00, 0x20, 0x08, 0x20, // SP = 0x20082000
+		0x01, 0x01, 0x00, 0x10, // PC = 0x10000101
+	}
+	cs1 := &Image{Segments: []Segment{
+		{Addr: 0x10000000, Data: base},
+		{Addr: 0x11000000, Data: []byte{1, 2, 3, 4}},
+	}}
+	if err := cs1.ValidateBoot(0x10000000, 32<<20, 0x20000000, 520<<10); err != nil {
+		t.Fatalf("32 MiB flash image rejected: %v", err)
+	}
+	small := &Image{Segments: []Segment{{Addr: 0x10000000, Data: append(base, make([]byte, 4<<20)...)}}}
+	if err := small.ValidateBoot(0x10000000, 4<<20, 0x20000000, 520<<10); err == nil {
+		t.Fatal("segment past a 4 MiB flash was accepted")
+	}
+	if err := small.ValidateBoot(0x10000000, 8<<20, 0x20000000, 520<<10); err != nil {
+		t.Fatalf("segment inside an 8 MiB flash rejected: %v", err)
+	}
+	span := &Image{Segments: []Segment{
+		{Addr: 0x10000000, Data: base},
+		{Addr: 0x10fffff0, Data: make([]byte, 0x20)},
+	}}
+	if err := span.ValidateBoot(0x10000000, 16<<20, 0x20000000, 520<<10); err == nil {
+		t.Fatal("segment crossing 16 MiB was accepted on a 16 MiB part")
+	}
+	if err := span.ValidateBoot(0x10000000, 32<<20, 0x20000000, 520<<10); err != nil {
+		t.Fatalf("segment crossing into CS1 rejected on a 32 MiB part: %v", err)
 	}
 }

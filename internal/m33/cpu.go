@@ -160,10 +160,11 @@ type CPU struct {
 	// chip share one cache and one memory generation; SRAM stores clear the
 	// affected entries explicitly.
 	predecode *PredecodeCache
-	// NoFlashPredecode bypasses the predecode cache for chip-select 0 flash
-	// while the XIP cache is disabled: instructions then reach the bus on
-	// every fetch and pay the raw QMI latency. The chip derives it from
-	// XIP_CTRL.EN_SECURE; CPU.Reset leaves it alone.
+	// NoFlashPredecode bypasses the predecode cache for the XIP flash
+	// windows (chip selects 0 and 1) while the XIP cache is disabled:
+	// instructions then reach the bus on every fetch and pay the raw QMI
+	// latency. The chip derives it from XIP_CTRL.EN_SECURE; CPU.Reset leaves
+	// it alone.
 	NoFlashPredecode bool
 	// HaltReason describes why the core halted.
 	HaltReason string
@@ -392,7 +393,7 @@ const predecodeEntries = 1 << 14
 // must not hide the bus fetch for these addresses.
 const (
 	xipFlashBase = 0x10000000
-	xipFlashTop  = 0x11000000
+	xipFlashTop  = 0x12000000
 )
 
 // PredecodeCache is a bounded direct-mapped instruction cache shared by the

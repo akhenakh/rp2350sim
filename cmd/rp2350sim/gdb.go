@@ -63,7 +63,7 @@ func (t *gdbTarget) WriteMemory(addr uint32, data []byte) error {
 		// debug-only but much more useful than silently ignoring it. The
 		// partition window decides which storage bytes a runtime address
 		// names.
-		if a >= rp2350.FlashBase && a < rp2350.FlashBase+rp2350.FlashSize {
+		if a >= rp2350.FlashBase && a < rp2350.FlashBase+t.chip.FlashSize() {
 			t.chip.PokeFlash(a, b)
 			continue
 		}

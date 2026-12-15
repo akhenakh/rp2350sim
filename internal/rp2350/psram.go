@@ -1,14 +1,18 @@
 package rp2350
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math/bits"
+)
 
 // PSRAM on the RP2350 QMI interface.
 //
-// Chip select 0 (window 0, 0x10000000) carries the boot flash. Chip select 1
-// (window 1) is an optional PSRAM device at 0x11000000 with the same 16 MiB
-// span; the uncached windows mirror it like they mirror flash. Data is
-// readable at reset but writable only after XIP_CTRL.WRITABLE_M1 is set, which
-// is what the Pico SDK's hardware_psram does.
+// Chip select 0 (window 0, 0x10000000) carries the boot flash (up to 16 MiB).
+// Chip select 1 (window 1, 0x11000000) is either an optional PSRAM device with
+// the same 16 MiB span or the upper 16 MiB of a 32 MiB flash part; the
+// uncached windows mirror it like they mirror flash. PSRAM data is readable at
+// reset but writable only after XIP_CTRL.WRITABLE_M1 is set, which is what the
+// Pico SDK's hardware_psram does.
 //
 // The QMI register block is modelled enough for the SDK: direct mode accepts
 // command bytes without stalling and answers the 0x9F JEDEC ID read with an
@@ -38,9 +42,14 @@ const (
 	bootromDevinfoPtr   = 0x7700
 )
 
-// flashJEDEC is the JEDEC ID returned when direct mode selects CS0 (the
-// on-board W25Q128 flash).
-var flashJEDEC = []byte{0xEF, 0x40, 0x18}
+// flashJEDEC returns the JEDEC ID for a Winbond-compatible flash of size bytes.
+// The capacity byte is log2(size) for the standard 25-series encoding.
+func flashJEDEC(size uint32) []byte {
+	if size == 0 {
+		size = FlashSize
+	}
+	return []byte{0xEF, 0x40, byte(bits.Len32(size - 1))}
+}
 
 // qmiBlock holds the QMI direct-mode state in addition to the register file.
 type qmiBlock struct {
@@ -122,6 +131,11 @@ func newQMI() *qmiBlock {
 				cs1 := csr&(1<<3|1<<7) != 0 // ASSERT_CS1N or AUTO_CS1N
 				cs0 := csr&(1<<2|1<<6) != 0 // ASSERT_CS0N or AUTO_CS0N
 				switch {
+				case cs1 && c.cs1IsFlash():
+					id := flashJEDEC(c.flashCS1Size())
+					if q.idIndex < len(id) {
+						resp = id[q.idIndex]
+					}
 				case cs1:
 					switch q.idIndex {
 					case 5:
@@ -131,9 +145,10 @@ func newQMI() *qmiBlock {
 					}
 				case cs0:
 					// Direct mode also probes the boot flash. Return the
-					// on-board W25Q128 JEDEC ID rather than the PSRAM one.
-					if q.idIndex < len(flashJEDEC) {
-						resp = flashJEDEC[q.idIndex]
+					// on-board flash JEDEC ID rather than the PSRAM one.
+					id := flashJEDEC(c.flashCS0Size())
+					if q.idIndex < len(id) {
+						resp = id[q.idIndex]
 					}
 				}
 				q.rx = append(q.rx, resp)
@@ -295,8 +310,10 @@ func (c *Chip) readStreamWord(addr uint32) uint32 {
 // virtual time charged for each PSRAM access, modelling the external QSPI
 // part being slower than on-chip SRAM.
 func (c *Chip) ConfigurePSRAM(sizeBytes, latencyCycles uint32, csPin int) {
-	if sizeBytes > PSRAMMaxSize || sizeBytes&(sizeBytes-1) != 0 {
+	if c.cs1IsFlash() || sizeBytes > PSRAMMaxSize || sizeBytes&(sizeBytes-1) != 0 {
 		sizeBytes = 0
+		latencyCycles = 0
+		csPin = 0
 	}
 	c.invalidateCodeAll()
 	c.psramSize = sizeBytes
@@ -332,14 +349,19 @@ func psramDevinfoSize(size uint32) uint16 {
 // flash_devinfo accessors read it. The bootrom does this from OTP at reset on
 // real hardware.
 func (c *Chip) syncPSRAMDevinfo() {
-	// CS0 is always the 16 MiB boot flash; CS1 is absent unless configured.
-	devinfo := uint16(12) << 8
+	// CS0 is the boot flash (up to 16 MiB); CS1 is PSRAM when attached, or
+	// the upper 16 MiB of a 32 MiB flash part.
+	devinfo := psramDevinfoSize(c.flashCS0Size()) << 8
 	if c.psramSize > 0 {
 		cs := uint16(c.psramCS)
 		if c.psramCS < 0 || c.psramCS > 63 {
 			cs = 0
 		}
 		devinfo |= psramDevinfoSize(c.psramSize)<<12 | cs
+	} else if c.cs1IsFlash() {
+		// CS1_GPIO is 0 when flash occupies chip select 1; the emulator does
+		// not model the QSPI chip-select pin.
+		devinfo |= psramDevinfoSize(c.flashCS1Size()) << 12
 	}
 	c.writeMMIO16(bootramBase+bootramFlashDevinfo, devinfo)
 }
@@ -372,6 +394,9 @@ func xipMaintenance(addr uint32) bool {
 // carries cache operations, not data, so aliasing it would let a ranged
 // maintenance sweep overwrite the PSRAM array.
 func (c *Chip) psramOffset(addr uint32) (uint32, bool) {
+	if c.cs1IsFlash() {
+		return 0, false
+	}
 	switch {
 	case addr >= PSRAMBase && addr < PSRAMBase+PSRAMWindowSize:
 		return c.qmiTranslate(addr - PSRAMBase)

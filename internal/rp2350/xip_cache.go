@@ -1,9 +1,10 @@
 package rp2350
 
 // The RP2350 XIP cache is 16 KiB, 8-byte lines, two-way set-associative with
-// 1024 sets (RP2350 datasheet §4.4.1). It caches the cached QMI chip-select 0
-// window only: the no-cache and no-translate aliases bypass it, and the QMI
-// window 1 PSRAM keeps its own latency path.
+// 1024 sets (RP2350 datasheet §4.4.1). It caches the cached QMI flash windows
+// (CS0, plus CS1 when a 32 MiB flash part uses it): the no-cache and
+// no-translate aliases bypass it, and a PSRAM device on CS1 keeps its own
+// latency path.
 //
 // The datasheet specifies random replacement. This model uses a per-set 1-bit
 // LRU instead so execution stays deterministic: a hit or fill flips the victim
@@ -11,11 +12,12 @@ package rp2350
 // eviction patterns.
 //
 // Only tags are stored; the data always comes from the flash array. A line is
-// identified by the 24-bit offset into the 16 MiB chip-select 0 window:
+// identified by the offset into the flash address space (25 bits for two
+// 16 MiB chip-select windows):
 //
 //	byte      off[2:0]
 //	set       off[12:3]  (0..1023)
-//	tag       off[23:13] (0..2047)
+//	tag       off[24:13]
 //
 // The cache is coupled to the CPU predecode cache: when a line is evicted or
 // invalidated, its 8-byte range is dropped from the shared predecode cache so
@@ -308,9 +310,9 @@ func (c *Chip) xipMaintenanceWrite(addr uint32) {
 			c.invalidateXIPLine(ev)
 		}
 	case 2: // invalidate by address
-		// Only the chip-select 0 window is cached; the maintenance mirror
-		// encodes its 24-bit downstream address in the low bits.
-		if off < FlashSize {
+		// The maintenance mirror encodes the downstream flash address in the
+		// low bits (25 bits when a 32 MiB part spans both chip selects).
+		if off < c.FlashSize() {
 			if ev, ok := c.xip.invalidateAddr(off); ok {
 				c.invalidateXIPLine(ev)
 			}

@@ -469,7 +469,7 @@ func (b *bootROM) stubOTPAccess(c *Chip, cpu *m33.CPU) {
 //	flash_range_erase(offset, count, block_size, erase_cmd)
 //	flash_range_program(offset, src, count)
 //
-// Sizes are validated against the 16 MiB array; the block size and erase
+// Sizes are validated against the configured flash array; the block size and erase
 // command are advisory because every erase here produces 0xFF.
 func (b *bootROM) stubFlashErase(c *Chip, cpu *m33.CPU) {
 	offset, count := cpu.R[0], cpu.R[1]

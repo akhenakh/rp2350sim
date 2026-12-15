@@ -103,6 +103,7 @@ boards:
 | `name` | string | `id` | display name |
 | `description` | string | empty | picker/toolbar subtitle |
 | `package` | `qfn60` \| `qfn80` | `qfn60` | RP2350A (30 GPIOs) or RP2350B (48 GPIOs) |
+| `flash_size_mb` | 1, 2, 4, 8, 16, 32 | `16` | external QSPI flash size |
 | `hstx` | bool | `false` | enable the DVI/HSTX tab |
 | `scope` | list of GPIOs | `[0, 1]` | default scope channels, at most 16 |
 | `inputs` | list | empty | interactive Board-tab controls |
@@ -145,6 +146,17 @@ The **Board**, **Scope**, **Logic**, **OTP**, **Debug**, **Profile**, **Trace**,
 enumerates a HID interface, **UART** appears when a UART plugin, logic-analyzer
 UART, or UART traffic is active, and **BOOTSEL** appears when BOOTSEL is held
 or no firmware is loaded.
+
+## Flash size
+
+`flash_size_mb` sizes the external QSPI flash array. It defaults to 16 MiB;
+1, 2, 4 and 8 MiB parts work like smaller variants of the Pico's flash. The
+RP2350 QMI has two 16 MiB chip-select windows, so the maximum is 32 MiB: a
+32 MiB board maps the lower 16 MiB on CS0 at `0x10000000` and the upper
+16 MiB on CS1 at `0x11000000`. CS1 is shared with PSRAM, so `flash_size_mb: 32`
+cannot be combined with `psram`. The configured size bounds XIP reads, firmware
+loading, snapshots, flash erase/program and the `FLASH_DEVINFO` / JEDEC
+responses.
 
 ## `lcd`
 
@@ -941,6 +953,8 @@ or when any of these conflicts exist:
 - **Touch geometry** must match the LCD's native geometry after rotation.
 - **Audio** pins must be distinct and must not be another device pin; `bits`
   is 1–32, `rate` and `decimation` are positive (defaults 48000 and 64).
+- **Flash** `flash_size_mb` must be 0 (default 16 MiB), 1, 2, 4, 8, 16 or
+  32; a 32 MiB part uses QMI CS1 and cannot be combined with `psram`.
 - **PSRAM** `size_mb` must be 1, 2, 4, 8 or 16; `cs` must be `0..47`;
   `latency` cannot be negative.
 - **Scope** pins must be unique and inside the package; at most 16.

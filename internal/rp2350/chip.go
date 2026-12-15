@@ -18,7 +18,10 @@ const (
 	ROMBase   = 0x00000000
 	ROMSize   = 32 * 1024
 	FlashBase = 0x10000000
-	FlashSize = 16 * 1024 * 1024
+	// FlashSize is the default CS0 flash size and the size of one QMI
+	// chip-select window. FlashMaxSize is the 32 MiB total of CS0 + CS1.
+	FlashSize    = 16 * 1024 * 1024
+	FlashMaxSize = 2 * FlashSize
 	// XIP device windows. Each 64 MiB region holds a flash view followed by a
 	// PSRAM view (the RP2350 no longer has the RP2040 cache-as-SRAM window at
 	// 0x15000000).
@@ -1814,29 +1817,61 @@ func (c *Chip) Partition() (*PartitionTable, int) {
 // flash-update type).
 func (c *Chip) PreferPartition(idx int) { c.preferredPartition = idx }
 
+// FlashSize reports the configured flash array size in bytes.
+func (c *Chip) FlashSize() uint32 { return uint32(len(c.Flash)) }
+
+// flashCS0Size is the flash on QMI chip select 0 (up to 16 MiB). flashCS1Size
+// is the optional upper half on chip select 1, used by a 32 MiB flash part
+// (two 16 MiB QMI windows).
+func (c *Chip) flashCS0Size() uint32 {
+	return min(c.FlashSize(), uint32(FlashSize))
+}
+
+func (c *Chip) flashCS1Size() uint32 {
+	if s := c.FlashSize(); s > FlashSize {
+		return s - FlashSize
+	}
+	return 0
+}
+
+func (c *Chip) cs1IsFlash() bool { return c.FlashSize() > FlashSize }
+
 // flashIndex translates a runtime XIP address in the booted partition to a
 // storage offset in the flash array. A partitioned runtime window faults at and
 // beyond its aperture; only the no-translate alias exposes raw storage there.
 func (c *Chip) flashIndex(addr uint32, size int) (uint32, bool) {
-	if size < 0 || addr < FlashBase || addr >= FlashBase+FlashSize {
+	if size < 0 {
 		return 0, false
 	}
-	off := uint64(addr - FlashBase)
-	if c.partSize > 0 {
-		if off >= uint64(c.partSize) || uint64(size) > uint64(c.partSize)-off {
+	if addr >= FlashBase && addr < FlashBase+FlashSize {
+		off := uint64(addr - FlashBase)
+		if off >= uint64(c.flashCS0Size()) || uint64(size) > uint64(c.flashCS0Size())-off {
 			return 0, false
 		}
-		off += uint64(c.partOffset)
+		if c.partSize > 0 {
+			if off >= uint64(c.partSize) || uint64(size) > uint64(c.partSize)-off {
+				return 0, false
+			}
+			off += uint64(c.partOffset)
+		}
+		if off+uint64(size) > uint64(c.FlashSize()) {
+			return 0, false
+		}
+		return uint32(off), true
 	}
-	if off+uint64(size) > uint64(FlashSize) {
-		return 0, false
+	if c.cs1IsFlash() && addr >= PSRAMBase && addr < PSRAMBase+FlashSize {
+		off := uint64(FlashSize) + uint64(addr-PSRAMBase)
+		if off >= uint64(c.FlashSize()) || off+uint64(size) > uint64(c.FlashSize()) {
+			return 0, false
+		}
+		return uint32(off), true
 	}
-	return uint32(off), true
+	return 0, false
 }
 
 // flashStorage maps an offset in a translated XIP alias to raw flash storage.
 func (c *Chip) flashStorage(off uint32, size int) (uint32, bool) {
-	if size < 0 || uint64(off) >= FlashSize {
+	if size < 0 || uint64(off) >= uint64(c.flashCS0Size()) || uint64(size) > uint64(c.flashCS0Size())-uint64(off) {
 		return 0, false
 	}
 	o := uint64(off)
@@ -1846,27 +1881,61 @@ func (c *Chip) flashStorage(off uint32, size int) (uint32, bool) {
 		}
 		o += uint64(c.partOffset)
 	}
-	if o+uint64(size) > uint64(FlashSize) {
+	if o+uint64(size) > uint64(c.FlashSize()) {
 		return 0, false
 	}
 	return uint32(o), true
+}
+
+// cs1Alias maps the chip-select 1 uncached/translated and untranslated alias
+// windows to their 16 MiB-window offsets. The cached CS1 window at PSRAMBase
+// is handled by flashIndex/psramOffset.
+func cs1Alias(addr uint32) (uint32, bool) {
+	switch {
+	case addr >= PSRAMNoCacheBase && addr < PSRAMNoCacheBase+FlashSize:
+		return addr - PSRAMNoCacheBase, true
+	case addr >= PSRAMNoXlateBase && addr < PSRAMNoXlateBase+FlashSize:
+		return addr - PSRAMNoXlateBase, true
+	}
+	return 0, false
 }
 
 // flashAliasIndex maps a read in one of the XIP alias windows. The
 // no-translate window exposes raw storage addresses; the other views follow
 // the booted partition like the main XIP window.
 func (c *Chip) flashAliasIndex(addr uint32, size int) (uint32, bool) {
-	off, ok := flashAlias(addr)
-	if !ok {
-		return 0, false
-	}
-	if addr >= XIPNoTranslateBase && addr < XIPNoTranslateBase+XIPDeviceWindow {
-		if uint64(off)+uint64(size) > uint64(FlashSize) {
-			return 0, false
+	if off, ok := flashAlias(addr); ok {
+		if addr >= XIPNoTranslateBase && addr < XIPNoTranslateBase+XIPDeviceWindow {
+			if off >= c.flashCS0Size() || uint64(off)+uint64(size) > uint64(c.flashCS0Size()) {
+				return 0, false
+			}
+			return off, true
 		}
-		return off, true
+		return c.flashStorage(off, size)
 	}
-	return c.flashStorage(off, size)
+	if c.cs1IsFlash() {
+		if off, ok := cs1Alias(addr); ok {
+			o := uint64(FlashSize) + uint64(off)
+			if o >= uint64(c.FlashSize()) || o+uint64(size) > uint64(c.FlashSize()) {
+				return 0, false
+			}
+			return uint32(o), true
+		}
+	}
+	return 0, false
+}
+
+// flashAliasWindow reports whether addr is in a flash alias window (out of
+// range accesses still belong to the window and are reported unhandled).
+func (c *Chip) flashAliasWindow(addr uint32) bool {
+	if _, ok := flashAlias(addr); ok {
+		return true
+	}
+	if c.cs1IsFlash() {
+		_, ok := cs1Alias(addr)
+		return ok
+	}
+	return false
 }
 
 // BootCount is the number of times the chip has booted, including self-updates.
@@ -1910,8 +1979,8 @@ func (c *Chip) ValidateSegment(addr uint32, data []byte) error {
 		return fmt.Errorf("firmware segment at %#x wraps the 32-bit address space", addr)
 	}
 	switch {
-	case addr >= FlashBase && addr < FlashBase+FlashSize:
-		if end > uint64(FlashBase+FlashSize) {
+	case addr >= FlashBase && addr < FlashBase+c.FlashSize():
+		if end > uint64(FlashBase)+uint64(c.FlashSize()) {
 			return fmt.Errorf("firmware segment at %#x exceeds flash", addr)
 		}
 	case addr >= SRAMBase && addr < SRAMBase+SRAMSize:
@@ -1942,7 +2011,7 @@ func (c *Chip) LoadSegment(addr uint32, data []byte) error {
 		return err
 	}
 	switch {
-	case addr >= FlashBase && addr < FlashBase+FlashSize:
+	case addr >= FlashBase && addr < FlashBase+c.FlashSize():
 		copy(c.Flash[addr-FlashBase:], data)
 	case addr >= SRAMBase && addr < SRAMBase+SRAMSize:
 		copy(c.SRAM[addr-SRAMBase:], data)
@@ -1979,7 +2048,7 @@ func (c *Chip) Read8(addr uint32) uint8 {
 			return uint8(v)
 		}
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		return c.unhandledRead8(addr)
 	}
 	if xipMaintenance(addr) {
@@ -2015,7 +2084,7 @@ func (c *Chip) Read16(addr uint32) uint16 {
 	}
 	// Flat XIP is the common case for instruction fetch: skip the partition
 	// translation call.
-	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+FlashSize-1 {
+	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+c.flashCS0Size()-1 {
 		off := addr - FlashBase
 		c.xipAccess(off, 2)
 		return binary.LittleEndian.Uint16(c.Flash[off:])
@@ -2033,7 +2102,7 @@ func (c *Chip) Read16(addr uint32) uint16 {
 			return uint16(v)
 		}
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		return c.unhandledRead16(addr)
 	}
 	if xipMaintenance(addr) {
@@ -2070,7 +2139,7 @@ func (c *Chip) Read32(addr uint32) uint32 {
 	}
 	// Flat XIP is the common case for literal-pool loads: skip the partition
 	// translation call.
-	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+FlashSize-3 {
+	if c.partSize == 0 && addr >= FlashBase && addr < FlashBase+c.flashCS0Size()-3 {
 		off := addr - FlashBase
 		c.xipAccess(off, 4)
 		return binary.LittleEndian.Uint32(c.Flash[off:])
@@ -2088,7 +2157,7 @@ func (c *Chip) Read32(addr uint32) uint32 {
 			return v
 		}
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		return c.unhandledRead32(addr)
 	}
 	if xipMaintenance(addr) {
@@ -2135,7 +2204,7 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 		// Flash writes are ignored: XIP is read-only in this model.
 		return
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		if _, ok := c.flashAliasIndex(addr, 1); !ok {
 			c.unhandledWrite(addr, uint32(v))
 		}
@@ -2194,7 +2263,7 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 	if _, ok := c.flashIndex(addr, 2); ok {
 		return
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		if _, ok := c.flashAliasIndex(addr, 2); !ok {
 			c.unhandledWrite(addr, uint32(v))
 		}
@@ -2257,7 +2326,7 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 	if _, ok := c.flashIndex(addr, 4); ok {
 		return
 	}
-	if _, ok := flashAlias(addr); ok {
+	if c.flashAliasWindow(addr) {
 		if _, ok := c.flashAliasIndex(addr, 4); !ok {
 			c.unhandledWrite(addr, v)
 		}

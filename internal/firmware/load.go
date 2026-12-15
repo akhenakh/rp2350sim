@@ -20,12 +20,13 @@ const (
 	uf2ExtensionIgnore  = 0x9957E304 // RP2350-E10 absolute block marker
 	uf2ExtensionDataOff = 256
 
-	firmwareFlashBase = 0x10000000
-	firmwareFlashSize = 16 * 1024 * 1024
-	firmwareSRAMBase  = 0x20000000
-	firmwareSRAMSize  = 520 * 1024
-	firmwareROMSize   = 32 * 1024
-	maxSegmentSize    = firmwareFlashSize
+	firmwareFlashBase    = 0x10000000
+	firmwareFlashSize    = 16 * 1024 * 1024
+	firmwareFlashMaxSize = 2 * firmwareFlashSize
+	firmwareSRAMBase     = 0x20000000
+	firmwareSRAMSize     = 520 * 1024
+	firmwareROMSize      = 32 * 1024
+	maxSegmentSize       = firmwareFlashMaxSize
 )
 
 // Image is a loaded firmware image.
@@ -59,9 +60,8 @@ func validateSegment(addr uint32, size uint64) error {
 	}
 	switch {
 	case inWindow(0, firmwareROMSize),
-		inWindow(firmwareFlashBase, firmwareFlashSize),
+		inWindow(firmwareFlashBase, firmwareFlashMaxSize),
 		inWindow(firmwareSRAMBase, firmwareSRAMSize),
-		inWindow(0x11000000, firmwareFlashSize),
 		inWindow(0x15000000, firmwareFlashSize),
 		inWindow(0x19000000, firmwareFlashSize),
 		inWindow(0x1d000000, firmwareFlashSize):
@@ -109,8 +109,8 @@ func parse(data []byte) (*Image, error) {
 		binary.LittleEndian.Uint32(data[4:]) == uf2MagicStart1:
 		return loadUF2(data, true, false)
 	default:
-		if len(data) > firmwareFlashSize {
-			return nil, fmt.Errorf("firmware: raw image size %d exceeds flash size %d", len(data), firmwareFlashSize)
+		if len(data) > firmwareFlashMaxSize {
+			return nil, fmt.Errorf("firmware: raw image size %d exceeds flash size %d", len(data), firmwareFlashMaxSize)
 		}
 		return &Image{Format: "bin", Segments: []Segment{{Addr: firmwareFlashBase, Data: data}}}, nil
 	}
@@ -170,7 +170,7 @@ func loadUF2(data []byte, checkFamily, flashOnly bool) (*Image, error) {
 		if err := validateSegment(addr, uint64(len(payload))); err != nil {
 			return nil, fmt.Errorf("uf2: %w", err)
 		}
-		if flashOnly && (addr < firmwareFlashBase || uint64(addr)+uint64(len(payload)) > firmwareFlashBase+firmwareFlashSize) {
+		if flashOnly && (addr < firmwareFlashBase || uint64(addr)+uint64(len(payload)) > firmwareFlashBase+firmwareFlashMaxSize) {
 			return nil, fmt.Errorf("uf2: payload at %#x is outside flash", addr)
 		}
 		// Merge into the previous segment when contiguous, validating the
@@ -181,7 +181,7 @@ func loadUF2(data []byte, checkFamily, flashOnly bool) (*Image, error) {
 				if err := validateSegment(last.Addr, uint64(len(last.Data))+uint64(len(payload))); err != nil {
 					return nil, fmt.Errorf("uf2: %w", err)
 				}
-				if flashOnly && uint64(last.Addr)+uint64(len(last.Data))+uint64(len(payload)) > firmwareFlashBase+firmwareFlashSize {
+				if flashOnly && uint64(last.Addr)+uint64(len(last.Data))+uint64(len(payload)) > firmwareFlashBase+firmwareFlashMaxSize {
 					return nil, fmt.Errorf("uf2: payload at %#x is outside flash", last.Addr)
 				}
 				last.Data = append(last.Data, payload...)
@@ -254,6 +254,18 @@ func newReaderAt(b []byte) sliceReaderAt { return sliceReaderAt(b) }
 func (img *Image) ValidateBoot(flashBase, flashSize, sramBase, sramSize uint32) error {
 	if err := img.ValidateSegments(); err != nil {
 		return err
+	}
+	// Validate flash destinations against the configured size. The flash
+	// address space is contiguous: window 0 (CS0) starts at flashBase and a
+	// 32 MiB part adds the upper 16 MiB on CS1 at flashBase+16 MiB. Segments
+	// in the PSRAM window on a 16 MiB part are left to Chip.ValidateSegment.
+	for _, seg := range img.Segments {
+		if seg.Addr >= flashBase && seg.Addr < flashBase+flashSize {
+			end := uint64(seg.Addr) + uint64(len(seg.Data))
+			if end > uint64(flashBase)+uint64(flashSize) {
+				return fmt.Errorf("firmware segment at %#x exceeds flash size %d", seg.Addr, flashSize)
+			}
+		}
 	}
 	sp, pc, ok := img.vector(flashBase)
 	if !ok {

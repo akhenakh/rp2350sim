@@ -467,6 +467,10 @@ func main() {
 		exit(2)
 	}
 	boardMode := boardDef != nil
+	flashBytes := uint32(rp2350.FlashSize)
+	if boardDef != nil {
+		flashBytes = boardDef.FlashSizeBytes()
+	}
 	ethKind := ""
 	ethSPI, ethCS := 0, 17
 	ch9120On := false
@@ -792,7 +796,7 @@ func main() {
 			log.Error("firmware load failed", slog.String("path", *path), slog.Any("err", err))
 			exit(1)
 		}
-		if err := img.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
+		if err := img.ValidateBoot(rp2350.FlashBase, flashBytes, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
 			log.Error("unsupported firmware layout", slog.String("path", *path), slog.Any("err", err))
 			exit(1)
 		}
@@ -812,6 +816,10 @@ func main() {
 		dbgInfo, _ = debug.Load(*path)
 	}
 	c := rp2350.New()
+	if err := c.ConfigureFlash(flashBytes); err != nil {
+		log.Error("flash configuration", slog.Any("err", err))
+		exit(2)
+	}
 	c.DisableSMFusion = c.DisableSMFusion || *noSMFusion
 	c.Logger = log
 	if *rp2350b {
@@ -895,7 +903,7 @@ func main() {
 			exit(1)
 		}
 		bootImg := &firmware.Image{Format: "flash", Segments: []firmware.Segment{{Addr: rp2350.FlashBase, Data: head}}}
-		if err := bootImg.ValidateBoot(rp2350.FlashBase, rp2350.FlashSize, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
+		if err := bootImg.ValidateBoot(rp2350.FlashBase, flashBytes, rp2350.SRAMBase, rp2350.SRAMSize); err != nil {
 			log.Error("unsupported flash image", slog.String("path", *flashIn), slog.Any("err", err))
 			exit(1)
 		}
@@ -1717,7 +1725,7 @@ func main() {
 			if prevTrace != nil {
 				prevTrace(cpu, pc, hw1)
 			}
-			if img != nil && pc >= maxAddr && pc < rp2350.FlashBase+rp2350.FlashSize {
+			if img != nil && pc >= maxAddr && pc < rp2350.FlashBase+c.FlashSize() {
 				log.Error("pc outside image",
 					slog.String("pc", hex(pc)), slog.String("lr", hex(cpu.R[14])), slog.String("sp", hex(cpu.R[13])))
 				start := 0

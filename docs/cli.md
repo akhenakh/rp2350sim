@@ -6,7 +6,8 @@ rp2350sim -fw IMAGE [flags]
 
 `-fw` accepts a `.elf`, `.uf2` or raw `.bin` image. UF2 family IDs are
 validated and picotool's RP2350-E10 ignore block is skipped. The flash model
-is 16 MiB.
+defaults to 16 MiB; a board in `-boards`/`-board` mode can select 1, 2, 4, 8,
+16 or 32 MiB with `flash_size_mb`.
 
 The full RP2350 mask bootrom is skipped; a synthetic table answers
 `rom_func_lookup` calls. With `-fw`, the machine boots from a flat vector table
@@ -285,7 +286,7 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-ws2812 GPIO` | decode a WS2812B strip driven on that pin |
 | `-otp PATH` | seed the OTP array from a JSON dump before boot |
 | `-otp-dump PATH` | write every programmed OTP row to a JSON file at exit |
-| `-flash PATH` | load a raw 16 MiB flash image and write it back after self-updates |
+| `-flash PATH` | load a raw flash image matching the configured flash size and write it back after self-updates |
 | `-flash-out PATH` | write the final flash image to this path without loading one |
 | `-snapshot-load PATH` | restore a machine snapshot at startup (no firmware needed) |
 | `-snapshot-save PATH` | write a machine snapshot at exit, at `-snapshot-at`, or on SIGUSR1 |
@@ -334,8 +335,9 @@ and the panel stays blank until the firmware repaints it. See
 
 ## Flash and self-update
 
-Flash is a 16 MiB array that starts erased (`0xFF`) and implements page
-programming (`1 -> 0`) and 4 KiB sector erase. The Pico SDK's
+Flash is a 16 MiB array by default (board `flash_size_mb` can select 1, 2, 4,
+8, 16 or 32 MiB) that starts erased (`0xFF`) and implements page programming
+(`1 -> 0`) and 4 KiB sector erase. The Pico SDK's
 `flash_range_erase`/`flash_range_program` reach it through the synthetic
 bootrom services (`RE`, `RP`; `FO` for `flash_op`). A reset from the bootrom
 `reboot` or the watchdog reboots the vector table at `0x10000000`.
@@ -350,8 +352,8 @@ and unrelated peripheral state.
 - A self-update normally writes the new image over the first sectors. The
   updating code must execute from SRAM (as the SDK flash routines do) because
   the running image is erased.
-- The flash image is the full 16 MiB array; compare the application prefix with
-  the source image, for example:
+- The flash image is the full configured flash array; compare the application
+  prefix with the source image, for example:
 
 ```sh
 size=$(wc -c < build/pico-c/ota2.bin)
