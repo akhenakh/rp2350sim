@@ -1,6 +1,9 @@
 package rp2350
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // TestDMAPIOTXPacing: a DMA channel feeding a PIO TX FIFO must stall while
 // the FIFO is full instead of pushing a word that sets TXOVER.
@@ -134,11 +137,20 @@ func TestDMAUARTRXPacingConcurrentHostInput(t *testing.T) {
 	dmaConfigure(c, 0, base, dst, want, dmaCtrlINCRWrit|0<<2|29<<17) // byte, DREQ_UART0_RX
 	c.Write32(dmaBase+0x450, 1)
 
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		for i := range want {
 			c.SendUART(0, []byte{byte(i)})
 		}
 	}()
+	for i := 0; i < 100000 && c.dma.ch[0].active; i++ {
+		c.dma.tick()
+		if i&0x3f == 0 {
+			runtime.Gosched()
+		}
+	}
+	<-done
 	for i := 0; i < 100000 && c.dma.ch[0].active; i++ {
 		c.dma.tick()
 	}
