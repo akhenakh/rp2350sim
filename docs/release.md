@@ -48,6 +48,111 @@ release page consistent without retroactively editing the tagged commit.
 
 Work that lands after `v0.8`.
 
+### Highlights
+
+- **LCD-4 boards:** new `lcd4` and `touch-lcd4` boards (Waveshare
+  RP2350-LCD-4 / Touch-LCD-4, RP2350B) with an ST7701 RGB panel, GT911 touch,
+  QMI8658 IMU, PCF85063 RTC, XL2515 CAN and RS485/buzzer. Adds the ST7701RGB
+  and GT911 models, the PCF85063 preset, GT911/PCF85063 TinyGo drivers, a
+  TinyGo and a C demo, and smoke coverage.
+- **nRF24L01+:** SPI/register/FIFO model with auto-ACK/retry, IRQ pin and a
+  scripted air peer; `-nrf24 CS:CE[:IRQ]`, `boards.yaml` `nrf24` block,
+  scenario steps, UI nRF24 tab, MCP inject/ack actions, the
+  `drivers/nrf24l01` module and `firmware/nrf24`.
+- **PCM5102A audio:** I2S Philips or left-justified framing, automatic
+  16/20/24/32-bit slot and LRCK-rate detection, CLI `-audio-play` host
+  playback, `pico2-pcm5102a` board and `firmware/pcm5102a` stereo demo.
+- **XIP/flash timing:** 16 KiB two-way XIP cache with per-miss latency,
+  `-xip-latency`, no-cache/no-translate aliases, stream FIFO and DMA DREQ 49.
+- **Streaming speed:** PIO/DMA/PWM fast paths plus a fused scanline executor
+  for the LCD streaming template (`-no-sm-fusion` kill switch). C `lcd4`
+  streaming measured 8 virtual seconds in 49.4 s wall without fusion and
+  12.7 s with it (0.63× steady state).
+
+### LCD-4, touch and boards
+
+- `boards.yaml` gains `lcd.kind: st7701rgb` (DE/VSYNC/HSYNC/PCLK/data plus the
+  9-bit bit-banged init link) and `touch.kind: gt911` (16-bit register map,
+  buffered point reports, active-low INT). Display and TouchController
+  interfaces keep snapshots, automation pixel gates and PNG export
+  transport-agnostic.
+- PCF85063 RTC preset: BCD calendar on virtual time, oscillator-stop flag,
+  STOP/12/24-hour modes, packed alarm and AF/AIE interrupt.
+- `drivers/gt911` and `drivers/pcf85063` are standalone TinyGo modules;
+  `firmware/touchlcd4` exercises the Touch-LCD-4 I2C/SPI devices and
+  `firmware/c/lcd4` drives the ST7701 panel over a PIO+DMA RGB stream.
+- ST7789 flushes the previous frame at `RAMWR` when CS stays low; a board
+  `audio:` block (the LCD-4 buzzer) no longer forces `-audio-out` on every CLI
+  run. Battery and ADC input pins are validated against the QFN-60/QFN-80 ADC
+  ranges.
+- New `pico2-pcm5102a` board: PCM5102A on DIN GP2, BCK GP3, LRCK GP4, FMT high
+  (left-justified), with automatic I2S slot width and rate.
+
+### Audio
+
+- The I2S decoder supports `format=i2s` (Philips: LRCK low = left, one delay
+  bit) and `format=left` (left-justified: LRCK high = left, PCM5102A FMT
+  high), `bits=auto` from the BCLK/LRCK ratio, `-audio-rate 0` from LRCK, and
+  ignores padding after a slot. The first auto-detected frame is discarded so
+  channels cannot mispair.
+- `-audio-play` writes a DC-blocked, −14 dB playback copy to a temporary WAV
+  and plays it with `paplay`/`aplay`/`afplay`/`ffplay`; the saved WAV stays
+  raw. The UI Audio tab uses the same `devices.PlaybackWAV`/
+  `StartHostPlayer` path.
+- `tools/wavcheck` gained `-rate-tol` and `-channel N` for stereo captures.
+  Tasks `audio:test:pcm5102a`, `run:pcm5102a` and `ui:pcm5102a` cover the new
+  board and demo.
+
+### nRF24L01+
+
+- The model covers the + feature set (FIFOs, static/dynamic payloads,
+  auto-retransmit, ACK payloads, IRQ pin, CE/PLL timing), with a scripted air
+  peer and `nrf24`/`wait_nrf24`/`assert_nrf24` scenario steps.
+- The UI nRF24 tab shows registers, FIFO levels, counters and a scrollable
+  radio log; MCP exposes inject/ack and read actions. `firmware/nrf24` uses
+  the driver module, and smoke covers the scripted exchange.
+
+### CPU, PIO and peripherals
+
+- PIO: corrected optional side-set count (the enable bit is included in
+  `SIDESET_COUNT`); same-cycle IRQ set beats clear; FIFO join edge cases and
+  FSTAT full/empty reporting; side-set applies only on the first cycle of a
+  stalled instruction; same-cycle SM pin writes are collated before edge
+  notification. `advancePIO` now executes enabled SMs during idle-skip jumps,
+  so autonomous PIO+DMA streaming no longer freezes while the CPU sleeps.
+- SIO GPIO output/OE latches are separate from the shared pad latch and drive
+  a pad only while `FUNCSEL` selects function 5; switching away releases the
+  pad and switching back restores the latch (snapshot version 3).
+- DMA blocks a channel from re-entering its transfer while an XIP/PSRAM read
+  charges bus latency; ADC conversions are ticked during the same latency
+  charges.
+- XIP: cache hits/misses, stream FIFO and DREQ 49, maintenance invalidations
+  and counters are modelled; a cached fetch no longer hides flash timing.
+- Fused scanline execution now honours CPU wakes, pending resets, host UART/USB
+  polls and config-register atomic aliases on the event cycle, paces DMA
+  refills one transfer per cycle and executes the pixel-loop trailing IRQ;
+  template matching rejects delayed pixel loops, wrapped/overlapping pin maps
+  and out-of-order SMs.
+- MCP2515: status-byte timing, mode mirroring, TXREQ and RTS transmit fixed.
+
+### Stability
+
+- Correctness fixes: console snapshot cache reset, FAT16 OEM literal, ADC
+  ticking during bus latency, nRF24 CONFIG/edge cases, MCP2515 timing, ST7789
+  RAMWR flush, PIO stall/IRQ/FIFO/side-set cases, SIO FUNCSEL gating, DMA
+  latency re-entry, and fused-scanline bail/wake/DMA/IRQ handling.
+- Tooling: CI toolchain jobs pinned to Ubuntu 24.04 after `ubuntu-latest`
+  moved; the UART-over-TCP smoke clears its stale log before each run.
+
+### Tooling
+
+- New tasks: `ui:touchlcd4`, `audio:test:pcm5102a`, `run:pcm5102a`,
+  `ui:pcm5102a`; smoke covers the LCD-4 boards, GT911/IMU/RTC/CAN demo,
+  nRF24 exchange and PCM5102A stereo WAV.
+- `docs/boards-yaml.md`, `docs/boards.md`, `docs/peripherals.md` and
+  `docs/cli.md` document the new boards, audio formats, nRF24 steps and audio
+  playback flags.
+
 ## v0.8 highlights
 
 v0.8 makes the emulator scriptable end to end: board scenarios drive touch,
