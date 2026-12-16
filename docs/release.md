@@ -68,6 +68,12 @@ Work that lands after `v0.8`.
   for the LCD streaming template (`-no-sm-fusion` kill switch). C `lcd4`
   streaming measured 8 virtual seconds in 49.4 s wall without fusion and
   12.7 s with it (0.63× steady state).
+- **RP2350 boot layout and partition metadata:** real picobin block-loop
+  parsing (`IMAGE_DEF` and `PARTITION_TABLE`), A/B slot selection from
+  IMAGE_DEF versions, picotool-compatible `.pt` embedding, and synthetic
+  bootrom `get_partition_table_info`/`get_b_partition`/`pick_ab_partition`/
+  `load_partition_table`; validated by pico-examples `flash/partition_info`
+  and new rp2350 unit tests. Signed boot and rollback remain unimplemented.
 - **UF2 loading:** `-fw`, MCP and the UI load absolute-family UF2s
   (`0xe48bff57`, Zephyr's default `.uf2` output) at their target flash
   addresses instead of rejecting them as metadata, while still skipping only
@@ -148,7 +154,16 @@ Work that lands after `v0.8`.
 - Tooling: CI toolchain jobs pinned to Ubuntu 24.04 after `ubuntu-latest`
   moved; the UART-over-TCP smoke clears its stale log before each run.
 
-### Firmware loading
+### Firmware loading and boot metadata
+
+- Real RP2350 picobin block loops are parsed (`IMAGE_DEF` and
+  `PARTITION_TABLE` items): A/B slot selection uses IMAGE_DEF versions,
+  embedded `.pt` tables from `picotool partition create` work, and the
+  synthetic bootrom answers `get_partition_table_info`, `get_b_partition`,
+  `pick_ab_partition` and `load_partition_table`. `flash/partition_info` from
+  pico-examples is built and smoke-tested. Signed boot/rollback are still out
+  of scope. See `docs/cli.md`, `docs/c.md`, `docs/peripherals.md` and
+  `docs/boards.md`.
 
 - Absolute-family UF2 blocks (`0xe48bff57`) are loaded at their target flash
   addresses in the strict `-fw`/MCP/UI parser and the BOOTSEL drive instead of

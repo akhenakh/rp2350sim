@@ -100,8 +100,12 @@ works: `multicore_launch_core1` uses the same SIO FIFO handshake as TinyGo.
   through the reset handler and `runtime_init`.
 - Bootrom services: `rom_func_lookup`/`rom_table_lookup`, bootrom state reset,
   boot stack, boot random, memory helpers, flash range erase/program, OTP access,
-  and explicit "unsupported" replies for partition/secure services. See
-  `internal/rp2350/bootrom.go` for the synthetic table.
+  partition-table queries (`get_partition_table_info`, `get_b_partition`,
+  `pick_ab_partition`, `load_partition_table`) over real RP2350 picobin
+  `PARTITION_TABLE`/`IMAGE_DEF` blocks, and explicit "unsupported" replies for
+  secure-boot/chaining services. See `internal/rp2350/bootrom.go` and
+  `internal/rp2350/picobin.go` for the synthetic table and parser; the real
+  `flash/partition_info` pico-example validates the ROM query path.
 - Clocks/resets/timer/GPIO coprocessor/SIO/NVIC/MPU: enough for the SDK
   runtime, `printf`, GPIO, MPU protection and multicore.
 - Single-precision floating point (VFPv5-SP): arithmetic, comparisons,
@@ -133,10 +137,11 @@ coprocessor operation with its operands and result.
   `firmware/c/dcp`. `%f` renders its double, but following variadic arguments
   can be misread (see above).
 - Bootrom coverage is a functional subset. `rom_reboot` (including the
-  FLASH_UPDATE partition preference), flash erase/program, OTP access and the
+  FLASH_UPDATE partition preference), flash erase/program, OTP access,
+  partition-table queries from real RP2350 picobin blocks and the
   random-number service are modelled; `reset_usb_boot` logs a warning and
-  halts the core. Partition and secure-boot services log a warning and return an
-  invalid-state error rather than executing ROM zeros.
+  halts the core. Signed images, secure-boot verification, rollback and image
+  chaining return an invalid-state error rather than executing ROM zeros.
 - USB device stdio is validated end to end for TinyUSB (`hello_world/usb`,
   `firmware/c/usbhello`, `firmware/c/usbecho`) and TinyGo (`firmware/echo`).
   The host supports CDC data/notification endpoints, USB-MIDI and USB HID

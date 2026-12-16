@@ -1,6 +1,7 @@
 package rp2350
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 
@@ -45,6 +46,9 @@ const (
 	bootromErrBadAlignment   = ^uint32(10) // -11
 	bootromErrInvalidState   = ^uint32(11) // -12
 	bootromErrUnsupportedMod = ^uint32(17) // -18
+	bootromErrBufferTooSmall = ^uint32(12) // -13
+	bootromErrPrecondition   = ^uint32(13) // -14
+	bootromErrNotFound       = ^uint32(16) // -17
 	bootromRebootReason      = "bootrom reboot requested"
 	rebootNoReturnOnSuccess  = 0x0100
 )
@@ -127,15 +131,16 @@ func installBootROM(c *Chip) *bootROM {
 	b.addFunc("RA", b.stubOK) // reset address translation
 	b.addFunc("XM", b.stubOK) // select XIP read mode
 
-	// Partition and secure-boot services are not modelled; report them as
-	// unsupported rather than returning garbage.
-	b.addFunc("AB", b.stubUnsupported)
+	// Partition metadata and A/B selection come from real RP2350 picobin
+	// PARTITION_TABLE blocks when present. Secure-boot verification and
+	// chaining remain unsupported rather than returning garbage.
+	b.addFunc("AB", b.stubPickABPartition)
 	b.addFunc("CI", b.stubUnsupported)
 	b.addFunc("EB", b.stubUnsupported)
-	b.addFunc("GB", b.stubUnsupported)
-	b.addFunc("GP", b.stubUnsupported)
+	b.addFunc("GB", b.stubGetBPartition)
+	b.addFunc("GP", b.stubPartitionTableInfo)
 	b.addFunc("GU", b.stubUnsupported)
-	b.addFunc("LP", b.stubUnsupported)
+	b.addFunc("LP", b.stubLoadPartitionTable)
 	b.addFunc("RC", b.stubUnsupported)
 	b.addFunc("SC", b.stubUnsupported)
 	b.addFunc("SP", b.stubUnsupported)
@@ -363,7 +368,10 @@ func (b *bootROM) stubReboot(c *Chip, cpu *m33.CPU) {
 	switch kind {
 	case 4: // REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE: p0 = updated region
 		if table, _ := c.Partition(); table != nil {
-			off := p0 - FlashBase
+			off := p0
+			if p0 >= FlashBase {
+				off = p0 - FlashBase
+			}
 			if idx := table.Find(off); idx >= 0 {
 				c.PreferPartition(idx)
 				c.Logger.Info("bootrom reboot into partition",
@@ -462,6 +470,168 @@ func (b *bootROM) stubOTPAccess(c *Chip, cpu *m33.CPU) {
 		c.Write8(off+2, byte(v>>16))
 	}
 	cpu.R[0] = bootromOK
+}
+
+// Partition-table ROM APIs. GP returns the resident partition-table
+// projection in the order documented in RP2350 datasheet section 5.4.8.16.
+// The emulator parses the on-flash picobin PARTITION_TABLE on demand so a
+// firmware updated table is visible immediately, matching the bootrom's hash
+// check for changes made through the flash API.
+func partitionImageDef(flash []byte, p PicoPartition) PicoImageDef {
+	off := uint64(p.Offset())
+	if off >= uint64(len(flash)) {
+		return PicoImageDef{}
+	}
+	end := min(off+uint64(picobinSearchWindow), uint64(len(flash)))
+	return ParsePicoImageDef(flash[off:end])
+}
+
+func partitionTableUnpartitioned(pt *PicoPartitionTable) (location, flags uint32) {
+	if pt != nil {
+		return pt.UnpartitionedLocation(), pt.UnpartitionedFlagsAndPermissions()
+	}
+	// No table: the factory default unpartitioned space is fully accessible
+	// and accepts the standard families. The exact family bits are not used
+	// by the ROM query caller; keep the permission bits all-readable/writable.
+	perms := uint32(0xfc000000)
+	return perms | (0x1fff << picobinLastShift), perms
+}
+
+func picobinNameWords(name string) []uint32 {
+	if len(name) > 127 {
+		name = name[:127]
+	}
+	n := 1 + len(name)
+	words := make([]uint32, (n+3)/4)
+	b := make([]byte, len(words)*4)
+	b[0] = byte(len(name))
+	copy(b[1:], name)
+	for i := range words {
+		words[i] = binary.LittleEndian.Uint32(b[i*4:])
+	}
+	return words
+}
+
+func (b *bootROM) stubPartitionTableInfo(c *Chip, cpu *m33.CPU) {
+	out, words, req := cpu.R[0], int(cpu.R[1]), cpu.R[2]
+	const supportedMask = 0x0001 | 0x8010 | 0x0020 | 0x0040 | 0x0080
+	flags := req & supportedMask
+	if flags == 0 {
+		cpu.R[0] = bootromErrInvalidArg
+		return
+	}
+	pt, present := ParsePicoPartitionTable(c.Flash)
+	single := flags&0x8000 != 0
+	idx := -1
+	if single {
+		idx = int((req >> 24) & 0xff)
+		if !present || idx >= len(pt.Partitions) {
+			cpu.R[0] = bootromErrInvalidArg
+			return
+		}
+	}
+	res := []uint32{flags}
+	if flags&0x0001 != 0 {
+		count := uint32(0)
+		has := uint32(0)
+		if present {
+			count = uint32(len(pt.Partitions))
+			has = 0x100
+		}
+		loc, fl := partitionTableUnpartitioned(pt)
+		res = append(res, count|has, loc, fl)
+	}
+	var indices []int
+	if single {
+		indices = []int{idx}
+	} else if present {
+		indices = make([]int, len(pt.Partitions))
+		for i := range indices {
+			indices[i] = i
+		}
+	}
+	for _, i := range indices {
+		p := pt.Partitions[i]
+		if flags&0x0010 != 0 {
+			res = append(res, p.LocationAndPermissions(), p.FlagsAndPermissions())
+		}
+		if flags&0x0020 != 0 && p.HasID {
+			res = append(res, uint32(p.ID), uint32(p.ID>>32))
+		}
+		if flags&0x0040 != 0 {
+			res = append(res, p.ExtraFams...)
+		}
+		if flags&0x0080 != 0 && p.HasName {
+			res = append(res, picobinNameWords(p.Name)...)
+		}
+	}
+	if words < len(res) {
+		cpu.R[0] = bootromErrBufferTooSmall
+		return
+	}
+	for i, w := range res {
+		c.Write32(out+uint32(i)*4, w)
+	}
+	cpu.R[0] = uint32(len(res))
+}
+
+func (b *bootROM) stubLoadPartitionTable(c *Chip, cpu *m33.CPU) {
+	// The emulator parses the on-flash table on demand; report it as loaded.
+	cpu.R[0] = bootromOK
+}
+
+func (b *bootROM) stubGetBPartition(c *Chip, cpu *m33.CPU) {
+	pt, ok := ParsePicoPartitionTable(c.Flash)
+	if !ok {
+		cpu.R[0] = bootromErrNotFound
+		return
+	}
+	if idx := pt.FindB(int(cpu.R[0])); idx >= 0 {
+		cpu.R[0] = uint32(idx)
+		return
+	}
+	cpu.R[0] = bootromErrNotFound
+}
+
+func (b *bootROM) stubPickABPartition(c *Chip, cpu *m33.CPU) {
+	a := int(cpu.R[2])
+	updateBase := cpu.R[3]
+	pt, ok := ParsePicoPartitionTable(c.Flash)
+	if !ok || a < 0 || a >= len(pt.Partitions) {
+		cpu.R[0] = bootromErrPrecondition
+		return
+	}
+	candidates := []int{a}
+	if bidx := pt.FindB(a); bidx >= 0 {
+		candidates = append(candidates, bidx)
+	}
+	matchesUpdate := func(i int) bool {
+		if updateBase == 0 {
+			return false
+		}
+		off := pt.Partitions[i].Offset()
+		return updateBase == off || updateBase == FlashBase+off
+	}
+	best := -1
+	var bestVer uint32
+	for _, i := range candidates {
+		def := partitionImageDef(c.Flash, pt.Partitions[i])
+		if !def.Executable {
+			continue
+		}
+		if matchesUpdate(i) {
+			cpu.R[0] = uint32(i)
+			return
+		}
+		if best < 0 || def.Version > bestVer {
+			best, bestVer = i, def.Version
+		}
+	}
+	if best < 0 {
+		cpu.R[0] = bootromErrNotFound
+		return
+	}
+	cpu.R[0] = uint32(best)
 }
 
 // The RP2350 flash ROM services take flash offsets, not bus addresses:

@@ -860,6 +860,9 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 			contains "pico-examples ADC DMA capture" "Capture finished" "$out"
 			out=$("$EMU" -fw "$EX/flash_program/flash_program.elf" -seconds 2 -quiet 2>&1)
 			contains "pico-examples flash program" "Programming successful!" "$out"
+			out=$("$EMU" -fw "$EX/partition_info/partition_info.elf" -seconds 2 -quiet 2>&1)
+			contains "pico-examples partition table query" "un-partitioned_space:" "$out"
+			contains "pico-examples partition table permissions" "S(rw) NSBOOT(rw) NS(rw)" "$out"
 			fi
 
 			if in_group pex || in_group pex3; then

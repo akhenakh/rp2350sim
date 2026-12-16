@@ -430,9 +430,10 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 
 - **Clock, bootrom and partition model:** virtual time is fixed at 150 MHz;
   register-derived PLL/VCO timing and reset gating are not simulated. The
-  bootrom is a synthetic service subset, not executable ROM code. PT25 is the
-  emulator's custom A/B table format; signed picobin, secure boot and rollback
-  are not implemented.
+  bootrom is a synthetic service subset, not executable ROM code. Real RP2350
+  picobin `PARTITION_TABLE`/`IMAGE_DEF` blocks are parsed for A/B selection and
+  the partition query services (validated by pico-examples `partition_info`);
+  signed picobin, secure boot and rollback are not implemented.
 - **CYW43439 & BLE:** `-cyw43439` / `pico2w-cyw` / `plusw` model the gSPI
   radio, virtual AP (DHCP/DNS/NTP/ARP/NAT), and shared-bus BLE HCI for
   TinyGo's `soypat/cyw43439` driver. The Pico SDK C driver's PIO/DMA gSPI

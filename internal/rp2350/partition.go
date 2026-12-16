@@ -46,9 +46,20 @@ type PartitionTable struct {
 	Entries []Partition
 }
 
-// ParsePartitionTable reads the table from the first flash sector. It returns
-// nil when the magic is absent or the table is malformed.
+// ParsePartitionTable reads an emulator PT25 table or a real RP2350 picobin
+// PARTITION_TABLE from the first 4 KiB of flash. It returns nil when neither
+// is present or when the table is malformed.
 func ParsePartitionTable(flash []byte) *PartitionTable {
+	if len(flash) >= 4 && binary.LittleEndian.Uint32(flash) == partitionMagic {
+		return parsePT25PartitionTable(flash)
+	}
+	if table, ok := parsePicoBootPartitionTable(flash); ok {
+		return table
+	}
+	return nil
+}
+
+func parsePT25PartitionTable(flash []byte) *PartitionTable {
 	if len(flash) < partitionHeader || binary.LittleEndian.Uint32(flash) != partitionMagic {
 		return nil
 	}
@@ -103,6 +114,45 @@ func ParsePartitionTable(flash []byte) *PartitionTable {
 	return t
 }
 
+// parsePicoBootPartitionTable converts a real RP2350 partition table into the
+// emulator's boot-slot view. Executable slots are marked by an Arm/RP2350
+// IMAGE_DEF in the first 4 KiB of the partition; their version comes from the
+// IMAGE_DEF VERSION item, and B slots are marked by the A/B link flag.
+func parsePicoBootPartitionTable(flash []byte) (*PartitionTable, bool) {
+	pt, ok := ParsePicoPartitionTable(flash)
+	if !ok {
+		return nil, false
+	}
+	t := &PartitionTable{Entries: make([]Partition, 0, len(pt.Partitions))}
+	for i, p := range pt.Partitions {
+		off := uint64(p.Offset())
+		size := uint64(p.Size())
+		if off+size > uint64(len(flash)) {
+			return nil, false
+		}
+		e := Partition{Offset: uint32(off), Size: uint32(size)}
+		if p.LinkType() == picobinPartLinkTypeA {
+			e.Flags |= partitionB
+		}
+		window := flash[off:]
+		if len(window) > picobinSearchWindow {
+			window = window[:picobinSearchWindow]
+		}
+		def := ParsePicoImageDef(window)
+		if def.Executable {
+			e.Flags |= partitionExe
+			e.Version = def.Version
+		}
+		// A real B slot linked to its A is an A/B pair; the existing
+		// selection still orders by image version.
+		_ = i
+		t.Entries = append(t.Entries, e)
+	}
+	// A table with no bootable executable slot is still a valid table for
+	// bootrom queries; callers that need a boot slot will reject it.
+	return t, true
+}
+
 // BootVector returns the eight vector bytes the bootrom would execute from a
 // raw flash image, following a partition table when one is present. It is the
 // single validation path for both the runner and the UI.
@@ -111,16 +161,14 @@ func BootVector(flash []byte) ([]byte, error) {
 		return nil, errors.New("flash image is too small to hold a vector table")
 	}
 	off := uint64(0)
-	if binary.LittleEndian.Uint32(flash) == partitionMagic {
-		t := ParsePartitionTable(flash)
-		if t == nil {
-			return nil, errors.New("malformed flash partition table")
-		}
+	if t := ParsePartitionTable(flash); t != nil {
 		idx := t.BootPartition(-1)
 		if idx < 0 {
 			return nil, errors.New("flash partition table has no bootable slot")
 		}
 		off = uint64(t.Entries[idx].Offset)
+	} else if len(flash) >= 4 && binary.LittleEndian.Uint32(flash) == partitionMagic {
+		return nil, errors.New("malformed flash partition table")
 	}
 	if off+8 > uint64(len(flash)) {
 		return nil, fmt.Errorf("flash vector at %#x is outside the image", off)

@@ -498,9 +498,11 @@ Reference firmware: pico-examples `sha/sha256` and `system/rand`,
 
 **Headless.** `-flash PATH` loads a raw 16 MiB image and writes it back after a
 reset and at exit; `-flash-out PATH` only writes the final image. A flat image
-is the default; a raw image may carry the emulator's PT25 A/B partition table
-(see [cli.md](cli.md)). Signed picobin tables and rollback policy are not
-parsed.
+is the default; a raw image may carry a real RP2350 picobin
+`PARTITION_TABLE`/`IMAGE_DEF` block loop or the emulator's `PT25` A/B table
+(see [cli.md](cli.md)). The synthetic bootrom serves the real table through
+`rom_get_partition_table_info`, `get_b_partition` and `pick_ab_partition`;
+signed boot and rollback policy are not implemented.
 
 ```sh
 rp2350sim -fw firmware/c/build/ota.elf -flash build/ota.bin -seconds 2 \
@@ -517,10 +519,13 @@ and entry point; the status line changes the ELF name to `(flash)`. `task ui:ota
 
 ![Board banner after an OTA self-update](images/ota.png)
 
-Raw flash images can also carry the PT25 A/B table: the bootrom-style loader
+Raw flash images can also carry a real RP2350 picobin `PARTITION_TABLE` and
+`IMAGE_DEF` block loop (or the simpler PT25 table): the bootrom-style loader
 picks the highest-version executable slot, or the active/preferred one, maps
 its storage into the `0x10000000` window, and `rom_reboot(FLASH_UPDATE)`
-prefers the slot just written for exactly one boot. See [cli.md](cli.md#flash-and-self-update).
+prefers the slot just written for exactly one boot. Pico-examples
+`flash/partition_info` validates the ROM partition query path. See
+[cli.md](cli.md#flash-and-self-update).
 
 **XIP cache and flash latency.** The cached `0x10000000` window is backed by the
 RP2350's 16 KiB, two-way set-associative, 8-byte-line XIP cache (1024 sets).

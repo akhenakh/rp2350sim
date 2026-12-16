@@ -13,9 +13,12 @@ defaults to 16 MiB; a board in `-boards`/`-board` mode can select 1, 2, 4, 8,
 The full RP2350 mask bootrom is skipped; a synthetic table answers
 `rom_func_lookup` calls. With `-fw`, the machine boots from a flat vector table
 at `0x10000000` (with SP inside SRAM and the reset vector in flash or SRAM;
-SRAM-resident and partition-table layouts are rejected by `-fw`). When booting
-directly from `-flash PATH` without `-fw`, the emulator also recognises its
-`PT25` A/B partition table at the base of flash.
+SRAM-resident layouts are rejected by `-fw`). Raw flash images (`-flash`) may
+carry either a real RP2350 picobin `PARTITION_TABLE`/`IMAGE_DEF` block loop or
+the emulator's documented `PT25` table; the bootrom-style loader picks an A/B
+slot, maps its storage offset into the `0x10000000` XIP window, and answers
+`rom_get_partition_table_info`, `get_b_partition` and `pick_ab_partition` from
+the real table. Signed boot and rollback policy are not implemented.
 
 ## Output contract
 
