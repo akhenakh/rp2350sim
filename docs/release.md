@@ -64,6 +64,19 @@ Work that lands after `v0.8`.
   playback, `pico2-pcm5102a` board and `firmware/pcm5102a` stereo demo.
 - **XIP/flash timing:** 16 KiB two-way XIP cache with per-miss latency,
   `-xip-latency`, no-cache/no-translate aliases, stream FIFO and DMA DREQ 49.
+- **Configurable flash size:** board `flash_size_mb` selects 1, 2, 4, 8, 16 or
+  32 MiB; a 32 MiB board maps the upper 16 MiB on QMI CS1 (`0x11000000`) and
+  cannot be combined with PSRAM. The configured size bounds XIP reads, firmware
+  loading, snapshots, flash erase/program and `FLASH_DEVINFO`/JEDEC replies.
+- **FAT32 SD backing:** host-directory SD backing builds and syncs FAT32 as
+  well as FAT16 (`-sd-format fat32`, board `sd.format`), and raw FAT32 images
+  sync back to the host directory. `firmware/c/sdfat` validates mount, read,
+  write, reread and unlink through the stock Pico SDK TinyUSB FatFs driver.
+- **Bluetooth LE breadth:** up to four simultaneous LE links, peripheral role
+  with a virtual central and scripted ATT client probe, LE Secure Connections
+  Just Works (P-256 ECDH, AES-CMAC f4/f5/f6) in both roles, and a broader
+  scripted GATT server; stock pico-examples `ble_temp_server`,
+  `ble_secure_temp_client` and `ble_secure_temp_server` run in smoke.
 - **Streaming speed:** PIO/DMA/PWM fast paths plus a fused scanline executor
   for the LCD streaming template (`-no-sm-fusion` kill switch). C `lcd4`
   streaming measured 8 virtual seconds in 49.4 s wall without fusion and
@@ -135,7 +148,9 @@ Work that lands after `v0.8`.
 ### CPU, PIO and peripherals
 
 - PIO: corrected optional side-set count (the enable bit is included in
-  `SIDESET_COUNT`); same-cycle IRQ set beats clear; FIFO join edge cases and
+  `SIDESET_COUNT`); IRQ flags are sampled before each block tick so WAIT,
+  `MOV STATUS` and IRQ reads see pre-cycle flags even when another SM sets one
+  in the same cycle; same-cycle IRQ set beats clear; FIFO join edge cases and
   FSTAT full/empty reporting; side-set applies only on the first cycle of a
   stalled instruction; same-cycle SM pin writes are collated before edge
   notification. `advancePIO` now executes enabled SMs during idle-skip jumps,
@@ -144,8 +159,14 @@ Work that lands after `v0.8`.
   a pad only while `FUNCSEL` selects function 5; switching away releases the
   pad and switching back restores the latch (snapshot version 3).
 - DMA blocks a channel from re-entering its transfer while an XIP/PSRAM read
-  charges bus latency; ADC conversions are ticked during the same latency
-  charges.
+  charges bus latency, parks PIO-paced channels on a deasserted DREQ until the
+  next FIFO pop/push/join write, and ADC conversions are ticked during the same
+  latency charges.
+- PWM mode-0 slices advance from scheduled divider pulses (the pin latch is
+  authoritative and idle-with-PWM fast-forwards); cached PIO input levels stay
+  valid until the next PWM counter pulse. ST7701/ST7789 bump the framebuffer
+  generation at completed scans/flush boundaries and reconvert only dirty rows,
+  so UI snapshots reuse cached panel conversions during streaming.
 - XIP: cache hits/misses, stream FIFO and DREQ 49, maintenance invalidations
   and counters are modelled; a cached fetch no longer hides flash timing.
 - Fused scanline execution now honours CPU wakes, pending resets, host UART/USB
@@ -259,15 +280,21 @@ Work that lands after `v0.8`.
   block is still identified solely by its `UF2_EXTENSION_RP2_IGNORE_BLOCK`
   marker. `docs/cli.md`, `docs/tinygo.md`, `docs/c.md` and `docs/zephyr.md`
   describe the accepted families.
+- Board files support `flash_size_mb` (1, 2, 4, 8, 16 or 32 MiB; default 16):
+  the configured size bounds the external QSPI flash array for XIP reads,
+  `-fw` loading, snapshots, flash erase/program, and `FLASH_DEVINFO`/JEDEC
+  responses. A 32 MiB part maps its upper 16 MiB on QMI CS1 and cannot be
+  combined with PSRAM; the CLI/UI/GDB paths validate the same geometry.
 
 ### Tooling
 
 - New tasks: `ui:touchlcd4`, `audio:test:pcm5102a`, `run:pcm5102a`,
-  `ui:pcm5102a`; smoke covers the LCD-4 boards, GT911/IMU/RTC/CAN demo,
-  nRF24 exchange and PCM5102A stereo WAV.
+  `ui:pcm5102a`; smoke covers the LCD-4 boards, GT911/IMU/RTC/CAN demo, the
+  ST7701 full-height frame (`pngcheck -nonblack-row`), nRF24 exchange and
+  PCM5102A stereo WAV.
 - `docs/boards-yaml.md`, `docs/boards.md`, `docs/peripherals.md` and
-  `docs/cli.md` document the new boards, audio formats, nRF24 steps and audio
-  playback flags.
+  `docs/cli.md` document the new boards, `flash_size_mb`, audio formats, nRF24
+  steps and audio playback flags.
 
 ## v0.8 highlights
 
