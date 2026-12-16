@@ -158,10 +158,7 @@ func loadUF2(data []byte, checkFamily, flashOnly bool) (*Image, error) {
 		if checkFamily && flags&0x2000 != 0 {
 			family := binary.LittleEndian.Uint32(blk[28:])
 			switch family {
-			case uf2FamilyRP2350:
-			case uf2FamilyAbsolute:
-				// Absolute metadata blocks carry no firmware payload.
-				continue
+			case uf2FamilyRP2350, uf2FamilyAbsolute:
 			default:
 				return nil, fmt.Errorf("uf2: unsupported family id %#08x (expected %#08x)", family, uf2FamilyRP2350)
 			}

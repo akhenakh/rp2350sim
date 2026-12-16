@@ -68,6 +68,10 @@ Work that lands after `v0.8`.
   for the LCD streaming template (`-no-sm-fusion` kill switch). C `lcd4`
   streaming measured 8 virtual seconds in 49.4 s wall without fusion and
   12.7 s with it (0.63× steady state).
+- **UF2 loading:** `-fw`, MCP and the UI load absolute-family UF2s
+  (`0xe48bff57`, Zephyr's default `.uf2` output) at their target flash
+  addresses instead of rejecting them as metadata, while still skipping only
+  picotool's tagged RP2350-E10 ignore block.
 
 ### LCD-4, touch and boards
 
@@ -143,6 +147,15 @@ Work that lands after `v0.8`.
   latency re-entry, and fused-scanline bail/wake/DMA/IRQ handling.
 - Tooling: CI toolchain jobs pinned to Ubuntu 24.04 after `ubuntu-latest`
   moved; the UART-over-TCP smoke clears its stale log before each run.
+
+### Firmware loading
+
+- Absolute-family UF2 blocks (`0xe48bff57`) are loaded at their target flash
+  addresses in the strict `-fw`/MCP/UI parser and the BOOTSEL drive instead of
+  being skipped; Zephyr's `.uf2` output boots directly. The E10 workaround
+  block is still identified solely by its `UF2_EXTENSION_RP2_IGNORE_BLOCK`
+  marker. `docs/cli.md`, `docs/tinygo.md`, `docs/c.md` and `docs/zephyr.md`
+  describe the accepted families.
 
 ### Tooling
 

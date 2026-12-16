@@ -41,16 +41,32 @@ func TestUF2IgnoreBlock(t *testing.T) {
 	}
 }
 
-// TestUF2AbsoluteFamily checks an unprefixed absolute metadata block is
-// ignored, while a normal data block still loads.
+// TestUF2AbsoluteFamily checks absolute-family blocks (Zephyr's default UF2
+// output) are written at their target addresses, while the E10 ignore block
+// is skipped.
 func TestUF2AbsoluteFamily(t *testing.T) {
-	meta := uf2Block(0x2000, 0x10ffff00, make([]byte, 256), uf2FamilyAbsolute)
-	data := uf2Block(0x2000, 0x10000000, []byte{9, 9}, uf2FamilyRP2350)
-	img, err := loadUF2(append(meta, data...), true, false)
+	data := uf2Block(0x2000, 0x10000000, []byte{9, 9}, uf2FamilyAbsolute)
+	img, err := loadUF2(data, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(img.Segments) != 1 || img.Segments[0].Addr != 0x10000000 {
+		t.Fatalf("segments = %+v", img.Segments)
+	}
+	if string(img.Segments[0].Data) != string([]byte{9, 9}) {
+		t.Fatalf("data = %v", img.Segments[0].Data)
+	}
+}
+
+// TestUF2LooseAcceptsAbsoluteFamily checks the BOOTSEL parser also keeps
+// absolute-family flash blocks instead of treating them as metadata.
+func TestUF2LooseAcceptsAbsoluteFamily(t *testing.T) {
+	data := uf2Block(0x2000, firmwareFlashBase, []byte{1, 2, 3, 4}, uf2FamilyAbsolute)
+	img, err := ParseUF2Loose("abs.uf2", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(img.Segments) != 1 || string(img.Segments[0].Data) != string([]byte{1, 2, 3, 4}) {
 		t.Fatalf("segments = %+v", img.Segments)
 	}
 }

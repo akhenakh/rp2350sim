@@ -133,8 +133,10 @@ no flags.
 
 - **ELF** (what `tinygo build` produces without `-o` extension changes): the
   recommended format, includes segment addresses and the entry point.
-- **UF2**: family ID `0xe48bff59` is validated; convenient for release
-  artifacts.
+- **UF2**: family IDs `0xe48bff59` (RP2350 Arm-S) and `0xe48bff57`
+  (absolute, written at its target flash addresses) are accepted; convenient
+  for release artifacts and Zephyr's default `.uf2` output. Only picotool's
+  tagged RP2350-E10 ignore block is skipped.
 - **Raw binary**: loaded at the flash base; the first two words are the initial
   SP and PC.
 

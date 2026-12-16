@@ -5,7 +5,8 @@ rp2350sim -fw IMAGE [flags]
 ```
 
 `-fw` accepts a `.elf`, `.uf2` or raw `.bin` image. UF2 family IDs are
-validated and picotool's RP2350-E10 ignore block is skipped. The flash model
+validated (RP2350 Arm-S `0xe48bff59` and absolute `0xe48bff57`) and
+picotool's RP2350-E10 ignore block is skipped. The flash model
 defaults to 16 MiB; a board in `-boards`/`-board` mode can select 1, 2, 4, 8,
 16 or 32 MiB with `flash_size_mb`.
 

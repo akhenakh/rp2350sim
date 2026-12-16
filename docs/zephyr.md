@@ -15,8 +15,10 @@ targets and tests:
 | `samples/drivers/watchdog` | the `raspberrypi,pico-watchdog` driver feeds five times, then the 1 s window expires and the SoC resets |
 
 The board target is the HWMv2 ARM cluster, `rpi_pico2/rp2350a/m33`. Zephyr
-places its vector table at `0x10000000`, so plain `-fw` ELF loading works. The
-default configuration is supervisor-only (`CONFIG_FPU` off, no MPU/userspace).
+places its vector table at `0x10000000`, so plain `-fw` ELF loading works.
+West's generated `.uf2` (absolute family `0xe48bff57`) also loads with `-fw`.
+The default configuration is supervisor-only (`CONFIG_FPU` off, no
+MPU/userspace).
 
 ## Inter-processor mailbox
 

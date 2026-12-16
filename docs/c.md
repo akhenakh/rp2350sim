@@ -59,8 +59,9 @@ cmake --build build
 rp2350sim -fw build/hello.elf -seconds 1
 ```
 
-The runner takes `.elf`, `.uf2` and raw images. UF2 family
-`0xe48bff59` (RP2350 ARM-S) is validated.
+The runner takes `.elf`, `.uf2` and raw images. UF2 families `0xe48bff59`
+(RP2350 ARM-S) and `0xe48bff57` (absolute, loaded at its target flash
+addresses) are validated.
 
 A new project needs only the usual SDK CMake boilerplate; nothing in the
 emulator is project-specific.
