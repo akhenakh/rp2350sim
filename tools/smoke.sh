@@ -580,6 +580,33 @@ if [ -f "$BUILD/ble-c/ble_temp_reader.elf" ]; then
 	fi
 fi
 
+# --- BLE peripheral role: virtual central discovers/notifies ---------------
+if [ -f "$BUILD/ble-c/ble_temp_server.elf" ]; then
+	out=$("$EMU" -fw "$BUILD/ble-c/ble_temp_server.elf" -ble -seconds 1 2>&1)
+	contains "BLE server advertises and runs GATT" "BTstack up and running on C0:DE:12:34:56:22." "$out"
+	contains "BLE virtual central connects and enables notifications" '"connections":1,"role":"peripheral"' "$out"
+	contains "BLE virtual central notification enabled" '"notifications":true' "$out"
+fi
+
+# --- BLE LE Secure Connections Just Works: central client -----------------
+if [ -f "$BUILD/ble-c/ble_secure_temp_client.elf" ]; then
+	out=$("$EMU" -fw "$BUILD/ble-c/ble_secure_temp_client.elf" -ble -seconds 1 \
+		-input $'0\n' -input-at 0s 2>&1)
+	contains "BLE LESC client Just Works pairing" "Just works requested" "$out"
+	contains "BLE LESC client encrypted link" '"role":"central","encrypted":true,"paired":true' "$out"
+	contains "BLE LESC client temp notifications" "read temp 23.45 degc" "$out"
+fi
+
+# --- BLE LE Secure Connections Just Works: peripheral server --------------
+if [ -f "$BUILD/ble-c/ble_secure_temp_server.elf" ]; then
+	out=$("$EMU" -fw "$BUILD/ble-c/ble_secure_temp_server.elf" -ble -seconds 1 \
+		-input $'0\n' -input-at 0s 2>&1)
+	contains "BLE LESC server sends security request" "Using security setting 0" "$out"
+	contains "BLE LESC server encrypted link and CCCD write" "ATT write: handle=0x000a value=0x0001" "$out"
+	contains "BLE LESC server encrypted link state" '"role":"peripheral","encrypted":true,"paired":true' "$out"
+	contains "BLE LESC server notification sent" "Sending notification: temp=" "$out"
+fi
+
 if (cd cmd/simui && go run . --board pico2-plugins --tab plugins --run 0.5 \
 	--png "../../$BUILD/ui-plugins-smoke.png" "../../$BUILD/presets.elf" >/dev/null 2>&1) &&
 	"$BUILD/pngcheck" -w 2560 -h 1640 -colors 20 "$BUILD/ui-plugins-smoke.png" >>"$SMOKE_LOG" 2>&1; then

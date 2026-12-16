@@ -558,7 +558,7 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/hidgamepad` | USB HID gamepad reports |
 | `firmware/cores` | `-scheduler=cores` and core 1 |
 | `firmware/assigncore` | `machine.AssignCore` pins goroutines to both cores |
-| `firmware/c/ble` | stock Pico W BTstack GATT client on the virtual BLE controller |
+| `firmware/c/ble` | stock Pico W BTstack BLE client/server and LESC fixtures on the virtual controller |
 | `firmware/echo` | USB CDC console input |
 | `firmware/uart` | UART output for the logic analyzer |
 | `firmware/onewire` | bit-banged DS18B20 |

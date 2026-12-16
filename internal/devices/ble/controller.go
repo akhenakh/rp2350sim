@@ -1,6 +1,8 @@
 package ble
 
 import (
+	"bytes"
+	"crypto/aes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -11,14 +13,22 @@ import (
 )
 
 const (
-	// attCID is the fixed L2CAP channel for ATT.
+	// attCID and smCID are the fixed L2CAP channels for ATT and SMP.
 	attCID uint16 = 0x0004
+	smCID  uint16 = 0x0006
 	// connHandle is the first dynamic LE connection handle.
 	connHandle uint16 = 0x0040
+	// maxConnections bounds the per-controller connection table.
+	maxConnections = 4
 	// defaultMTU is the initial ATT MTU; the peer and host negotiate up.
 	defaultMTU uint16 = 23
 	// defaultInterval is 30 ms in 1.25 ms units.
 	defaultInterval uint16 = 24
+
+	hciRoleCentral    byte = 0x00
+	hciRolePeripheral byte = 0x01
+
+	incomingDelay = 5 * 1000 * rp2350.CyclesPerMicrosecond // 5 ms
 )
 
 // Options configures the virtual controller.
@@ -40,35 +50,58 @@ type Controller struct {
 	hostWake int
 	addr     [6]byte
 	hostAddr [6]byte
-	rng      *rand.Rand
+	// centralAddr is the virtual central that connects to the host when the
+	// host advertises as a peripheral.
+	centralAddr [6]byte
+	rng         *rand.Rand
 
 	events   [][]byte
 	wakeLow  bool
 	hciLog   *PCAPNG
 	observer func(dir string, pkt []byte)
 
-	peer     *peer
-	conn     *connection
-	scanning bool
-	advOn    bool
-	advData  []byte
+	conns      map[uint16]*connection
+	pendingOut *connection
+	scanning   bool
+	advOn      bool
+	advData    []byte
 
 	scanDeadline       *rp2350.Deadline
 	connectDeadline    *rp2350.Deadline
+	incomingDeadline   *rp2350.Deadline
 	disconnectDeadline *rp2350.Deadline
 	notifyDeadline     *rp2350.Deadline
 	updateDeadline     *rp2350.Deadline
 	featuresDeadline   *rp2350.Deadline
+	probeDeadline      *rp2350.Deadline
 
-	notifyLeft int
+	pendingDisconnect []disconnectRequest
+	pendingUpdate     []uint16
+	pendingFeatures   []uint16
 }
 
 type connection struct {
 	handle   uint16
 	peerAddr [6]byte
 	peerType byte
+	role     byte // hciRoleCentral when the host is master, hciRolePeripheral otherwise
 	mtu      uint16
 	l2buf    []byte
+
+	peer    *peer         // remote GATT server when the host is central
+	central *centralProbe // scripted GATT client when the host is peripheral
+	smp     *smpSession
+
+	notifyLeft int
+	notifyAt   uint64
+
+	encrypted bool
+	paired    bool
+}
+
+type disconnectRequest struct {
+	handle uint16
+	reason byte
 }
 
 // New creates a controller and registers its deadlines. Call BindCYW43 to
@@ -78,20 +111,24 @@ func New(c *rp2350.Chip, opts Options) *Controller {
 		chip:     c,
 		hostWake: opts.HostWake,
 		addr:     opts.Address,
-		peer:     newPeer(),
+		conns:    make(map[uint16]*connection),
 		rng:      rand.New(rand.NewSource(opts.Seed)),
 	}
 	// The host's own address is only cosmetic; derive it deterministically
 	// from the peer address so Read BD_ADDR is stable.
 	ctrl.hostAddr = opts.Address
 	ctrl.hostAddr[5] ^= 0x5A
+	ctrl.centralAddr = opts.Address
+	ctrl.centralAddr[0] ^= 0x01
 
 	ctrl.scanDeadline = c.AddDeadline(ctrl.scanTick)
 	ctrl.connectDeadline = c.AddDeadline(ctrl.connectComplete)
+	ctrl.incomingDeadline = c.AddDeadline(ctrl.incomingConnect)
 	ctrl.disconnectDeadline = c.AddDeadline(ctrl.disconnectComplete)
 	ctrl.notifyDeadline = c.AddDeadline(ctrl.notifyTick)
 	ctrl.updateDeadline = c.AddDeadline(ctrl.updateComplete)
 	ctrl.featuresDeadline = c.AddDeadline(ctrl.remoteFeaturesComplete)
+	ctrl.probeDeadline = c.AddDeadline(ctrl.probeTick)
 	c.AddResetHook(ctrl.Reset)
 	return ctrl
 }
@@ -99,15 +136,23 @@ func New(c *rp2350.Chip, opts Options) *Controller {
 // Reset clears protocol state when the chip resets. Symbol hooks and deadline
 // registrations stay installed.
 func (c *Controller) Reset() {
-	c.conn = nil
+	c.resetState()
+}
+
+func (c *Controller) resetState() {
+	c.conns = make(map[uint16]*connection)
+	c.pendingOut = nil
 	c.scanning = false
 	c.advOn = false
-	c.notifyLeft = 0
-	c.peer = newPeer()
+	c.advData = nil
+	c.pendingDisconnect = nil
+	c.pendingUpdate = nil
+	c.pendingFeatures = nil
 	c.events = nil
 	for _, d := range []*rp2350.Deadline{
-		c.scanDeadline, c.connectDeadline, c.disconnectDeadline,
-		c.notifyDeadline, c.updateDeadline, c.featuresDeadline,
+		c.scanDeadline, c.connectDeadline, c.incomingDeadline,
+		c.disconnectDeadline, c.notifyDeadline, c.updateDeadline,
+		c.featuresDeadline, c.probeDeadline,
 	} {
 		if d != nil {
 			d.Cancel()
@@ -116,7 +161,12 @@ func (c *Controller) Reset() {
 	c.updateWake()
 }
 
-// Status is a snapshot for the UI and summaries.
+func (c *Controller) resetForCommand() {
+	c.resetState()
+}
+
+// Status is a snapshot for the UI and summaries. The single-connection fields
+// describe the lowest-handle active link; Connections counts all links.
 type Status struct {
 	Address       [6]byte
 	Connected     bool
@@ -124,16 +174,36 @@ type Status struct {
 	MTU           uint16
 	Notifications bool
 	Pending       int
+	Connections   int
+	Role          byte
+	Encrypted     bool
+	Paired        bool
+}
+
+func (c *Controller) primaryConn() *connection {
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		if conn := c.conns[h]; conn != nil {
+			return conn
+		}
+	}
+	return nil
 }
 
 // Status reports the current controller state.
 func (c *Controller) Status() Status {
-	s := Status{Address: c.addr, Pending: len(c.events)}
-	if c.conn != nil {
+	s := Status{Address: c.addr, Pending: len(c.events), Connections: len(c.conns)}
+	if conn := c.primaryConn(); conn != nil {
 		s.Connected = true
-		s.Peer = c.conn.peerAddr
-		s.MTU = c.conn.mtu
-		s.Notifications = c.peer.notify
+		s.Peer = conn.peerAddr
+		s.MTU = conn.mtu
+		s.Role = conn.role
+		s.Encrypted = conn.encrypted
+		s.Paired = conn.paired
+		if conn.role == hciRoleCentral && conn.peer != nil {
+			s.Notifications = conn.peer.notify
+		} else if conn.central != nil {
+			s.Notifications = conn.central.notifications
+		}
 	}
 	return s
 }
@@ -144,10 +214,9 @@ func (c *Controller) SetObserver(fn func(dir string, pkt []byte)) {
 	c.observer = fn
 }
 
-// Queue returns the number of pending HCI packets.
+// QueueLen returns the number of pending HCI packets.
 func (c *Controller) QueueLen() int { return len(c.events) }
 
-// popEvent removes the first queued HCI packet.
 // WriteHCI feeds one HCI packet into the controller. packetType is the HCI
 // packet indicator (1 command, 2 ACL) and data is the packet without it.
 func (c *Controller) WriteHCI(packetType byte, data []byte) { c.writeHCI(packetType, data) }
@@ -380,7 +449,7 @@ func (c *Controller) command(opcode uint16, p []byte) {
 		c.complete(opcode, append([]byte{statusSuccess}, addr[:]...)...)
 	case opSetControllerToHostFlow:
 		c.complete(opcode, statusSuccess)
-	case opHostBufferSize:
+	case opHostBufferSize, opHostNumberOfCompleted:
 		c.complete(opcode, statusSuccess)
 	case opSetEventMask:
 		c.complete(opcode, statusSuccess)
@@ -409,8 +478,11 @@ func (c *Controller) command(opcode uint16, p []byte) {
 			c.advData = append([]byte(nil), p[1:1+n]...)
 		}
 		c.complete(opcode, statusSuccess)
+	case opLESetScanResponseData:
+		c.complete(opcode, statusSuccess)
 	case opLESetAdvEnable:
-		c.advOn = len(p) > 0 && p[0] != 0
+		enable := len(p) > 0 && p[0] != 0
+		c.setAdvertise(enable)
 		c.complete(opcode, statusSuccess)
 	case opLESetScanParams:
 		c.complete(opcode, statusSuccess)
@@ -420,29 +492,68 @@ func (c *Controller) command(opcode uint16, p []byte) {
 		c.complete(opcode, statusSuccess)
 	case opLECreateConnection:
 		c.createConnection(p)
+	case opLEEncrypt:
+		c.leEncrypt(opcode, p)
+	case opLERand:
+		random := make([]byte, 8)
+		if _, err := c.rng.Read(random); err != nil {
+			panic("ble: deterministic PRNG failed")
+		}
+		c.complete(opcode, append([]byte{statusSuccess}, random...)...)
+	case opLEStartEncryption:
+		c.startEncryption(opcode, p)
+	case opLELongTermKeyRequestReply:
+		c.longTermKeyReply(opcode, p)
+	case opLELongTermKeyNegativeReply:
+		c.longTermKeyNegativeReply(opcode, p)
 	case opLEConnectionUpdate:
 		if len(p) >= 2 {
 			handle := binary.LittleEndian.Uint16(p)
-			c.connStatus(opcode, handle)
-			if c.conn != nil && handle == c.conn.handle {
-				c.updateDeadline.Schedule(c.chip.Cycles + 5*rp2350.CyclesPerMicrosecond)
+			if c.conns[handle] == nil {
+				c.queue(commandStatus(opcode, statusUnknownConnection))
+			} else {
+				c.queue(commandStatus(opcode, statusSuccess))
+				c.pendingUpdate = append(c.pendingUpdate, handle)
+				if !c.updateDeadline.Live() {
+					c.updateDeadline.Schedule(c.chip.Cycles + 5*rp2350.CyclesPerMicrosecond)
+				}
 			}
 		} else {
-			c.complete(opcode, statusSuccess)
+			c.complete(opcode, statusInvalidParams)
 		}
 	case opLEReadRemoteFeatures:
-		if len(p) >= 2 && c.conn != nil {
-			c.connStatus(opcode, c.conn.handle)
-			c.featuresDeadline.Schedule(c.chip.Cycles + 5*rp2350.CyclesPerMicrosecond)
+		if len(p) >= 2 {
+			handle := binary.LittleEndian.Uint16(p)
+			if c.conns[handle] == nil {
+				c.queue(commandStatus(opcode, statusUnknownConnection))
+			} else {
+				c.queue(commandStatus(opcode, statusSuccess))
+				c.pendingFeatures = append(c.pendingFeatures, handle)
+				if !c.featuresDeadline.Live() {
+					c.featuresDeadline.Schedule(c.chip.Cycles + 5*rp2350.CyclesPerMicrosecond)
+				}
+			}
 		} else {
-			c.complete(opcode, statusSuccess)
+			c.complete(opcode, statusInvalidParams)
 		}
 	case opDisconnect:
-		if len(p) >= 2 && c.conn != nil {
-			c.connStatus(opcode, c.conn.handle)
-			c.disconnectDeadline.Schedule(c.chip.Cycles + 2*rp2350.CyclesPerMicrosecond)
+		if len(p) >= 2 {
+			handle := binary.LittleEndian.Uint16(p)
+			if c.conns[handle] == nil {
+				c.queue(commandStatus(opcode, statusUnknownConnection))
+			} else {
+				reason := byte(0x13)
+				if len(p) >= 3 {
+					reason = p[2]
+				}
+				c.queue(commandStatus(opcode, statusSuccess))
+				c.pendingDisconnect = append(c.pendingDisconnect, disconnectRequest{handle: handle, reason: reason})
+				if !c.disconnectDeadline.Live() {
+					c.disconnectDeadline.Schedule(c.chip.Cycles + 2*rp2350.CyclesPerMicrosecond)
+				}
+			}
 		} else {
-			c.complete(opcode, statusSuccess)
+			c.complete(opcode, statusInvalidParams)
 		}
 	default:
 		// Never silently accept an unknown command: btstack will surface the
@@ -451,43 +562,21 @@ func (c *Controller) command(opcode uint16, p []byte) {
 	}
 }
 
-func (c *Controller) resetForCommand() {
-	c.conn = nil
-	c.scanning = false
-	c.advOn = false
-	c.notifyLeft = 0
-	c.peer = newPeer()
-	c.events = nil
-	for _, d := range []*rp2350.Deadline{
-		c.scanDeadline, c.connectDeadline, c.disconnectDeadline,
-		c.notifyDeadline, c.updateDeadline, c.featuresDeadline,
-	} {
-		if d != nil {
-			d.Cancel()
-		}
-	}
-	c.updateWake()
-}
-
 func (c *Controller) complete(opcode uint16, params ...byte) {
 	c.queue(commandComplete(opcode, params))
-}
-
-func (c *Controller) connStatus(opcode uint16, handle uint16) {
-	c.queue(commandStatus(opcode, statusSuccess))
 }
 
 func (c *Controller) setScan(enable bool) {
 	c.scanning = enable
 	c.scanDeadline.Cancel()
-	if enable && c.conn == nil {
+	if enable {
 		c.sendAdvertisingReport()
 		c.scanDeadline.Schedule(c.chip.Cycles + 100*rp2350.CyclesPerMicrosecond)
 	}
 }
 
 func (c *Controller) scanTick() {
-	if !c.scanning || c.conn != nil {
+	if !c.scanning {
 		return
 	}
 	c.sendAdvertisingReport()
@@ -511,19 +600,43 @@ func (c *Controller) sendAdvertisingReport() {
 	c.queue(leMeta(leAdvertisingReport, data))
 }
 
+func (c *Controller) allocHandle() uint16 {
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		if c.conns[h] != nil {
+			continue
+		}
+		if c.pendingOut != nil && c.pendingOut.handle == h {
+			continue
+		}
+		return h
+	}
+	return 0
+}
+
 func (c *Controller) createConnection(p []byte) {
 	if len(p) < 13 {
 		c.complete(opLECreateConnection, statusUnknownCommand)
 		return
 	}
-	peerType := p[5]
-	peerAddr := reverse6(p[6:12])
-	c.conn = &connection{
-		handle:   connHandle,
-		peerAddr: peerAddr,
-		peerType: peerType,
-		mtu:      defaultMTU,
+	if c.pendingOut != nil || len(c.conns) >= maxConnections {
+		c.queue(commandStatus(opLECreateConnection, statusCommandDisallowed))
+		return
 	}
+	handle := c.allocHandle()
+	if handle == 0 {
+		c.queue(commandStatus(opLECreateConnection, statusCommandDisallowed))
+		return
+	}
+	conn := &connection{
+		handle:   handle,
+		peerAddr: reverse6(p[6:12]),
+		peerType: p[5],
+		role:     hciRoleCentral,
+		mtu:      defaultMTU,
+		peer:     newPeer(),
+	}
+	conn.smp = newSMP(c, conn, false)
+	c.pendingOut = conn
 	c.scanning = false
 	c.scanDeadline.Cancel()
 	c.queue(commandStatus(opLECreateConnection, statusSuccess))
@@ -531,15 +644,22 @@ func (c *Controller) createConnection(p []byte) {
 }
 
 func (c *Controller) connectComplete() {
-	if c.conn == nil {
+	conn := c.pendingOut
+	if conn == nil {
 		return
 	}
-	data := make([]byte, 0, 19)
+	c.pendingOut = nil
+	c.conns[conn.handle] = conn
+	c.emitConnectionComplete(conn)
+}
+
+func (c *Controller) emitConnectionComplete(conn *connection) {
+	data := make([]byte, 0, 18)
 	data = append(data, statusSuccess)
-	data = append(data, byte(c.conn.handle), byte(c.conn.handle>>8))
-	data = append(data, 0x00) // role: central
-	data = append(data, c.conn.peerType)
-	a := reverse6(c.conn.peerAddr[:])
+	data = append(data, byte(conn.handle), byte(conn.handle>>8))
+	data = append(data, conn.role)
+	data = append(data, conn.peerType)
+	a := reverse6(conn.peerAddr[:])
 	data = append(data, a[:]...)
 	data = append(data, byte(defaultInterval), byte(defaultInterval>>8))
 	data = append(data, 0, 0)       // latency
@@ -548,39 +668,191 @@ func (c *Controller) connectComplete() {
 	c.queue(leMeta(leConnectionComplete, data))
 }
 
-func (c *Controller) updateComplete() {
-	if c.conn == nil {
+func (c *Controller) setAdvertise(enable bool) {
+	c.advOn = enable
+	if !enable {
+		c.incomingDeadline.Cancel()
 		return
 	}
-	data := []byte{statusSuccess,
-		byte(c.conn.handle), byte(c.conn.handle >> 8),
-		byte(defaultInterval), byte(defaultInterval >> 8),
-		0, 0,
-		0xC8, 0x00}
-	c.queue(leMeta(leConnectionUpdateComplete, data))
+	if len(c.conns) < maxConnections && !c.incomingDeadline.Live() {
+		c.incomingDeadline.Schedule(c.chip.Cycles + incomingDelay)
+	}
 }
 
-func (c *Controller) remoteFeaturesComplete() {
-	if c.conn == nil {
+func (c *Controller) incomingConnect() {
+	if !c.advOn || len(c.conns) >= maxConnections {
 		return
 	}
-	data := []byte{statusSuccess,
-		byte(c.conn.handle), byte(c.conn.handle >> 8)}
-	data = append(data, make([]byte, 8)...)
-	c.queue(leMeta(leReadRemoteFeatures, data))
+	handle := c.allocHandle()
+	if handle == 0 {
+		return
+	}
+	conn := &connection{
+		handle:   handle,
+		peerAddr: c.centralAddr,
+		peerType: 0x00,
+		role:     hciRolePeripheral,
+		mtu:      defaultMTU,
+	}
+	conn.smp = newSMP(c, conn, true)
+	conn.central = newCentralProbe(c, conn)
+	c.conns[handle] = conn
+	c.advOn = false
+	c.emitConnectionComplete(conn)
+	conn.central.start(c.chip.Cycles + centralGrace)
 }
 
 func (c *Controller) disconnectComplete() {
-	if c.conn == nil {
+	pending := c.pendingDisconnect
+	c.pendingDisconnect = nil
+	for _, req := range pending {
+		conn := c.conns[req.handle]
+		if conn == nil {
+			continue
+		}
+		delete(c.conns, req.handle)
+		c.armProbe()
+		c.queue(event(evtDisconnectionComplete, []byte{
+			statusSuccess, byte(req.handle), byte(req.handle >> 8), req.reason,
+		}))
+	}
+}
+
+func (c *Controller) updateComplete() {
+	pending := c.pendingUpdate
+	c.pendingUpdate = nil
+	for _, handle := range pending {
+		if c.conns[handle] == nil {
+			continue
+		}
+		data := []byte{statusSuccess,
+			byte(handle), byte(handle >> 8),
+			byte(defaultInterval), byte(defaultInterval >> 8),
+			0, 0,
+			0xC8, 0x00}
+		c.queue(leMeta(leConnectionUpdateComplete, data))
+	}
+}
+
+func (c *Controller) remoteFeaturesComplete() {
+	pending := c.pendingFeatures
+	c.pendingFeatures = nil
+	for _, handle := range pending {
+		if c.conns[handle] == nil {
+			continue
+		}
+		data := []byte{statusSuccess,
+			byte(handle), byte(handle >> 8)}
+		data = append(data, make([]byte, 8)...)
+		c.queue(leMeta(leReadRemoteFeatures, data))
+	}
+}
+
+func (c *Controller) leEncrypt(opcode uint16, p []byte) {
+	if len(p) < 32 {
+		c.complete(opcode, statusInvalidParams)
 		return
 	}
-	handle := c.conn.handle
-	c.conn = nil
-	c.notifyLeft = 0
-	c.notifyDeadline.Cancel()
-	c.queue(event(evtDisconnectionComplete, []byte{
-		statusSuccess, byte(handle), byte(handle >> 8), 0x13, // remote user terminated
-	}))
+	key := reverseBytes(p[:16])
+	plaintext := reverseBytes(p[16:32])
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		c.complete(opcode, statusInvalidParams)
+		return
+	}
+	var encrypted [16]byte
+	block.Encrypt(encrypted[:], plaintext)
+	rsp := append([]byte{statusSuccess}, reverseBytes(encrypted[:])...)
+	c.complete(opcode, rsp...)
+}
+
+func (c *Controller) startEncryption(opcode uint16, p []byte) {
+	if len(p) < 28 {
+		c.queue(commandStatus(opcode, statusInvalidParams))
+		return
+	}
+	handle := binary.LittleEndian.Uint16(p)
+	conn := c.conns[handle]
+	if conn == nil {
+		c.queue(commandStatus(opcode, statusUnknownConnection))
+		return
+	}
+	c.queue(commandStatus(opcode, statusSuccess))
+	wireLTK := p[12:28]
+	if conn.smp != nil && conn.smp.hasLTK {
+		internal := reverseBytes(wireLTK)
+		if !bytes.Equal(internal, conn.smp.ltk[:]) {
+			c.encryptionResult(conn, statusAuthenticationFailure, false)
+			return
+		}
+	}
+	c.encryptionResult(conn, statusSuccess, true)
+}
+
+func (c *Controller) longTermKeyReply(opcode uint16, p []byte) {
+	if len(p) < 18 {
+		c.complete(opcode, statusInvalidParams)
+		return
+	}
+	handle := binary.LittleEndian.Uint16(p)
+	conn := c.conns[handle]
+	if conn == nil {
+		c.complete(opcode, statusUnknownConnection, byte(handle), byte(handle>>8))
+		return
+	}
+	internal := reverseBytes(p[2:18])
+	if conn.smp != nil && conn.smp.hasLTK {
+		if !bytes.Equal(internal, conn.smp.ltk[:]) {
+			c.complete(opcode, statusAuthenticationFailure, byte(handle), byte(handle>>8))
+			c.encryptionResult(conn, statusAuthenticationFailure, false)
+			return
+		}
+	}
+	c.complete(opcode, statusSuccess, byte(handle), byte(handle>>8))
+	c.encryptionResult(conn, statusSuccess, true)
+}
+
+func (c *Controller) longTermKeyNegativeReply(opcode uint16, p []byte) {
+	if len(p) < 2 {
+		c.complete(opcode, statusInvalidParams)
+		return
+	}
+	handle := binary.LittleEndian.Uint16(p)
+	conn := c.conns[handle]
+	c.complete(opcode, statusSuccess, byte(handle), byte(handle>>8))
+	if conn != nil {
+		c.encryptionResult(conn, statusAuthenticationFailure, false)
+	}
+}
+
+func (c *Controller) encryptionResult(conn *connection, status byte, enabled bool) {
+	handle := conn.handle
+	if !enabled {
+		conn.encrypted = false
+		c.queue(event(evtEncryptionChange, []byte{status, byte(handle), byte(handle >> 8), 0}))
+		return
+	}
+	conn.encrypted = true
+	if conn.smp != nil {
+		conn.smp.markEncrypted()
+		conn.paired = conn.smp.paired
+	}
+	c.queue(event(evtEncryptionChange, []byte{statusSuccess, byte(handle), byte(handle >> 8), 1}))
+	if conn.central != nil {
+		conn.central.onEncrypted()
+	}
+}
+
+// requestLTK asks the host peripheral (SMP responder) for its LTK when the
+// virtual central starts link encryption.
+func (c *Controller) requestLTK(conn *connection) {
+	if conn == nil {
+		return
+	}
+	payload := make([]byte, 12)
+	binary.LittleEndian.PutUint16(payload[0:], conn.handle)
+	// random = 0, ediv = 0 for LE Secure Connections.
+	c.queue(leMeta(leLongTermKeyRequest, payload))
 }
 
 func (c *Controller) acl(data []byte) {
@@ -598,63 +870,131 @@ func (c *Controller) acl(data []byte) {
 	c.queue(event(evtNumberOfCompletedPacket, []byte{
 		1, byte(handle), byte(handle >> 8), 1, 0,
 	}))
-	if c.conn == nil || handle != c.conn.handle {
+	conn := c.conns[handle]
+	if conn == nil {
 		return
 	}
 	pb := (binary.LittleEndian.Uint16(data) >> 12) & 0x3
 	switch pb {
 	case 0x2, 0x0: // first fragment
-		c.conn.l2buf = append(c.conn.l2buf[:0], payload...)
+		conn.l2buf = append(conn.l2buf[:0], payload...)
 	case 0x1: // continuation
-		c.conn.l2buf = append(c.conn.l2buf, payload...)
+		conn.l2buf = append(conn.l2buf, payload...)
 	default:
 		return
 	}
-	c.processL2CAP()
+	c.processL2CAP(conn)
 }
 
-func (c *Controller) processL2CAP() {
-	if c.conn == nil || len(c.conn.l2buf) < 4 {
-		return
-	}
-	n := int(binary.LittleEndian.Uint16(c.conn.l2buf))
-	if n < 0 || 4+n > len(c.conn.l2buf) {
-		return
-	}
-	cid := binary.LittleEndian.Uint16(c.conn.l2buf[2:])
-	payload := c.conn.l2buf[4 : 4+n]
-	c.conn.l2buf = c.conn.l2buf[4+n:]
-	switch cid {
-	case attCID:
-		resp, notify := c.peer.handleATT(payload)
-		if resp != nil {
-			c.sendL2CAP(attCID, resp)
+func (c *Controller) processL2CAP(conn *connection) {
+	for len(conn.l2buf) >= 4 {
+		n := int(binary.LittleEndian.Uint16(conn.l2buf[0:]))
+		if n < 0 || 4+n > len(conn.l2buf) {
+			return
 		}
-		if notify {
-			c.notifyLeft = 8
-			c.notifyDeadline.Schedule(c.chip.Cycles + 30*rp2350.CyclesPerMicrosecond)
+		cid := binary.LittleEndian.Uint16(conn.l2buf[2:])
+		payload := conn.l2buf[4 : 4+n]
+		conn.l2buf = conn.l2buf[4+n:]
+		switch cid {
+		case attCID:
+			if conn.role == hciRoleCentral && conn.peer != nil {
+				resp, notify := conn.peer.handleATT(payload)
+				if resp != nil {
+					c.sendL2CAP(conn, attCID, resp)
+				}
+				if notify && conn.peer.notify {
+					conn.notifyLeft = 8
+					conn.notifyAt = c.chip.Cycles + 30*rp2350.CyclesPerMicrosecond
+					c.armNotify()
+				} else if !conn.peer.notify {
+					conn.notifyLeft = 0
+				}
+			} else if conn.central != nil {
+				conn.central.handleATT(payload)
+			}
+		case smCID:
+			if conn.smp != nil {
+				conn.smp.handle(payload)
+			}
 		}
 	}
 }
 
-func (c *Controller) sendL2CAP(cid uint16, payload []byte) {
-	if c.conn == nil {
+func (c *Controller) sendL2CAP(conn *connection, cid uint16, payload []byte) {
+	if conn == nil {
 		return
 	}
-	c.queue(aclPacket(c.conn.handle, l2cap(cid, payload)))
+	c.queue(aclPacket(conn.handle, l2cap(cid, payload)))
+}
+
+func (c *Controller) armNotify() {
+	var earliest uint64
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		conn := c.conns[h]
+		if conn == nil || conn.notifyLeft <= 0 {
+			continue
+		}
+		if earliest == 0 || conn.notifyAt < earliest {
+			earliest = conn.notifyAt
+		}
+	}
+	if earliest > 0 {
+		c.notifyDeadline.Schedule(earliest)
+	} else {
+		c.notifyDeadline.Cancel()
+	}
 }
 
 func (c *Controller) notifyTick() {
-	if c.conn == nil || c.notifyLeft <= 0 {
-		return
+	now := c.chip.Cycles
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		conn := c.conns[h]
+		if conn == nil || conn.role != hciRoleCentral || conn.peer == nil {
+			continue
+		}
+		for conn.notifyLeft > 0 && conn.notifyAt <= now {
+			if pkt := conn.peer.notification(); pkt != nil {
+				c.sendL2CAP(conn, attCID, pkt)
+			}
+			conn.notifyLeft--
+			if conn.notifyLeft > 0 {
+				conn.notifyAt = now + 100*rp2350.CyclesPerMicrosecond
+			}
+		}
 	}
-	if pkt := c.peer.notification(); pkt != nil {
-		c.sendL2CAP(attCID, pkt)
+	c.armNotify()
+}
+
+// armProbe schedules the next scripted-central step across all peripheral
+// connections.
+func (c *Controller) armProbe() {
+	var earliest uint64
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		conn := c.conns[h]
+		if conn == nil || conn.central == nil || conn.central.due == 0 {
+			continue
+		}
+		if earliest == 0 || conn.central.due < earliest {
+			earliest = conn.central.due
+		}
 	}
-	c.notifyLeft--
-	if c.notifyLeft > 0 {
-		c.notifyDeadline.Schedule(c.chip.Cycles + 100*rp2350.CyclesPerMicrosecond)
+	if earliest > 0 {
+		c.probeDeadline.Schedule(earliest)
+	} else {
+		c.probeDeadline.Cancel()
 	}
+}
+
+func (c *Controller) probeTick() {
+	now := c.chip.Cycles
+	for h := connHandle; h < connHandle+maxConnections; h++ {
+		conn := c.conns[h]
+		if conn == nil || conn.central == nil || conn.central.due == 0 || conn.central.due > now {
+			continue
+		}
+		conn.central.step()
+	}
+	c.armProbe()
 }
 
 func reverse6(in []byte) [6]byte {

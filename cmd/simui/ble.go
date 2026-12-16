@@ -15,8 +15,9 @@ func bleText(info BLEState) string {
 	b.WriteString("rp2350sim BLE\n")
 	fmt.Fprintf(&b, "Address: %s\n", info.Address)
 	fmt.Fprintf(&b, "Peer: %s\n", info.Peer)
-	fmt.Fprintf(&b, "Connected: %v  MTU: %d  notifications: %v  pending: %d\n\n",
-		info.Connected, info.MTU, info.Notifications, info.Pending)
+	fmt.Fprintf(&b, "Connections: %d (%s)  connected: %v  MTU: %d  notifications: %v  pending: %d\n",
+		info.Connections, info.Role, info.Connected, info.MTU, info.Notifications, info.Pending)
+	fmt.Fprintf(&b, "Encrypted: %v  paired: %v\n\n", info.Encrypted, info.Paired)
 	b.WriteString("HCI events (newest first):\n")
 	for _, ev := range slices.Backward(info.Events) {
 		b.WriteString(ev)
@@ -50,8 +51,10 @@ func blePanel(snap MachineState) {
 		Container(Attrs(Row, Gap(10)), func() {
 			statCard("Address", info.Address)
 			statCard("Peer", info.Peer)
-			statCard("State", boolText(info.Connected, "connected", "advertising"))
+			statCard("State", boolText(info.Connected, "connected", "idle"))
+			statCard("Links", fmt.Sprintf("%d · %s", info.Connections, info.Role))
 			statCard("MTU", fmt.Sprintf("%d", info.MTU))
+			statCard("Link security", boolText(info.Encrypted, "encrypted", "plain"))
 			statCard("Notify", boolText(info.Notifications, "on", "off"))
 			statCard("Pending", fmt.Sprintf("%d", info.Pending))
 		})
@@ -71,7 +74,7 @@ func blePanel(snap MachineState) {
 				Label(info.Events[i], Fonts(Monospace...), FontSize(11))
 			}
 		})
-		Label("One connection; no pairing, LESC or extended advertising. HCI pcapng: -ble-hci-log FILE.",
+		Label("LE SC Just Works, both GATT roles, up to 4 links; no legacy pairing, extended advertising or LE Audio. HCI pcapng: -ble-hci-log FILE.",
 			FontSize(11), TextColor(220, 6, 68, 1))
 	})
 }

@@ -45,9 +45,14 @@ task c:debug      # stop at debug_marker with known variables
 For Bluetooth LE (`firmware/c/ble`, built with `-DPICO_BOARD=pico2_w`):
 
 ```sh
-task firmware:ble # build the Pico W BTstack BLE client fixture
-task run:ble      # run it against the virtual BLE controller
+task firmware:ble # build the BTstack BLE client, server and LESC fixtures
+task run:ble      # run the Pico W BTstack BLE client fixture
 ```
+
+The directory builds the stock Pico W examples `ble_temp_reader`,
+`ble_temp_server`, `ble_secure_temp_client` and `ble_secure_temp_server`
+(security setting 0, UART stdio). The server and LESC fixtures are covered by
+`tools/smoke.sh`; see [ble.md](ble.md).
 
 The same by hand:
 

@@ -99,7 +99,8 @@ func TestControllerScanAndConnect(t *testing.T) {
 
 func TestControllerATTExchange(t *testing.T) {
 	ctrl := testController(t)
-	ctrl.conn = &connection{handle: connHandle, mtu: defaultMTU}
+	conn := &connection{handle: connHandle, mtu: defaultMTU, role: hciRoleCentral, peer: newPeer()}
+	ctrl.conns[conn.handle] = conn
 
 	att := []byte{attExchangeMTUReq, 0x9B, 0x06}
 	frame := l2cap(attCID, att)

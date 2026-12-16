@@ -4,8 +4,9 @@
 // CYW43 bus functions (cyw43_ll_bus_init, cyw43_btbus_read/write and the
 // has-work checks) with hooks, so HCI commands and ACL data arrive here and
 // events and ACL packets are handed back through the same transport. Nothing
-// below HCI is shared with the real radio: advertising, scanning, connections
-// and the scripted ATT peer are logical and deterministic.
+// below HCI is shared with the real radio: advertising, scanning, connections,
+// LE Secure Connections pairing and the scripted ATT peers are logical and
+// deterministic.
 package ble
 
 import "encoding/binary"
@@ -20,6 +21,7 @@ const (
 // HCI event codes.
 const (
 	evtDisconnectionComplete   byte = 0x05
+	evtEncryptionChange        byte = 0x08
 	evtCommandComplete         byte = 0x0E
 	evtCommandStatus           byte = 0x0F
 	evtNumberOfCompletedPacket byte = 0x13
@@ -32,6 +34,7 @@ const (
 	leAdvertisingReport        byte = 0x02
 	leConnectionUpdateComplete byte = 0x03
 	leReadRemoteFeatures       byte = 0x04
+	leLongTermKeyRequest       byte = 0x05
 )
 
 // HCI opcodes used by the controller and the btstack init sequence.
@@ -39,7 +42,8 @@ const (
 	opReset                      uint16 = 0x0C03
 	opSetEventMask               uint16 = 0x0C01
 	opHostBufferSize             uint16 = 0x0C33
-	opSetControllerToHostFlow    uint16 = 0x0C52
+	opHostNumberOfCompleted      uint16 = 0x0C35
+	opSetControllerToHostFlow    uint16 = 0x0C31
 	opWriteLEHostSupported       uint16 = 0x0C6D
 	opDisconnect                 uint16 = 0x0406
 	opReadLocalVersion           uint16 = 0x1001
@@ -53,6 +57,7 @@ const (
 	opLESetRandomAddress         uint16 = 0x2005
 	opLESetAdvParams             uint16 = 0x2006
 	opLESetAdvData               uint16 = 0x2008
+	opLESetScanResponseData      uint16 = 0x2009
 	opLESetAdvEnable             uint16 = 0x200A
 	opLESetScanParams            uint16 = 0x200B
 	opLESetScanEnable            uint16 = 0x200C
@@ -60,19 +65,27 @@ const (
 	opLEReadWhiteListSize        uint16 = 0x200F
 	opLEConnectionUpdate         uint16 = 0x2013
 	opLEReadRemoteFeatures       uint16 = 0x2016
+	opLEEncrypt                  uint16 = 0x2017
+	opLERand                     uint16 = 0x2018
+	opLEStartEncryption          uint16 = 0x2019
+	opLELongTermKeyRequestReply  uint16 = 0x201A
+	opLELongTermKeyNegativeReply uint16 = 0x201B
 	opVendorSetBDAddr            uint16 = 0xFC06
 )
 
 // Status codes.
 const (
-	statusSuccess            byte = 0x00
-	statusUnknownCommand     byte = 0x01
-	statusCommandDisallowed  byte = 0x0C
-	statusUnsupportedFeature byte = 0x11
+	statusSuccess               byte = 0x00
+	statusUnknownCommand        byte = 0x01
+	statusUnknownConnection     byte = 0x02
+	statusAuthenticationFailure byte = 0x05
+	statusCommandDisallowed     byte = 0x0C
+	statusUnsupportedFeature    byte = 0x11
+	statusInvalidParams         byte = 0x12
 )
 
 // commandComplete builds an HCI Command Complete event. params are the return
-// parameters after the status byte; the status is prepended.
+// parameters including the leading status byte.
 func commandComplete(opcode uint16, params []byte) []byte {
 	data := make([]byte, 0, 4+len(params))
 	data = append(data, 1) // num_hci_command_packets

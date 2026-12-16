@@ -2401,9 +2401,26 @@ func main() {
 		if st, ok := cyw.BLEStatus(); ok {
 			log.Info("cyw43439 ble",
 				slog.Bool("connected", st.Connected),
+				slog.Int("connections", st.Connections),
 				slog.String("peer", net.HardwareAddr(st.Peer[:]).String()),
+				slog.Bool("encrypted", st.Encrypted),
+				slog.Bool("paired", st.Paired),
 				slog.Int("pending", st.Pending))
 		}
+	}
+	if bleCtrl != nil && !*quiet {
+		st := bleCtrl.Status()
+		role := "central"
+		if st.Role == 1 {
+			role = "peripheral"
+		}
+		log.Info("ble",
+			slog.Int("connections", st.Connections),
+			slog.String("role", role),
+			slog.Bool("encrypted", st.Encrypted),
+			slog.Bool("paired", st.Paired),
+			slog.Bool("notifications", st.Notifications),
+			slog.Int("pending", st.Pending))
 	}
 	if !*quiet && (otpSeeded > 0 || c.OTPWrites() > 0) {
 		log.Info("otp",

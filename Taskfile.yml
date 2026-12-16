@@ -1568,7 +1568,7 @@ tasks:
       - go run . --board pico2 --flash '../../{{.BUILD}}/ui-ota-flash.bin' --run 0.5 --width 1920 --height 1080 --png '../../{{.BUILD}}/ui-ota.png' '../../firmware/c/build/ota.elf'
 
   firmware:ble:
-    desc: Build the Pico W BTstack BLE client fixture (requires PICO_SDK_PATH)
+    desc: Build the Pico W BTstack BLE client, server and LESC fixtures (requires PICO_SDK_PATH)
     cmds:
       - test -n "$PICO_SDK_PATH" || (echo "PICO_SDK_PATH is not set" >&2; exit 1)
       - cmake -S firmware/c/ble -B {{.BUILD}}/ble-c -G Ninja -DPICO_BOARD=pico2_w -DPICO_SDK_PATH="$PICO_SDK_PATH" -DCMAKE_BUILD_TYPE=Release -DPICO_NO_PICOTOOL=1 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY

@@ -126,6 +126,10 @@ type BLEState struct {
 	MTU           uint16
 	Notifications bool
 	Pending       int
+	Connections   int
+	Role          string
+	Encrypted     bool
+	Paired        bool
 	Events        []string
 }
 
@@ -3715,6 +3719,13 @@ func (e *Machine) Snapshot() MachineState {
 	s.UARTCount = len(e.uartEvents)
 	if e.ble != nil {
 		st := e.ble.Status()
+		role := "idle"
+		if st.Connections > 0 {
+			role = "central"
+			if st.Role == 1 {
+				role = "peripheral"
+			}
+		}
 		s.BLE = &BLEState{
 			Address:       formatBLEAddr(st.Address),
 			Connected:     st.Connected,
@@ -3722,6 +3733,10 @@ func (e *Machine) Snapshot() MachineState {
 			MTU:           st.MTU,
 			Notifications: st.Notifications,
 			Pending:       st.Pending,
+			Connections:   st.Connections,
+			Role:          role,
+			Encrypted:     st.Encrypted,
+			Paired:        st.Paired,
 			Events:        append([]string(nil), e.bleEvents...),
 		}
 	}

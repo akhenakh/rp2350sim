@@ -80,7 +80,9 @@ goes to stdout; emulator diagnostics stay on stderr.
 - **Networking** — W5500, W6300 and CH9120 Ethernet models, plus the Pico 2 W's
   **CYW43439** at the gSPI pins: the stock TinyGo Wi-Fi driver, a virtual access
   point (DHCP, DNS, NTP, ARP) and a **gVisor userland TCP/IP stack** with NAT to
-  host sockets. Bluetooth HCI runs over the same gSPI bus.
+  host sockets. Bluetooth HCI runs over the same gSPI bus, and the `-ble`
+  symbol-hook virtual controller runs stock Pico W BTstack BLE client/server
+  and LE Secure Connections firmware.
 - **Desktop UI** — board picker, LCD, sensors, Ethernet/Wi-Fi flows and pcap,
   scope with FFT and 10–90% measurements, logic analyzer, GPS/CAN/nRF24/audio/
   MIDI/HID, OTP, Debug, Profile, Plugins and Console.

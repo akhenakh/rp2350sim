@@ -627,11 +627,12 @@ peer injects packets and controls ACK; see [automation](automation.md).
 ### BLE
 
 The BLE tab shows the virtual CYW43 controller attached to the `pico2-w-ble`
-board: advertised address, connection state, peer, negotiated ATT MTU,
-notification state and the HCI packets crossing the transport. `>` is
-host-to-controller, `<` is controller-to-host. **Copy** copies the state and
-visible packets as plain text. The same traffic can be captured as pcapng with
-the headless `-ble-hci-log` flag. See [ble.md](ble.md).
+board: advertised address, link count and role (central/peripheral), peer,
+negotiated ATT MTU, encrypted/paired state, notification state and the HCI
+packets crossing the transport. `>` is host-to-controller, `<` is
+controller-to-host. **Copy** copies the state and visible packets as plain
+text. The same traffic can be captured as pcapng with the headless
+`-ble-hci-log` flag. See [ble.md](ble.md).
 
 `task ui:ble` opens it with the stock Pico W BTstack client fixture.
 

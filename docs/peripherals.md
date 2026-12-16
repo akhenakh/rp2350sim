@@ -354,9 +354,11 @@ There are three radio paths depending on the driver your firmware uses:
    NTP, ARP) and the gVisor NAT data path run on top. `firmware/pico2wnet`
    validates DHCP, DNS and TCP.
 2. **Virtual BLE symbol hooks (`-ble`, board `pico2-w-ble`).** Runs stock Pico
-   SDK BTstack BLE firmware against the virtual controller and its scripted
-   Environmental Sensing peer. The C SDK's PIO/DMA gSPI Wi-Fi transport is not
-   modelled. See [ble.md](ble.md).
+   SDK BTstack BLE firmware against the virtual controller: up to four links,
+   a scripted Environmental Sensing GATT server for the central role, a
+   scripted GATT client probe for the peripheral role, ATT reads/blob/writes
+   and LE Secure Connections Just Works pairing. The C SDK's PIO/DMA gSPI
+   Wi-Fi transport is not modelled. See [ble.md](ble.md).
 3. **Legacy virtual Wi-Fi netdev (`-ch9120`, board `pico2w`).** Attaches a
    host-backed serial netdev over CH9120 for TinyGo `netdev.UseNetdev` demos
    (`firmware/wifi`):

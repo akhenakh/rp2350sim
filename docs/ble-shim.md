@@ -1,14 +1,15 @@
 # BLE controller shim — architecture and symbol-hook notes
 
 Status: **implemented.** The virtual controller (`internal/devices/ble`), CYW43
-symbol binding, scripted GATT temperature peer, CLI flags, pcapng capture and
-`pico2-w-ble` UI board are in place. On the gSPI side,
+symbol binding, scripted GATT server and peripheral-role client probe, LE
+Secure Connections Just Works pairing, stock client/server fixtures, CLI flags,
+pcapng capture and `pico2-w-ble` UI board are in place. On the gSPI side,
 `internal/devices/cyw43439` models the radio at its pins (see
 [boards.md](boards.md)) and its Bluetooth shared-memory ring carries HCI for
 the TinyGo `soypat/cyw43439` driver (`firmware/pico2wble`). The stock Pico SDK
 BTstack firmware still uses the symbol hooks documented here because the C
-SDK's own PIO/DMA gSPI driver is not modelled. Multi-connection SM/bonding and
-RF/PHY timing remain out of scope.
+SDK's own PIO/DMA gSPI driver is not modelled. Bonding persistence, legacy or
+MITM pairing and RF/PHY timing remain out of scope.
 
 This page records the symbol-hook seam, the exact symbols bound, and the HCI
 subset the controller implements.
@@ -17,7 +18,8 @@ subset the controller implements.
 
 The host stack is real firmware: btstack's GAP/GATT/ATT/SM/L2CAP code runs
 unmodified on the Cortex-M33. The emulator owns the controller below the HCI
-boundary: advertising, scanning, initiating, connection events and supervision.
+boundary: advertising, scanning, initiating, connection events, supervision,
+LE Secure Connections pairing and the logical ATT peers.
 
 | Layer | Owner |
 |---|---|
@@ -27,7 +29,8 @@ boundary: advertising, scanning, initiating, connection events and supervision.
 | PHY, 2.4 GHz timing, whitening, CRC, hopping | not modelled |
 
 **Non-goals:** BR/EDR Classic, mesh, LE Audio/isochronous, 2M/Coded PHY timing,
-Wi-Fi coexistence, pairing/bonding, and RF capture.
+Wi-Fi coexistence, legacy/MITM/OOB/passkey pairing, bonding persistence and RF
+capture.
 
 ## Seam decision
 
@@ -127,9 +130,10 @@ rest without a polling timer or per-cycle hook.
 `cyw43_ll_has_work` is forced false so the same poll cannot enter the Wi-Fi
 backplane path. `cyw43_ll_bt_has_work` is answered from the event queue.
 
-BLE timers (scan interval, connection complete, update, remote features,
-disconnect, GATT notifications) use `chip.AddDeadline`, so an idle fast-forward
-lands directly on the next scheduled event.
+BLE timers (scan interval, outgoing/incoming connection, update, remote
+features, disconnect, GATT notifications and peripheral-role probe steps) use
+`chip.AddDeadline`, so an idle fast-forward lands directly on the next
+scheduled event.
 
 ## Implemented HCI subset
 
@@ -142,23 +146,29 @@ lands directly on the next scheduled event.
 | Read Buffer Size | `0x1005` | ACL 251 B × 3 |
 | Read BD_ADDR | `0x1009` | board host address |
 | Set Event Mask | `0x0C01` | status 0 |
-| Host Buffer Size | `0x0C33` | status 0 |
-| Set Controller To Host Flow | `0x0C52` | status 0 |
-| Write LE Host Supported | `0x0C6D` | status 0 |
 | LE Set Event Mask | `0x2001` | status 0 |
+| Host Buffer Size | `0x0C33` | status 0 |
+| Set Controller To Host Flow | `0x0C31` | status 0 |
+| Host Number of Completed Packets | `0x0C35` | status 0 |
+| Write LE Host Supported | `0x0C6D` | status 0 |
 | LE Read Buffer Size | `0x2002` | LE ACL 251 B × 3 |
 | LE Read Local Supported Features | `0x2003` | 8-byte LE feature bitmap |
 | LE Set Random Address | `0x2005` | status 0 |
 | LE Set Advertising Parameters | `0x2006` | status 0 |
-| LE Set Advertising Data | `0x2008` | status 0 |
-| LE Set Advertising Enable | `0x200A` | status 0 |
+| LE Set Advertising Data | `0x2008` | status 0 (also Scan Response Data `0x2009`) |
+| LE Set Advertising Enable | `0x200A` | status 0; schedules a virtual central when enabled |
 | LE Set Scan Parameters | `0x200B` | status 0 |
 | LE Set Scan Enable | `0x200C` | status 0 + periodic Advertising Reports |
-| LE Create Connection | `0x200D` | Command Status + LE Connection Complete |
+| LE Create Connection | `0x200D` | Command Status + LE Connection Complete (handles `0x0040`+) |
 | LE Read White List Size | `0x200F` | 16 |
 | LE Connection Update | `0x2013` | Command Status + LE Connection Update Complete |
 | LE Read Remote Features | `0x2016` | Command Status + LE Read Remote Features Complete |
-| Disconnect | `0x0406` | Command Status + Disconnection Complete |
+| LE Encrypt | `0x2017` | status 0 + 16-byte AES-128 ECB result |
+| LE Rand | `0x2018` | status 0 + 8 deterministic random bytes |
+| LE Start Encryption | `0x2019` | Command Status + Encryption Change (key checked) |
+| LE Long Term Key Request Reply | `0x201A` | Command Complete status + handle; Encryption Change |
+| LE Long Term Key Negative Reply | `0x201B` | Command Complete status + handle; failure event |
+| Disconnect | `0x0406` | Command Status + Disconnection Complete (by handle) |
 | Vendor Set BD_ADDR | `0xFC06` | status 0 |
 
 Unsupported opcodes return `Command Complete` with `statusUnknownCommand`

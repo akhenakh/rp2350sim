@@ -193,6 +193,31 @@ Work that lands after `v0.8`.
   AON time), and unit tests cover GPIO wake and Pstate SRAM selection.
   Snapshots bump to version 4 to carry dormant/Pstate and POWMAN state.
 
+### Bluetooth LE breadth
+
+- Up to four simultaneous LE links are tracked by handle (`0x0040`+), each
+  with its own scripted ATT/SMP peer, L2CAP reassembly, MTU and notification
+  timer; disconnect and parameter/feature updates route by handle.
+- The virtual controller now supports the **peripheral** role: enabling host
+  advertising connects a virtual central (`C1:DE:12:34:56:78`) that discovers
+  the Environmental Sensing service, reads temperature, writes the CCCD and
+  tracks notifications through the host's ATT server.
+- **LE Secure Connections Just Works** is implemented in both roles with
+  P-256 ECDH and AES-CMAC f4/f5/f6. The controller handles `HCI_LE_Rand`,
+  `HCI_LE_Encrypt`, `HCI_LE_Start_Encryption`, Encryption Change and
+  LTK request reply/negative reply, validating link keys at the HCI boundary.
+- The scripted GATT server covers GAP/GATT/Environmental Sensing/Battery/
+  Device Information/vendor services and Find Information, Read By Group/
+  Type, Read, Read Blob, Read Multiple, Write Request/Command and
+  Prepare/Execute Write.
+- Stock pico-examples `ble_temp_server`, `ble_secure_temp_client` and
+  `ble_secure_temp_server` are built under `firmware/c/ble` and asserted in
+  smoke; the headless summary logs a `ble` state line and the UI BLE tab shows
+  connections, role and encryption state. See `docs/ble.md`,
+  `docs/peripherals.md` and `docs/c.md`.
+- Not extended in this pass: LE Legacy Pairing, MITM/OOB/passkey, bonding
+  persistence, extended/2M/Coded advertising, mesh, LE Audio and Classic.
+
 ### USB classes and networking
 
 - The emulated USB host now understands Mass Storage (class `0x08`, BOT
