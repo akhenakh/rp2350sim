@@ -4182,7 +4182,7 @@ func main() {
 		if err := RenderToPNG(*png, *winW, *winH, RootView); err != nil {
 			fmt.Println("render failed:", err)
 		}
-		emu.SyncSD()
+		_ = emu.SyncSD()
 		emu.SaveFlash()
 		emu.SaveOTP()
 		return
@@ -4191,7 +4191,7 @@ func main() {
 	app.SetupWindow("rp2350sim", *winW, *winH)
 	app.Run(RootView)
 	stopAudio()
-	emu.SyncSD()
+	_ = emu.SyncSD()
 	emu.SaveFlash()
 	emu.SaveOTP()
 }

@@ -159,9 +159,9 @@ func TestExplicitBuyCommitsTBYB(t *testing.T) {
 	if !def.Executable || def.TBYB {
 		t.Fatalf("slot B after buy = %+v, want cleared TBYB", def)
 	}
-	for i := uint32(0); i < 4096; i++ {
-		if c.Flash[int(aOff)+int(i)] != 0xff {
-			t.Fatalf("slot A first sector byte %d = %#x, want erased", i, c.Flash[int(aOff)+int(i)])
+	for i := range 4096 {
+		if c.Flash[int(aOff)+i] != 0xff {
+			t.Fatalf("slot A first sector byte %d = %#x, want erased", i, c.Flash[int(aOff)+i])
 		}
 	}
 	if c.bootTBYB || c.wd.running {

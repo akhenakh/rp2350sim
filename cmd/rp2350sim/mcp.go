@@ -35,7 +35,13 @@ func runMCP(cfg mcpConfig) {
 	defer m.Close()
 	defer m.SaveFlash()
 	defer m.SaveOTP()
-	defer m.SyncSD()
+	defer func() {
+		if b := m.Board(); b != nil && b.SD != nil {
+			if err := m.SyncSD(); err != nil {
+				log.Warn("sd sync", slog.Any("err", err))
+			}
+		}
+	}()
 
 	b, err := selectBoard(cfg.boards, cfg.boardID)
 	if err != nil {
