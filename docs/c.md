@@ -86,7 +86,10 @@ CDC OUT endpoint.
 
 `pico_time` works: `sleep_ms`/`sleep_us`, `time_us_32/64`, alarms and the
 default alarm pool are driven by the emulated 1 MHz timer. `pico_aon_timer`
-uses the emulated POWMAN millisecond counter (`task c:aontimer`).
+uses the emulated POWMAN millisecond counter (`task c:aontimer`), and the
+stock `pico_low_power` sleep, dormant and Pstate APIs are supported with AON
+timer and GPIO wake (pico-examples `low_power_sleep`, `low_power_dormant`,
+`low_power_pstate`).
 
 The hardware crypto blocks are functional: the stock `sha/sha256` example
 passes its vector and 1 MB NIST test with and without DMA, and `system/rand`

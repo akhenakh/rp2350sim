@@ -102,6 +102,8 @@ add_subdirectory(${EX}/timer/periodic_sampler timer_periodic_sampler)
 add_subdirectory(${EX}/binary_info/hello_anything binary_info_hello)
 add_subdirectory(${EX}/usb/device/dev_lowlevel usb_dev_lowlevel)
 add_subdirectory(${EX}/low_power/low_power_sleep low_power_sleep)
+add_subdirectory(${EX}/low_power/low_power_dormant low_power_dormant)
+add_subdirectory(${EX}/low_power/low_power_pstate low_power_pstate)
 
 # Selected TinyUSB device examples from the Pico SDK's bundled TinyUSB tree.
 set(TINYUSB_OPT_OS OPT_OS_PICO)

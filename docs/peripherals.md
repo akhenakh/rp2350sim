@@ -27,7 +27,8 @@ commands and UI steps; the register-level wiring lives in
 | HSTX / DVI | `-dvi-png` | `hstx`, DVI | pico-examples DVI |
 | RP2350B QFN-80 | `-rp2350b` | `package: qfn80` | `pico-examples`, `plusw` |
 | TRNG / SHA-256 | no user flag | no tab | pico-examples `rand`, `sha256` |
-| POWMAN AON timer | no user flag | no tab | `firmware/c/aontimer` |
+| POWMAN AON timer | no user flag | no tab | `firmware/c/aontimer`, pico-examples `low_power_*` |
+| Low-power sleep/dormant/Pstate | no user flag | no tab | pico-examples `low_power_sleep/dormant/pstate` |
 | GDB remote | `-gdb ADDR` | Debug, toolbar GDB | any ELF |
 | DMA, timers, watchdog | no user flag | no tab | `pico-examples` |
 | ST7789 LCD | `-lcd`, `-touch-lcd2`, `-lcd-png` | `lcd`, LCD | `lcd`, `touchlcd` |
@@ -494,8 +495,8 @@ rp2350sim -fw firmware/c/build/aontimer.elf -seconds 2 \
 The TRNG produces deterministic EHR words from a seeded stream; reading the
 last EHR word starts a new 192-bit sample. SHA-256 supports word, halfword and
 byte WDATA writes (including DMA_SIZE_8), BSWAP and SUM0–7. POWMAN models the
-millisecond counter, set/read time, alarm and timer interrupt; deep-sleep power
-sequencing is not modelled.
+millisecond counter, set/read time, alarm, timer IRQ, LPOSC/XOSC tick-source
+selection and the low-power modes below.
 
 Reference firmware: pico-examples `sha/sha256` and `system/rand`,
 `firmware/c/aontimer`. Tasks: `task c:aontimer`, `task picoexamples:build`.
@@ -726,6 +727,37 @@ so stock TinyUSB firmware can be exercised headlessly with no extra flags:
 RNDIS, isochronous endpoints and USB hubs are not modelled. Mass storage and
 network host probes are validation/diagnostic clients, not a general USB
 networking bridge to host sockets.
+
+## Low-power modes
+
+The POWMAN power manager and oscillator models support the stock Pico SDK
+`pico_low_power` modes on RP2350 without firmware changes:
+
+- **Sleep:** `low_power_sleep_for_ms`/`until_*_pin_state` use the normal timer
+  alarm, WFI deep sleep, clock-gating registers (`CLKS_*_SLEEP_EN`) and the
+  IO_BANK0 processor IRQ path. Smoke runs the full awake → sleep → wake cycle
+  for `low_power_sleep_timer`.
+- **Dormant:** writing the ROSC/XOSC `DORMANT` key freezes both cores with the
+  oscillators stopped; the AON timer keeps counting from LPOSC (or the selected
+  source) and wakes on its alarm (`PWRUP_ON_ALARM`) or a GPIO edge/level. GPIO
+  wake uses either IO_BANK0 `DORMANT_WAKE` (modeled alongside the processor IRQ
+  destinations) or POWMAN `PWRUP0-3`; firmware resumes inside
+  `rosc_set_dormant`/`xosc_dormant`'s stability poll and reinitialises clocks.
+  `low_power_dormant_timer` is smoke-tested through a complete dormant/wake
+  cycle; GPIO wake is covered by unit tests and a scripted board scenario.
+- **Pstate (switched-core power-down):** `powman_set_power_state` with the
+  switched-core domain off records the sleep/wakeup state and waits for both
+  cores to sleep; the AON alarm or a `PWRUP` GPIO edge wakes the chip and
+  restarts firmware from the flash vector table (not a full reset). Virtual
+  time, the AON timer/alarm state, POWMAN scratch registers (including the
+  `pico_low_power` resume state) and `CHIP_RESET.HAD_SWCORE_PD` survive, as do
+  SRAM power domains left on in the requested Pstate; powered-off SRAM banks
+  are cleared. Persistent `__persistent_data` therefore survives when its
+  bank is kept on. `low_power_pstate_timer` validates the full awake → pstate
+  → reboot → persistent counter cycle in smoke.
+
+`low_power_dormant` and `low_power_pstate` from pico-examples are built by
+`tools/picoexamples.sh`; their timer variants are asserted in `task ci`.
 
 ## Oscilloscope
 

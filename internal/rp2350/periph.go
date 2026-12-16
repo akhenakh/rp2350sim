@@ -236,13 +236,32 @@ func newXOSC(c *Chip) *regBlock {
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		if off == 4 { // STATUS
 			v := uint32(0)
-			if b.regs[0]&0xF000 != 0 { // ENABLE field
+			if c.xoscStable && (b.regs[0]>>12)&0xfff == 0xfab { // ENABLE=0xfab
 				v |= 1 << 31 // STABLE
 			}
 			v |= b.regs[4] // preserve count
 			return v, true
 		}
 		return 0, false
+	}
+	b.writeFn = func(c *Chip, off, v uint32) {
+		switch off {
+		case 0: // CTRL
+			switch (v >> 12) & 0xfff {
+			case 0xfab:
+				c.xoscStable = true
+			case 0xd1e:
+				c.xoscStable = false
+			}
+		case 8: // DORMANT
+			switch v {
+			case 0x636f6d61: // DORMANT
+				c.xoscStable = false
+				c.enterDormant("xosc")
+			case 0x77616b65: // WAKE
+				c.xoscStable = true
+			}
+		}
 	}
 	return b
 }
@@ -323,7 +342,10 @@ func newROSC(c *Chip) *regBlock {
 	var state uint32 = 0x12345678
 	b.readFn = func(c *Chip, off uint32) (uint32, bool) {
 		if off == 0x1C { // STATUS
-			return 1 << 31, true // ROSC_RUNNING
+			if c.roscStable {
+				return 1<<31 | 1<<12, true // STABLE | ENABLED
+			}
+			return 0, true
 		}
 		if off == 0x20 { // RANDOMBIT
 			state ^= state << 13
@@ -332,6 +354,27 @@ func newROSC(c *Chip) *regBlock {
 			return state & 1, true
 		}
 		return 0, false
+	}
+	b.writeFn = func(c *Chip, off, v uint32) {
+		switch off {
+		case 0: // CTRL
+			switch (v >> 12) & 0xfff {
+			case 0xd1e: // ENABLE=DISABLE
+				c.roscStable = false
+				c.roscEnabled = false
+			case 0xfab: // ENABLE
+				c.roscStable = true
+				c.roscEnabled = true
+			}
+		case 0x10: // DORMANT
+			switch v {
+			case 0x636f6d61: // DORMANT
+				c.roscStable = false
+				c.enterDormant("rosc")
+			case 0x77616b65: // WAKE
+				c.roscStable = true
+			}
+		}
 	}
 	b.resetFn = func(c *Chip) { state = 0x12345678 }
 	return b

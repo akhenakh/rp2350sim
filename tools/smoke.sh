@@ -898,9 +898,18 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 			contains "pico-examples timer low-level alarm" "Alarm IRQ fired" "$out"
 			out=$("$EMU" -fw "$EX/timer_periodic_sampler/periodic_sampler.elf" -seconds 3 -quiet 2>&1)
 			contains "pico-examples periodic sampler" "Done" "$out"
-			out=$("$EMU" -fw "$EX/low_power_sleep/low_power_sleep_timer.elf" -seconds 2 -quiet 2>&1)
-			contains "pico-examples low-power sleep" "Wake up, test run:" "$out"
+			out=$("$EMU" -fw "$EX/low_power_sleep/low_power_sleep_timer.elf" -seconds 21.2 -quiet 2>&1)
+			contains "pico-examples low-power sleep" "Sleeping for 10000ms" "$out"
 			contains "pico-examples low-power awake" "Awake for 10000ms" "$out"
+			contains "pico-examples low-power sleep wake" "Wake up, test run: 2" "$out"
+			out=$("$EMU" -fw "$EX/low_power_dormant/low_power_dormant_timer.elf" -seconds 21.2 -quiet 2>&1)
+			contains "pico-examples low-power dormant entry" "Dormant for 10000ms" "$out"
+			contains "pico-examples low-power dormant wake" "Wake up, test run: 2" "$out"
+			out=$("$EMU" -fw "$EX/low_power_pstate/low_power_pstate_timer.elf" -seconds 21.2 -quiet 2>&1)
+			contains "pico-examples low-power pstate entry" "Low power for 10000ms" "$out"
+			contains "pico-examples low-power pstate timer" "Current time: 1776858774000000" "$out"
+			contains "pico-examples low-power pstate persistent data" "Wake up, test run: 1" "$out"
+			contains "pico-examples low-power pstate reset" '"reason":"pstate"' "$out"
 			out=$("$EMU" -fw "$EX/multicore_doorbell/multicore_doorbell.elf" -seconds 3 -quiet 2>&1)
 			contains "pico-examples multicore doorbell" "Final doorbell irq count" "$out"
 			out=$("$EMU" -fw "$EX/multicore_runner/multicore_runner.elf" -seconds 2 -quiet 2>&1)

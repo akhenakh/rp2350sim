@@ -625,34 +625,54 @@ func (q *qmiBlock) restore(s QMIState) {
 
 // POWMANState is the AON 1 kHz timer and alarm state.
 type POWMANState struct {
-	SetTime  uint64
-	Alarm    uint64
-	TimeBase uint64
-	BaseCyc  uint64
-	Running  bool
-	UseXOSC  bool
-	AlarmOn  bool
-	PwrUp    bool
-	Fired    bool
-	Intr     uint32
-	Inte     uint32
-	Force    uint32
+	SetTime     uint64
+	Alarm       uint64
+	TimeBase    uint64
+	BaseCyc     uint64
+	Running     bool
+	UseXOSC     bool
+	SourceSet   bool
+	AlarmOn     bool
+	PwrUp       bool
+	Fired       bool
+	StateCur    uint32
+	StateReq    uint32
+	WakeupState uint32
+	SleepState  uint32
+	StateWait   bool
+	StateChange bool
+	SwcoreDown  bool
+	PwrUpRaw    [4]bool
+	PwrUpValid  [4]bool
+	Intr        uint32
+	Inte        uint32
+	Force       uint32
 }
 
 func (p *powmanBlock) snapshot() POWMANState {
 	return POWMANState{
-		SetTime:  p.setTime,
-		Alarm:    p.alarm,
-		TimeBase: p.timeBase,
-		BaseCyc:  p.baseCyc,
-		Running:  p.running,
-		UseXOSC:  p.useXOSC,
-		AlarmOn:  p.alarmOn,
-		PwrUp:    p.pwrUp,
-		Fired:    p.fired,
-		Intr:     p.intr,
-		Inte:     p.inte,
-		Force:    p.force,
+		SetTime:     p.setTime,
+		Alarm:       p.alarm,
+		TimeBase:    p.timeBase,
+		BaseCyc:     p.baseCyc,
+		Running:     p.running,
+		UseXOSC:     p.useXOSC,
+		SourceSet:   p.sourceSet,
+		AlarmOn:     p.alarmOn,
+		PwrUp:       p.pwrUp,
+		Fired:       p.fired,
+		StateCur:    p.stateCur,
+		StateReq:    p.stateReq,
+		WakeupState: p.wakeupState,
+		SleepState:  p.sleepState,
+		StateWait:   p.stateWait,
+		StateChange: p.stateChange,
+		SwcoreDown:  p.swcoreDown,
+		PwrUpRaw:    p.pwrUpRaw,
+		PwrUpValid:  p.pwrUpValid,
+		Intr:        p.intr,
+		Inte:        p.inte,
+		Force:       p.force,
 	}
 }
 
@@ -663,9 +683,19 @@ func (p *powmanBlock) restore(s POWMANState) {
 	p.baseCyc = s.BaseCyc
 	p.running = s.Running
 	p.useXOSC = s.UseXOSC
+	p.sourceSet = s.SourceSet
 	p.alarmOn = s.AlarmOn
 	p.pwrUp = s.PwrUp
 	p.fired = s.Fired
+	p.stateCur = s.StateCur
+	p.stateReq = s.StateReq
+	p.wakeupState = s.WakeupState
+	p.sleepState = s.SleepState
+	p.stateWait = s.StateWait
+	p.stateChange = s.StateChange
+	p.swcoreDown = s.SwcoreDown
+	p.pwrUpRaw = s.PwrUpRaw
+	p.pwrUpValid = s.PwrUpValid
 	p.intr = s.Intr
 	p.inte = s.Inte
 	p.force = s.Force

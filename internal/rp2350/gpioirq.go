@@ -196,6 +196,16 @@ func (io *ioBank) summary(c *Chip, dest, half int) uint32 {
 	return v
 }
 
+// wakeIRQPending reports whether any DORMANT_WAKE interrupt is asserted.
+func (io *ioBank) wakeIRQPending(c *Chip) bool {
+	for w := range gpioIRQWords {
+		if io.ints(c, 2, w) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // updateIRQ drives each processor's GPIO interrupt line from its INTS array.
 func (io *ioBank) updateIRQ(c *Chip) {
 	if io.irqDirty {

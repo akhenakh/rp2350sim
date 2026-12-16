@@ -75,8 +75,8 @@ goes to stdout; emulator diagnostics stay on stderr.
 - **Peripherals** — GPIO, PIO0/1/2, DMA, PWM, paced ADC, UART, SPI, I2C, USB
   device (CDC, MIDI, HID, Mass Storage, NCM/ECM networking), ST7789 LCDs, CST816D touch, QMI8658 IMU, microSD with
   a host-backed FAT16 directory, an nRF24L01+ radio, OTP fuses, QSPI PSRAM,
-  TRNG/SHA-256, AON timer, watchdog, HSTX DVI, bootrom flash services and A/B
-  partitions.
+  TRNG/SHA-256, AON timer and low-power sleep/dormant/Pstate modes, watchdog,
+  HSTX DVI, bootrom flash services and A/B partitions.
 - **Networking** — W5500, W6300 and CH9120 Ethernet models, plus the Pico 2 W's
   **CYW43439** at the gSPI pins: the stock TinyGo Wi-Fi driver, a virtual access
   point (DHCP, DNS, NTP, ARP) and a **gVisor userland TCP/IP stack** with NAT to

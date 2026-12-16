@@ -392,8 +392,11 @@ output or bit timing.
   including DMA_SIZE_8), SUM0-7. The pico-examples `sha/sha256` vector and
   1 MB NIST test pass with and without DMA. `DREQ_SHA256` is paced.
 - POWMAN at `0x40100000`: the AON 1 kHz millisecond timer, set/read time,
-  alarm and timer IRQ (45). `firmware/c/aontimer` exercises `pico_aon_timer`;
-  deep-sleep power state sequencing is not modelled.
+  alarm, timer IRQ (45), LPOSC/XOSC source selection, GPIO `PWRUPx` wake and
+  the sleep/dormant/Pstate power-sequencer states. `firmware/c/aontimer`
+  exercises `pico_aon_timer`; pico-examples `low_power_sleep`, `low_power_dormant`
+  and `low_power_pstate` cover the low-power paths (see
+  [peripherals.md](peripherals.md)).
 
 ## Audio, MIDI and HID
 

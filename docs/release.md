@@ -78,6 +78,11 @@ Work that lands after `v0.8`.
   (`0xe48bff57`, Zephyr's default `.uf2` output) at their target flash
   addresses instead of rejecting them as metadata, while still skipping only
   picotool's tagged RP2350-E10 ignore block.
+- **Low-power modes:** POWER manager timer sources and wake paths now cover
+  pico_low_power sleep, dormant (ROSC/XOSC dormant with AON alarm or GPIO
+  wake) and Pstate (switched-core power-down/reboot retaining selected SRAM
+  banks, POWMAN scratch/timer state and persistent data); validated with
+  pico-examples `low_power_sleep`, `low_power_dormant` and `low_power_pstate`.
 - **USB classes and network:** Mass Storage Bulk-Only Transport host probe
   (`GET_MAX_LUN`, TEST UNIT READY, INQUIRY, READ CAPACITY, READ(10), LUN 0/1),
   CDC-NCM/ECM data framing and a deterministic DHCP/ARP/TCP/HTTP client;
@@ -166,6 +171,27 @@ Work that lands after `v0.8`.
   host directory with the FAT32 parser. `firmware/c/sdfat` uses the Pico SDK
   TinyUSB FatFs implementation over stock `hardware_spi` to mount, read, write,
   reread and unlink files on both FAT16 and FAT32 images in smoke.
+
+### Low-power sleep, dormant and Pstate
+
+- POWMAN implements `LPOSC_FREQ`/`XOSC_FREQ` registers, `USE_LPOSC`/`USE_XOSC`
+  self-clearing selects with `USING_*` status, alarm wake (`PWRUP_ON_ALARM`)
+  and the `PWRUP0-3` GPIO wake edge/level detectors. ROSC/XOSC model
+  `STATUS.STABLE` across disable/dormant/restart. Dormant freezes the cores
+  and fast-forwards only the AON timer until alarm or GPIO wake (IO_BANK0
+  `DORMANT_WAKE` or POWMAN `PWRUPx`).
+- Pstate models `POWMAN_STATE` request/wait bits, switched-core power-down
+  when both cores sleep, and alarm/GPIO wake as a switched-core reboot from
+  the flash vector table. Virtual time, AON timer/alarm, POWMAN scratch and
+  timer registers (including the resume state) and `CHIP_RESET.HAD_SWCORE_PD`
+  persist; SRAM banks disabled in the sleep state are cleared while enabled
+  banks (such as `/persistent_data` in SRAM1) survive.
+- pico-examples `low_power_dormant` and `low_power_pstate` are built by
+  `tools/picoexamples.sh`. Smoke now runs the complete awake/sleep/wake cycles
+  for `low_power_sleep_timer`, `low_power_dormant_timer` and
+  `low_power_pstate_timer` (including the persistent run counter and retained
+  AON time), and unit tests cover GPIO wake and Pstate SRAM selection.
+  Snapshots bump to version 4 to carry dormant/Pstate and POWMAN state.
 
 ### USB classes and networking
 

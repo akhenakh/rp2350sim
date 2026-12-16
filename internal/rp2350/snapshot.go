@@ -11,7 +11,7 @@ import (
 
 // snapshotVersion is stored in the file so a binary refuses a layout it does
 // not understand instead of silently decoding partial state.
-const snapshotVersion = 3
+const snapshotVersion = 4
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
@@ -39,6 +39,13 @@ type ChipSnapshot struct {
 	NextMicros    uint64
 	BootselHeld   bool
 	BootselAtBoot bool
+	Dormant       bool
+	DormantSource string
+	RoscStable    bool
+	RoscEnabled   bool
+	XoscStable    bool
+	PstateSleep   bool
+	PstateWakeAt  uint64
 	PartOffset    uint32
 	PartSize      uint32
 	PreferredPart int
@@ -147,6 +154,13 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		NextMicros:    c.nextMicros,
 		BootselHeld:   c.bootselHeld,
 		BootselAtBoot: c.bootselAtBoot,
+		Dormant:       c.Dormant,
+		DormantSource: c.dormantSource,
+		RoscStable:    c.roscStable,
+		RoscEnabled:   c.roscEnabled,
+		XoscStable:    c.xoscStable,
+		PstateSleep:   c.pstateSleep,
+		PstateWakeAt:  c.pstateWakeAt,
 		PartOffset:    c.partOffset,
 		PartSize:      c.partSize,
 		PreferredPart: c.preferredPartition,
@@ -272,6 +286,13 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.nextMicros = s.NextMicros
 	c.bootselHeld = s.BootselHeld
 	c.bootselAtBoot = s.BootselAtBoot
+	c.Dormant = s.Dormant
+	c.dormantSource = s.DormantSource
+	c.roscStable = s.RoscStable
+	c.roscEnabled = s.RoscEnabled
+	c.xoscStable = s.XoscStable
+	c.pstateSleep = s.PstateSleep
+	c.pstateWakeAt = s.PstateWakeAt
 	c.partOffset = s.PartOffset
 	c.partSize = s.PartSize
 	c.preferredPartition = s.PreferredPart

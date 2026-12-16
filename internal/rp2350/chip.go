@@ -165,6 +165,19 @@ type Chip struct {
 	bootselHeld   bool
 	bootselAtBoot bool
 
+	// Low-power states: Dormant freezes both cores with clocks stopped until
+	// an AON timer alarm or wake input arrives. roscStable/xoscStable back the
+	// oscillator STATUS.STABLE bits across disable/dormant/restart.
+	Dormant       bool
+	dormantSource string
+	roscStable    bool
+	roscEnabled   bool
+	xoscStable    bool
+	// Pstate power-down (switched core off) resumes by rebooting the core
+	// with persistent SRAM retained.
+	pstateSleep  bool
+	pstateWakeAt uint64
+
 	io     ioBank
 	sio    sioBlock
 	tmr    [2]timerBlock
@@ -742,6 +755,89 @@ func (c *Chip) Run(n uint64) uint64 {
 		if c.Debug != nil && c.Debug.Stopped {
 			return done
 		}
+		if c.Dormant {
+			c.checkLowPowerWake()
+			skip := n - done
+			if c.powman != nil {
+				if target := c.powman.wakeCycle(c); target > c.Cycles {
+					skip = min(skip, target-c.Cycles)
+				} else if c.powman.alarmWakePending(c) {
+					skip = min(skip, uint64(1))
+				}
+			}
+			if next := c.nextEventCycle(); next > c.Cycles {
+				skip = min(skip, next-c.Cycles)
+			} else if next == c.Cycles {
+				skip = min(skip, uint64(1))
+			}
+			if skip == 0 {
+				skip = 1
+			}
+			c.Cycles += skip
+			done += skip
+			us := c.Cycles / cyclesPerMicrosecond
+			if us > c.lastMicros {
+				c.lastMicros = us
+				c.nextMicros = (us + 1) * cyclesPerMicrosecond
+			}
+			if c.powman != nil {
+				c.powman.tick(c)
+			}
+			if c.Cycles >= c.deadlineNext {
+				c.runDeadlines()
+			}
+			if c.Cycles >= c.periodicNext {
+				c.runPeriodicHooks()
+			}
+			continue
+		}
+		if c.pstateSleep {
+			c.checkLowPowerWake()
+			skip := n - done
+			if c.powman != nil {
+				if target := c.powman.wakeCycle(c); target > c.Cycles {
+					skip = min(skip, target-c.Cycles)
+				} else if c.powman.alarmWakePending(c) {
+					skip = min(skip, uint64(1))
+				}
+			}
+			if c.pstateWakeAt != 0 {
+				if c.Cycles >= c.pstateWakeAt {
+					c.pstateSleep = false
+					skip = 1
+				} else {
+					skip = min(skip, c.pstateWakeAt-c.Cycles)
+				}
+			}
+			if next := c.nextEventCycle(); next > c.Cycles {
+				skip = min(skip, next-c.Cycles)
+			} else if next == c.Cycles {
+				skip = min(skip, uint64(1))
+			}
+			if skip == 0 {
+				skip = 1
+			}
+			c.Cycles += skip
+			done += skip
+			us := c.Cycles / cyclesPerMicrosecond
+			if us > c.lastMicros {
+				c.lastMicros = us
+				c.nextMicros = (us + 1) * cyclesPerMicrosecond
+			}
+			if c.powman != nil {
+				c.powman.tick(c)
+			}
+			if c.Cycles >= c.deadlineNext {
+				c.runDeadlines()
+			}
+			if c.Cycles >= c.periodicNext {
+				c.runPeriodicHooks()
+			}
+			if !c.pstateSleep {
+				c.applyPstateWake()
+			}
+			continue
+		}
 		if c.pendingReset && c.Cycles >= c.pendingResetAt {
 			// The bootrom parked the cores for a delayed reboot. Apply it now
 			// instead of stepping through an idle gap.
@@ -1089,6 +1185,11 @@ func (c *Chip) Step() {
 	c.tickPeripherals()
 
 	c.stepCores()
+	if c.powman != nil && c.powman.swcoreDown && !c.pstateSleep &&
+		coreIdle(c.CPU0) && coreIdle(c.CPU1) {
+		c.pstateSleep = true
+		c.pstateWakeAt = 0
+	}
 }
 
 // stepCores executes the cores for the current cycle after the periphery has
@@ -1540,6 +1641,69 @@ func (c *Chip) rependIRQ(irq int) {
 func (c *Chip) SetBootsel(held bool) { c.bootselHeld = held }
 
 // BootselHeld reports whether the BOOTSEL button is currently pressed.
+// checkLowPowerWake services wake sources that do not require a running CPU
+// clock: the IO_BANK0 DORMANT_WAKE edge/level latches and POWMAN PWRUPx GPIO
+// level/edge detectors.
+func (c *Chip) checkLowPowerWake() {
+	if c.powman == nil {
+		return
+	}
+	gpio := c.powman.checkGpioWake(c)
+	if c.Dormant {
+		if gpio || c.io.wakeIRQPending(c) {
+			c.wakeDormant("gpio")
+		}
+		return
+	}
+	if c.pstateSleep && gpio {
+		c.wakeFromPstate()
+	}
+}
+
+// enterDormant freezes both cores with the system clocks stopped. The AON
+// timer keeps counting from the LPOSC and wakes the chip through
+// powman.tick when ALARM_ENAB/PWRUP_ON_ALARM are set.
+func (c *Chip) enterDormant(source string) {
+	if c.Dormant {
+		return
+	}
+	c.Dormant = true
+	c.dormantSource = source
+}
+
+// wakeDormant restarts the oscillators and releases the frozen cores. The
+// firmware resumes inside rosc_set_dormant/xosc_dormant's stability poll.
+func (c *Chip) wakeDormant(source string) {
+	if !c.Dormant {
+		return
+	}
+	c.Dormant = false
+	c.roscStable = true
+	if c.xoscStable {
+		c.xoscStable = true
+	}
+	c.Logger.Debug("wake from dormant", slog.String("source", source), slog.String("from", c.dormantSource))
+}
+
+// wakeFromPstate is called by POWMAN when the AON alarm fires while the
+// switched core domain is powered down.
+func (c *Chip) wakeFromPstate() {
+	if !c.pstateSleep {
+		return
+	}
+	c.pstateWakeAt = c.Cycles + 1
+}
+
+// applyPstateWake models the switched-core power-up reset: the cores reboot
+// from the flash vector table while AON state (POWMAN registers, scratch,
+// SRAM) is retained.
+func (c *Chip) applyPstateWake() {
+	if c.powman != nil {
+		c.powman.completePstateWake(c)
+	}
+	c.rebootSwitchedCore()
+}
+
 func (c *Chip) BootselHeld() bool { return c.bootselHeld }
 
 // BootselAtBoot reports whether BOOTSEL was held when the current image
@@ -1641,6 +1805,13 @@ func (c *Chip) Reset() {
 	c.lastMicros = 0
 	c.nextMicros = cyclesPerMicrosecond
 	c.Halted = false
+	c.Dormant = false
+	c.dormantSource = ""
+	c.roscStable = true
+	c.roscEnabled = true
+	c.xoscStable = false
+	c.pstateSleep = false
+	c.pstateWakeAt = 0
 	c.core = 0
 	c.writeCore = -1
 	c.pendingReset = false
@@ -2785,3 +2956,41 @@ func (c *Chip) SendUART(idx int, data []byte) {
 
 // NowMicros returns the current virtual time in microseconds.
 func (c *Chip) NowMicros() uint64 { return c.Cycles / cyclesPerMicrosecond }
+
+// rebootSwitchedCore restarts the switched-core domain while retaining the
+// always-on power state, the SRAM power domains left on by the sleep state and
+// the bootrom reset bookkeeping. The processor resumes from the flash vector
+// table like a real switched-core power-up reset.
+func (c *Chip) rebootSwitchedCore() {
+	cycles, lastMicros, nextMicros := c.Cycles, c.lastMicros, c.nextMicros
+	boots := c.boots
+	// Save AON POWMAN state and registers across the switched-core reset.
+	var pow powmanBlock
+	var powRegs []uint32
+	if c.powman != nil {
+		pow = *c.powman
+		powRegs = append([]uint32(nil), c.powman.block.regs...)
+	}
+	// Domains left off in the sleep state lose their contents; persistent
+	// data in a powered domain survives and is cleared only by swcore power
+	// cycles when its bank is off.
+	sleepState := pow.sleepState
+	if sleepState&(1<<1) == 0 && len(c.SRAM) >= 0x40000 {
+		clear(c.SRAM[:0x40000]) // SRAM bank 0
+	}
+	if sleepState&(1<<0) == 0 && len(c.SRAM) > 0x40000 {
+		clear(c.SRAM[0x40000:]) // SRAM bank 1 and upper SRAM
+	}
+	c.Reset()
+	c.Cycles, c.lastMicros, c.nextMicros = cycles, lastMicros, nextMicros
+	if c.powman != nil {
+		*c.powman = pow
+		copy(c.powman.block.regs, powRegs)
+	}
+	c.CPU0.SetVectorTable(FlashBase)
+	c.CPU1.Parked = true
+	c.boots = boots + 1
+	c.bootSP = c.CPU0.MSP
+	c.bootEntry = c.CPU0.R[15]
+	c.resetReason = "pstate"
+}
