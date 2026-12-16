@@ -83,3 +83,15 @@ scripted automation in `boards.yaml`, the virtual-time scenario runner and the
 UI recorder, the shared CLI/UI/MCP machine, the 49-tool MCP server over stdio
 and HTTP, an rp9ux touch tutorial driven by a scenario, and a real LLM agent
 debugging firmware through MCP.
+
+## What's New #9
+
+[![rp2350sim what's new #9](https://img.youtube.com/vi/43uz8S2nUOw/hqdefault.jpg)](https://youtu.be/43uz8S2nUOw)
+
+[Watch on YouTube](https://youtu.be/43uz8S2nUOw) — the ninth feature tour:
+Doom on the Touch-LCD-2 and real-hardware bench testing, the LCD-4 /
+Touch-LCD-4 boards with ST7701 RGB and GT911, fused-scanline streaming speed,
+PCM5102A I2S audio, the nRF24L01+ radio, FAT16/FAT32 SD cards, USB MSC and
+CDC-NCM/ECM, real picobin partition metadata with Try-Before-You-Buy A/B OTA
+rollback, configurable flash sizing, low-power sleep/dormant/Pstate modes,
+Bluetooth LE links and LESC pairing, and PIO/DMA/PWM fidelity work.
