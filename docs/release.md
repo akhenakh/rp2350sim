@@ -296,6 +296,18 @@ Work that lands after `v0.8`.
   `docs/cli.md` document the new boards, `flash_size_mb`, audio formats, nRF24
   steps and audio playback flags.
 
+### MCP and agent guide
+
+- The MCP server exposes the post-v0.8 state: `sim_status` reports flash size,
+  reset reason, boot entry and low-power `power` mode; new `read_partitions`
+  returns PT25/picobin tables, the selected boot slot and `IMAGE_DEF`;
+  `read_peripherals(kind="usb")` reports MSC LUN probes and CDC-NCM/ECM
+  DHCP/ARP/TCP/HTTP progress; `read_peripherals(kind="audio")` reports
+  detected I2S framing/bits/rate; `peripheral_control(action="sync_sd")`
+  flushes a host-backed SD directory; `sim_control(action="set_xip_latency")`
+  changes XIP miss wait states. `FOR_AGENTS.md` is now committed as the
+  binary-only agent guide.
+
 ## v0.8 highlights
 
 v0.8 makes the emulator scriptable end to end: board scenarios drive touch,

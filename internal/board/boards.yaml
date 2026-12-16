@@ -14,7 +14,7 @@
 #             height, rotation }
 #   imu:    { bus, addr, int }
 #   battery: { pin, divider, volts }
-#   sd:     { spi, cs, image | dir }
+#   sd:     { spi, cs, image | dir, format: fat16|fat32 }
 #   ethernet: { kind: w5500|w6300, spi, cs }
 #   ws2812: { pin }
 #   psram:  { size_mb, cs, latency }

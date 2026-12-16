@@ -104,6 +104,8 @@ func TestServerTools(t *testing.T) {
 
 	if out := textOf(call(t, c, "sim_status", map[string]any{})); !strings.Contains(out, `"board_id": "touch-lcd2"`) {
 		t.Fatalf("sim_status = %s", out)
+	} else if !strings.Contains(out, `"flash_bytes": 16777216`) || !strings.Contains(out, `"power"`) || !strings.Contains(out, `"mode": "active"`) {
+		t.Fatalf("sim_status boot metadata = %s", out)
 	}
 	out := textOf(call(t, c, "list_boards", map[string]any{"limit": 5}))
 	if !strings.Contains(out, `"returned": 5`) || !strings.Contains(out, `"truncated": true`) {
@@ -371,5 +373,80 @@ func TestNRF24PeripheralTools(t *testing.T) {
 	}))
 	if !strings.Contains(out, `"ack": false`) {
 		t.Fatalf("nrf24_ack = %s", out)
+	}
+}
+
+func TestNewFeaturePeripheralViews(t *testing.T) {
+	m := testMachine(t, "pico2-pcm5102a")
+	c := mcpClient(t, m)
+
+	out := textOf(call(t, c, "read_peripherals", map[string]any{"kind": "audio"}))
+	if !strings.Contains(out, `"present": true`) || !strings.Contains(out, `"kind": "i2s"`) ||
+		!strings.Contains(out, `"format": "left-justified"`) || !strings.Contains(out, `"bits": 16`) {
+		t.Fatalf("read_peripherals audio = %s", out)
+	}
+	out = textOf(call(t, c, "read_peripherals", map[string]any{"kind": "usb"}))
+	if !strings.Contains(out, `"usb"`) || !strings.Contains(out, `"attached": false`) || !strings.Contains(out, `"host_state": "detached"`) {
+		t.Fatalf("read_peripherals usb = %s", out)
+	}
+	out = textOf(call(t, c, "sim_control", map[string]any{"action": "set_xip_latency", "xip_latency_cycles": 4}))
+	if !strings.Contains(out, `"xip_latency_cycles": 4`) {
+		t.Fatalf("set_xip_latency = %s", out)
+	}
+}
+
+func TestReadPartitions(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	out := textOf(call(t, c, "read_partitions", map[string]any{}))
+	if !strings.Contains(out, `"type": "none"`) || !strings.Contains(out, `"boot_slot": -1`) {
+		t.Fatalf("read_partitions flat = %s", out)
+	}
+
+	flash := make([]byte, 0x21000)
+	binary.LittleEndian.PutUint32(flash[0:], 0x50543235) // PT25
+	binary.LittleEndian.PutUint32(flash[4:], 1)
+	binary.LittleEndian.PutUint32(flash[8:], 2)
+	binary.LittleEndian.PutUint32(flash[12:], 0)
+	entry := func(off, lo, size, flags, version uint32) {
+		binary.LittleEndian.PutUint32(flash[off:], lo)
+		binary.LittleEndian.PutUint32(flash[off+4:], size)
+		binary.LittleEndian.PutUint32(flash[off+8:], flags)
+		binary.LittleEndian.PutUint32(flash[off+12:], version)
+	}
+	entry(0x20, 0x1000, 0x10000, 1, 1<<16)
+	entry(0x30, 0x11000, 0x10000, 3, 2<<16)
+	binary.LittleEndian.PutUint32(flash[0x11000:], rp2350.SRAMBase+0x1000)
+	binary.LittleEndian.PutUint32(flash[0x11004:], rp2350.FlashBase+8+1)
+	binary.LittleEndian.PutUint16(flash[0x11008:], 0xe7fe)
+	path := filepath.Join(t.TempDir(), "pt25.bin")
+	if err := os.WriteFile(path, flash, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	call(t, c, "load_flash", map[string]any{"path": path, "paused": true})
+	out = textOf(call(t, c, "read_partitions", map[string]any{}))
+	if !strings.Contains(out, `"type": "pt25"`) || !strings.Contains(out, `"boot_slot": 1`) ||
+		!strings.Contains(out, `"boot_offset": 69632`) || !strings.Contains(out, `"b_slot": true`) ||
+		!strings.Contains(out, `"version": 131072`) {
+		t.Fatalf("read_partitions PT25 = %s", out)
+	}
+}
+
+func TestSDFormatAndSyncAction(t *testing.T) {
+	m := testMachine(t, "pico2")
+	c := mcpClient(t, m)
+	dir := filepath.Join(t.TempDir(), "card")
+	doc := fmt.Sprintf("boards:\n  - id: sd32\n    name: SD32\n    package: qfn60\n    flash_size_mb: 8\n    sd:\n      spi: 0\n      cs: 23\n      dir: %s\n      format: fat32\n", dir)
+	created := textOf(call(t, c, "create_board", map[string]any{"yaml": doc, "load": true}))
+	if !strings.Contains(created, `"flash_bytes": 8388608`) {
+		t.Fatalf("create_board flash size = %s", created)
+	}
+	out := textOf(call(t, c, "read_peripherals", map[string]any{"kind": "sensors"}))
+	if !strings.Contains(out, `"Format": "fat32"`) {
+		t.Fatalf("read_peripherals sensors sd = %s", out)
+	}
+	out = textOf(call(t, c, "peripheral_control", map[string]any{"action": "sync_sd"}))
+	if !strings.Contains(out, `"synced": true`) {
+		t.Fatalf("sync_sd = %s", out)
 	}
 }

@@ -487,11 +487,19 @@
         },
         "image": {
           "type": "string",
-          "description": "FAT16 image path"
+          "description": "Raw FAT16/FAT32 image path"
         },
         "dir": {
           "type": "string",
           "description": "Host directory backing the card"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "fat16",
+            "fat32"
+          ],
+          "description": "Host-directory filesystem; defaults to fat16"
         }
       },
       "additionalProperties": false,

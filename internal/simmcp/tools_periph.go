@@ -13,14 +13,14 @@ import (
 
 func (c *Controller) addPeripheralTools(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("read_peripherals",
-		mcp.WithDescription("Read sensors, network, BLE, CAN, nRF24, GPS, HID, MIDI, WS2812 or audio state."),
-		mcp.WithString("kind", mcp.Enum("all", "sensors", "network", "ble", "can", "nrf24", "gps", "hid", "midi", "ws2812", "audio"), mcp.DefaultString("all")),
+		mcp.WithDescription("Read sensors/SD, network, USB, BLE, CAN, nRF24, GPS, HID, MIDI, WS2812 or audio state."),
+		mcp.WithString("kind", mcp.Enum("all", "sensors", "network", "usb", "ble", "can", "nrf24", "gps", "hid", "midi", "ws2812", "audio"), mcp.DefaultString("all")),
 		limitSchema("events"),
 	), c.readPeripherals)
 
 	s.AddTool(mcp.NewTool("peripheral_control",
-		mcp.WithDescription("Send a HID output report or MIDI message, update GPS, inject an nRF24 packet, or save a CYW pcap / audio WAV."),
-		mcp.WithString("action", mcp.Required(), mcp.Enum("hid_out", "midi_out", "gps_set", "nrf24_inject", "nrf24_ack", "save_pcap", "save_wav")),
+		mcp.WithDescription("Send a HID output report or MIDI message, update GPS, inject an nRF24 packet, save a CYW pcap / audio WAV, or force-sync a host-backed SD directory."),
+		mcp.WithString("action", mcp.Required(), mcp.Enum("hid_out", "midi_out", "gps_set", "nrf24_inject", "nrf24_ack", "save_pcap", "save_wav", "sync_sd")),
 		mcp.WithString("hid_hex"),
 		mcp.WithString("midi_hex"),
 		mcp.WithString("gps_field"),
@@ -45,6 +45,9 @@ func (c *Controller) readPeripherals(ctx context.Context, req mcp.CallToolReques
 	if kind == "all" || kind == "network" {
 		out["network"] = s.Network
 		out["eth_log"] = paginateRecent(s.EthLog, getLimit(req), getOffset(req))
+	}
+	if kind == "all" || kind == "usb" {
+		out["usb"] = c.Mach.USBInfo()
 	}
 	if kind == "all" || kind == "ble" {
 		out["ble"] = s.BLE
@@ -76,8 +79,7 @@ func (c *Controller) readPeripherals(ctx context.Context, req mcp.CallToolReques
 		}
 	}
 	if kind == "all" || kind == "audio" {
-		rate, channels, samples := c.Mach.AudioInfo()
-		out["audio"] = map[string]any{"rate": rate, "channels": channels, "samples": samples}
+		out["audio"] = c.Mach.AudioInfo()
 	}
 	return jsonText(out)
 }
@@ -162,6 +164,11 @@ func (c *Controller) peripheralControl(ctx context.Context, req mcp.CallToolRequ
 			return failf("%v", err), nil
 		}
 		return jsonText(map[string]any{"path": path})
+	case "sync_sd":
+		if err := c.Mach.SyncSD(); err != nil {
+			return failf("%v", err), nil
+		}
+		return jsonText(map[string]any{"synced": true})
 	}
 	return failf("unknown action"), nil
 }

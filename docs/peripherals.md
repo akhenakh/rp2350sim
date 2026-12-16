@@ -295,7 +295,7 @@ blocks and sync back to the host directory when one is configured. The Pico SDK
 FatFs fixture (`firmware/c/sdfat`) validates mount/read/write/unlink on both
 formats.
 
-**UI.** Boards use `sd: {spi, cs, dir}` (or `image`). The **Sensors** tab shows
+**UI.** Boards use `sd: {spi, cs, dir, [format]}` (or `image`). The **Sensors** tab shows
 the card size and source directory. Distributed boards use `sdcards/geek` and
 `sdcards/touch-lcd2` relative to the UI's working directory. Firmware writes
 sync back on the next interval; host edits are picked up on the next start.

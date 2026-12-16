@@ -65,6 +65,7 @@ type MachineState struct {
 	PSRAMBytes    uint32
 	PSRAMLatency  uint32
 	XIPLatency    uint32
+	FlashBytes    uint32
 	Err           string
 	LCD           *image.RGBA
 	Console       string
@@ -179,6 +180,7 @@ type SDState struct {
 	Inserted bool
 	Blocks   int
 	Source   string
+	Format   string
 }
 
 // OTPPageState is one OTP page as the UI shows it.
@@ -1203,15 +1205,56 @@ func (e *Machine) LogicData() ([]int, []devices.TraceSample, uint64) {
 	return pins, samples, e.logic.Interval
 }
 
+// AudioDetails reports the audio decoder's format and sample count.
+type AudioDetails struct {
+	Present       bool   `json:"present"`
+	Kind          string `json:"kind,omitempty"`   // i2s, pdm or pwm
+	Format        string `json:"format,omitempty"` // i2s, philips or left-justified
+	Rate          int    `json:"rate"`
+	DetectedRate  int    `json:"detected_rate,omitempty"`
+	Bits          int    `json:"bits"`
+	Channels      int    `json:"channels"`
+	Samples       int    `json:"samples"`
+	AutoBits      bool   `json:"auto_bits,omitempty"`
+	AutoRate      bool   `json:"auto_rate,omitempty"`
+	LeftJustified bool   `json:"left_justified,omitempty"`
+}
+
 // AudioInfo reports the decoder's format and sample count.
-func (e *Machine) AudioInfo() (rate, channels, samples int) {
+func (e *Machine) AudioInfo() AudioDetails {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.audio == nil {
-		return 0, 0, 0
+		return AudioDetails{}
 	}
 	cfg := e.audio.Config()
-	return e.audio.Rate(), cfg.Channels, e.audio.Len()
+	kind := "pwm"
+	switch cfg.Kind {
+	case devices.AudioI2S:
+		kind = "i2s"
+	case devices.AudioPDM:
+		kind = "pdm"
+	}
+	format := kind
+	if cfg.Kind == devices.AudioI2S {
+		format = "philips"
+		if cfg.LeftHigh {
+			format = "left-justified"
+		}
+	}
+	return AudioDetails{
+		Present:       true,
+		Kind:          kind,
+		Format:        format,
+		Rate:          e.audio.Rate(),
+		DetectedRate:  e.audio.DetectedRate(),
+		Bits:          e.audio.DetectedBits(),
+		Channels:      cfg.Channels,
+		Samples:       e.audio.Len(),
+		AutoBits:      cfg.Kind == devices.AudioI2S && cfg.Bits == 0,
+		AutoRate:      cfg.Kind == devices.AudioI2S && cfg.Rate == 0,
+		LeftJustified: cfg.Kind == devices.AudioI2S && cfg.LeftHigh,
+	}
 }
 
 // AudioWave returns the most recent maxSamples, so the waveform view shows a
@@ -2958,12 +3001,13 @@ func (e *Machine) SaveOTP() {
 
 // SyncSD flushes a host-backed SD card so writes made just before the window
 // closes are not lost.
-func (e *Machine) SyncSD() {
+func (e *Machine) SyncSD() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.sd != nil {
-		_ = e.sd.Sync()
+	if e.sd == nil {
+		return fmt.Errorf("board has no microSD card")
 	}
+	return e.sd.Sync()
 }
 
 // LoadFlash boots the vector table from a raw flash image without loading an
@@ -3576,6 +3620,7 @@ func (e *Machine) Snapshot() MachineState {
 	s.PSRAMBytes = e.chip.PSRAMSize()
 	s.PSRAMLatency = e.chip.PSRAMLatency()
 	s.XIPLatency = e.chip.XIPLatency()
+	s.FlashBytes = e.chip.FlashSize()
 	s.Err = e.errText
 	if gen := e.chip.HSTXSerial(); e.dviFrame == nil || gen != e.dviGen {
 		e.dviGen = gen
@@ -3630,7 +3675,7 @@ func (e *Machine) Snapshot() MachineState {
 		s.Battery = &BatteryState{Volts: v, Raw: raw}
 	}
 	if e.sd != nil {
-		s.SD = &SDState{Inserted: e.sd.Inserted(), Blocks: e.sd.Blocks(), Source: e.sd.Source()}
+		s.SD = &SDState{Inserted: e.sd.Inserted(), Blocks: e.sd.Blocks(), Source: e.sd.Source(), Format: e.sd.Format()}
 	}
 	if v := e.chip.OTPVersion(); v != e.otpGen || e.otpRows == nil {
 		e.otpGen = v

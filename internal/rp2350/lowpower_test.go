@@ -11,6 +11,9 @@ func TestLowPowerGPIOWake(t *testing.T) {
 	c.Write32(powmanBase+powmanPwrUp0, 15|0x100|0x80|0x40)
 	c.enterDormant("test")
 	c.roscStable = false
+	if ps := c.PowerState(); ps.Mode != "dormant" || !ps.Dormant || ps.DormantSource != "test" {
+		t.Fatalf("PowerState in dormant = %+v", ps)
+	}
 	if c.powman.checkGpioWake(c) {
 		t.Fatal("wake fired before the pin edge")
 	}
@@ -21,6 +24,9 @@ func TestLowPowerGPIOWake(t *testing.T) {
 	}
 	if c.Dormant {
 		t.Fatal("GPIO wake did not leave dormant")
+	}
+	if ps := c.PowerState(); ps.Mode != "active" || ps.Dormant {
+		t.Fatalf("PowerState after wake = %+v", ps)
 	}
 	if !c.roscStable {
 		t.Fatal("ROSC not marked stable after dormant wake")
@@ -78,7 +84,13 @@ func TestLowPowerPstateRebootPreservesSelectedSRAM(t *testing.T) {
 	if !c.powman.swcoreDown || !c.powman.stateWait {
 		t.Fatalf("power-down not pending: down=%v wait=%v", c.powman.swcoreDown, c.powman.stateWait)
 	}
+	if ps := c.PowerState(); ps.Mode != "pstate-pending" || !ps.SwitchedCoreDown || ps.PstateSleep {
+		t.Fatalf("PowerState pending = %+v", ps)
+	}
 	c.pstateSleep = true
+	if ps := c.PowerState(); ps.Mode != "pstate" || !ps.PstateSleep {
+		t.Fatalf("PowerState pstate = %+v", ps)
+	}
 	c.wakeFromPstate()
 	if c.pstateWakeAt == 0 {
 		t.Fatal("alarm wake did not schedule pstate wakeup")

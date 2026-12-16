@@ -82,11 +82,12 @@ when older data exists. Higher limits can return a lot of data.
 
 | tool | purpose |
 |---|---|
-| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash, PSRAM, BOOTSEL, GDB |
-| `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `stop_script` |
+| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash size, reset reason/boot entry, low-power `power` state, PSRAM, XIP latency, BOOTSEL, GDB |
+| `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `set_xip_latency` (`xip_latency_cycles`), `stop_script` |
 | `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail; leaves the machine paused and reports `stalled` on halt/breakpoint/hang |
-| `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing |
-| `load_flash` | boot a raw flash image |
+| `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing; UF2 accepts RP2350 Arm-S and absolute-family blocks |
+| `load_flash` | boot a raw flash image, including PT25 or picobin `PARTITION_TABLE` boot-slot selection |
+| `read_partitions` | parsed PT25/picobin table entries, boot slot/offset, boot entry, reset reason and picobin `IMAGE_DEF` |
 | `snapshot_save` / `snapshot_load` | full machine snapshots |
 | `drive_input` | button/switch/ADC/encoder/BOOTSEL by board input id |
 | `inject_touch` | tap, hold, swipe, named target, gesture |
@@ -138,10 +139,20 @@ measurements use the same 10–90% rise/fall and duty code as the UI.
 
 ### Peripherals
 
-`read_peripherals` covers sensors, network, BLE, CAN, nRF24, GPS, HID, MIDI,
-WS2812 and audio. `peripheral_control` sends HID/MIDI, updates GPS fields,
-injects nRF24 packets or ACK settings, and saves
-pcapng/WAV artifacts.
+`read_peripherals` covers sensors/SD, network, USB, BLE, CAN, nRF24, GPS,
+HID, MIDI, WS2812 and audio. Pass `kind="usb"` for the USB host enumeration,
+MSC LUN probe results and CDC-NCM/ECM DHCP/ARP/TCP/HTTP probe state;
+`kind="audio"` includes the detected I2S framing, slot width and rate;
+`kind="sensors"` includes the microSD filesystem format. `peripheral_control`
+sends HID/MIDI, updates GPS fields, injects nRF24 packets or ACK settings,
+saves pcapng/WAV artifacts and flushes a host-backed SD directory with
+`sync_sd`.
+
+`sim_status.power` reports `active`, `pstate-pending`, `pstate` or `dormant`
+mode with the dormant source and AON/Pstate wake deadlines. `load_board` /
+`create_board` accept the post-v0.8 board fields (`flash_size_mb`,
+`sd.format: fat32`, `lcd.kind: st7701rgb`, `touch.kind: gt911`, nRF24, I2S
+audio); `lcd4`, `touch-lcd4` and `pico2-pcm5102a` are built in.
 
 ## UI thread safety
 
@@ -158,6 +169,6 @@ of the native transport file; `net/http` and `mcp-go` never enter the page.
 
 `internal/simmcp/server_test.go` drives the server with mcp-go's in-process
 client (board lookup/validation/creation, GPIO and status, scope screenshots,
-debugger/GDB, pagination) and with a real Streamable HTTP client. The machine
-tests moved to `internal/sim`, so both front ends are covered by the same
-package.
+debugger/GDB, pagination, audio/USB peripheral views, partitions and SD
+sync) and with a real Streamable HTTP client. The machine tests moved to
+`internal/sim`, so both front ends are covered by the same package.

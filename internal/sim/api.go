@@ -54,6 +54,26 @@ func (e *Machine) Unhandled() string {
 	return e.chip.DescribeUnhandled()
 }
 
+// USBInfo reports the USB host enumeration and MSC/network class probes.
+func (e *Machine) USBInfo() rp2350.USBInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return rp2350.USBInfo{}
+	}
+	return e.chip.USBInfo()
+}
+
+// PowerInfo reports the chip's low-power mode and wake deadlines.
+func (e *Machine) PowerInfo() rp2350.PowerInfo {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return rp2350.PowerInfo{Mode: "active"}
+	}
+	return e.chip.PowerState()
+}
+
 // LoadFlashImage installs a raw flash image without booting it. It is used by
 // the MCP board tooling before a firmware image is loaded.
 func (e *Machine) LoadFlashImage(data []byte) {

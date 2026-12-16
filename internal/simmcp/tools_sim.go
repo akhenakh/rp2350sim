@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/automation"
+	"github.com/akhenakh/rp2350sim/internal/rp2350"
 	"github.com/akhenakh/rp2350sim/internal/sim"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -14,14 +15,19 @@ import (
 
 func (c *Controller) addSimTools(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("sim_status",
-		mcp.WithDescription("Return the machine state: cycles, PC/SP, running/halted, hang explanation, board, firmware, flash, PSRAM, BOOTSEL and GDB address."),
+		mcp.WithDescription("Return the machine state: cycles, PC/SP, running/halted, hang explanation, board, firmware, flash size, reset reason/boot entry, low-power mode, PSRAM, BOOTSEL and GDB address."),
 	), c.simStatus)
 
 	s.AddTool(mcp.NewTool("sim_control",
-		mcp.WithDescription("Control execution: run, pause, reset/reboot, set turbo, or stop the running scenario."),
-		mcp.WithString("action", mcp.Required(), mcp.Enum("run", "pause", "reset", "reboot", "set_turbo", "stop_script")),
+		mcp.WithDescription("Control execution: run, pause, reset/reboot, set turbo, set XIP miss latency, or stop the running scenario."),
+		mcp.WithString("action", mcp.Required(), mcp.Enum("run", "pause", "reset", "reboot", "set_turbo", "set_xip_latency", "stop_script")),
 		mcp.WithBoolean("turbo", mcp.Description("Turbo for action=set_turbo."), mcp.DefaultBool(false)),
+		mcp.WithNumber("xip_latency_cycles", mcp.Description("Extra virtual cycles per XIP flash cache miss for action=set_xip_latency."), mcp.Min(0)),
 	), c.simControl)
+
+	s.AddTool(mcp.NewTool("read_partitions",
+		mcp.WithDescription("Return parsed flash boot metadata: PT25 or picobin partition table entries, boot slot/offset, boot entry, reset reason and picobin IMAGE_DEF."),
+	), c.readPartitions)
 
 	s.AddTool(mcp.NewTool("sim_run_for",
 		mcp.WithDescription("Advance virtual time synchronously (the background loop steps the machine) and return status and console output."),
@@ -98,30 +104,38 @@ func (c *Controller) addSimTools(s *server.MCPServer) {
 
 // status is the common state block returned by many tools.
 type status struct {
-	Cycles         uint64  `json:"cycles"`
-	VirtualSeconds float64 `json:"virtual_seconds"`
-	PC             uint32  `json:"pc"`
-	SP             uint32  `json:"sp"`
-	Running        bool    `json:"running"`
-	Halted         bool    `json:"halted"`
-	Hang           string  `json:"hang,omitempty"`
-	BoardID        string  `json:"board_id,omitempty"`
-	Package        string  `json:"package"`
-	Firmware       string  `json:"firmware,omitempty"`
-	FlashPath      string  `json:"flash_path,omitempty"`
-	Speed          float64 `json:"speed"`
-	Boots          uint64  `json:"boots"`
-	FlashWrites    uint64  `json:"flash_writes"`
-	PSRAMBytes     uint32  `json:"psram_bytes,omitempty"`
-	PSRAMLatency   uint32  `json:"psram_latency_cycles,omitempty"`
-	XIPLatency     uint32  `json:"xip_latency_cycles,omitempty"`
-	BootselHeld    bool    `json:"bootsel_held"`
-	GDBAddr        string  `json:"gdb_addr,omitempty"`
-	Err            string  `json:"err,omitempty"`
+	Cycles         uint64           `json:"cycles"`
+	VirtualSeconds float64          `json:"virtual_seconds"`
+	PC             uint32           `json:"pc"`
+	SP             uint32           `json:"sp"`
+	Running        bool             `json:"running"`
+	Halted         bool             `json:"halted"`
+	Hang           string           `json:"hang,omitempty"`
+	BoardID        string           `json:"board_id,omitempty"`
+	Package        string           `json:"package"`
+	Firmware       string           `json:"firmware,omitempty"`
+	FlashPath      string           `json:"flash_path,omitempty"`
+	Speed          float64          `json:"speed"`
+	Boots          uint64           `json:"boots"`
+	FlashWrites    uint64           `json:"flash_writes"`
+	PSRAMBytes     uint32           `json:"psram_bytes,omitempty"`
+	PSRAMLatency   uint32           `json:"psram_latency_cycles,omitempty"`
+	XIPLatency     uint32           `json:"xip_latency_cycles,omitempty"`
+	FlashBytes     uint32           `json:"flash_bytes"`
+	BootEntry      uint32           `json:"boot_entry,omitempty"`
+	ResetReason    string           `json:"reset_reason,omitempty"`
+	Power          rp2350.PowerInfo `json:"power"`
+	BootselHeld    bool             `json:"bootsel_held"`
+	GDBAddr        string           `json:"gdb_addr,omitempty"`
+	Err            string           `json:"err,omitempty"`
 }
 
 func (c *Controller) simStatus(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	return jsonText(c.status())
+}
+
+func (c *Controller) readPartitions(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	return jsonText(c.Mach.PartitionInfo())
 }
 
 func (c *Controller) status() status {
@@ -133,7 +147,9 @@ func (c *Controller) status() status {
 		Firmware: s.Firmware, FlashPath: s.FlashPath,
 		Speed: s.Speed, Boots: s.Boots, FlashWrites: s.FlashWrites,
 		PSRAMBytes: s.PSRAMBytes, PSRAMLatency: s.PSRAMLatency,
-		XIPLatency:  s.XIPLatency,
+		XIPLatency: s.XIPLatency,
+		FlashBytes: s.FlashBytes, BootEntry: s.BootEntry,
+		ResetReason: s.ResetReason, Power: c.Mach.PowerInfo(),
 		BootselHeld: s.BootselHeld, GDBAddr: c.Mach.GDBListenAddr(),
 		Err: s.Err,
 	}
@@ -157,6 +173,15 @@ func (c *Controller) simControl(ctx context.Context, req mcp.CallToolRequest) (*
 		}
 	case "set_turbo":
 		c.Mach.SetTurbo(req.GetBool("turbo", false))
+	case "set_xip_latency":
+		if _, ok := req.GetArguments()["xip_latency_cycles"]; !ok {
+			return failf("xip_latency_cycles is required"), nil
+		}
+		cycles := req.GetInt("xip_latency_cycles", 0)
+		if cycles < 0 {
+			return failf("xip_latency_cycles must be >= 0"), nil
+		}
+		c.Mach.SetXIPLatency(uint32(cycles))
 	case "stop_script":
 		c.Mach.ScriptStop()
 	default:

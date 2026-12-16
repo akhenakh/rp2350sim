@@ -19,6 +19,8 @@ type SDCard struct {
 
 	image    []byte
 	Dir      string
+	imageSrc string
+	format   string
 	manifest map[string]bool
 	dirty    bool
 	syncAt   uint64
@@ -55,6 +57,7 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir, format string) (*SDCar
 	var img []byte
 	var manifest map[string]bool
 	var err error
+	fs := ""
 	if dir != "" {
 		if err = PrepareSDDir(dir); err != nil {
 			return nil, err
@@ -62,8 +65,10 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir, format string) (*SDCar
 		switch format {
 		case "", "fat16":
 			img, manifest, err = BuildFAT16FromDir(dir, 16<<20)
+			fs = "fat16"
 		case "fat32":
 			img, manifest, err = BuildFAT32FromDir(dir, 64<<20)
+			fs = "fat32"
 		default:
 			return nil, fmt.Errorf("sd: unsupported format %q (want fat16 or fat32)", format)
 		}
@@ -76,7 +81,16 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir, format string) (*SDCar
 	if err != nil {
 		return nil, err
 	}
-	card := &SDCard{Chip: chip, CS: cs, image: img, Dir: dir, manifest: manifest}
+	if fs == "" {
+		if _, err := parseFAT16(img); err == nil {
+			fs = "fat16"
+		} else if _, err := parseFAT32(img); err == nil {
+			fs = "fat32"
+		} else {
+			fs = "raw"
+		}
+	}
+	card := &SDCard{Chip: chip, CS: cs, image: img, Dir: dir, imageSrc: imagePath, format: fs, manifest: manifest}
 	if cs >= 0 {
 		// The SPI handlers skip a device while its chip select is high, so
 		// Transfer never observes the deassertion. Reset the frame state on
@@ -96,8 +110,14 @@ func (s *SDCard) Source() string {
 	if s.Dir != "" {
 		return s.Dir
 	}
+	if s.imageSrc != "" {
+		return s.imageSrc
+	}
 	return "built-in FAT16"
 }
+
+// Format reports the card filesystem ("fat16", "fat32" or "raw").
+func (s *SDCard) Format() string { return s.format }
 
 // markDirty schedules a host-directory sync after the card has been quiet for
 // a moment, so a multi-block file write is mirrored once rather than per
