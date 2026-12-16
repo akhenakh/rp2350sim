@@ -27,6 +27,7 @@ const (
 	picobinCPUArm        = 0x0
 	picobinChipMask      = 0x7000
 	picobinChipRP2350    = 0x1
+	picobinImageExeTBYB  = 0x8000
 
 	picobinPermMask      = 0xfc000000
 	picobinPermShift     = 26
@@ -61,6 +62,7 @@ type PicoImageDef struct {
 	Minor       uint16
 	Rollback    uint16
 	HasRollback bool
+	TBYB        bool
 }
 
 // PicoPartition is one entry of a real RP2350 PARTITION_TABLE item.
@@ -151,11 +153,12 @@ func (t *PicoPartitionTable) FindB(a int) int {
 }
 
 type picobinBlock struct {
-	offset       int
-	nextRel      int32
-	imageType    *picobinImageType
-	version      *picobinVersion
-	partitionTab *PicoPartitionTable
+	offset        int
+	nextRel       int32
+	imageType     *picobinImageType
+	imageTypeItem int // word offset of the IMAGE_TYPE item header from the block start
+	version       *picobinVersion
+	partitionTab  *PicoPartitionTable
 }
 
 type picobinImageType struct {
@@ -244,6 +247,7 @@ func (b *picobinBlock) parseItems(items []byte) error {
 		case picobinItemImageType:
 			flags := uint16(header >> 16)
 			b.imageType = &picobinImageType{flags: flags}
+			b.imageTypeItem = p
 		case picobinItemVersion:
 			if size < 2 {
 				return errors.New("picobin: short VERSION item")
@@ -411,10 +415,18 @@ func ParsePicoPartitionTable(flash []byte) (*PicoPartitionTable, bool) {
 // an IMAGE_DEF and returns the selected executable image metadata (the last
 // Arm/RP2350 IMAGE_DEF in the loop, matching the bootrom's loop order rule).
 func ParsePicoImageDef(data []byte) PicoImageDef {
+	def, _ := parsePicoImageDefAt(data)
+	return def
+}
+
+// parsePicoImageDefAt also returns the byte offset of the selected IMAGE_TYPE
+// item header within data, so explicit_buy can clear the TBYB bit in place.
+func parsePicoImageDefAt(data []byte) (PicoImageDef, int) {
 	var out PicoImageDef
+	typeOff := -1
 	blocks, ok := parsePicobinLoop(data, picobinSearchWindow)
 	if !ok {
-		return out
+		return out, typeOff
 	}
 	for _, b := range blocks {
 		if b.imageType == nil {
@@ -428,6 +440,7 @@ func ParsePicoImageDef(data []byte) PicoImageDef {
 			CPU:        (flags & picobinCPUMask) >> 8,
 			Chip:       (flags & picobinChipMask) >> 12,
 			Executable: flags&picobinImageTypeMask == picobinImageExe && (flags&picobinCPUMask)>>8 == picobinCPUArm && (flags&picobinChipMask)>>12 == picobinChipRP2350,
+			TBYB:       flags&picobinImageExeTBYB != 0,
 		}
 		if b.version != nil {
 			def.HasRollback = b.version.hasRollback
@@ -437,6 +450,7 @@ func ParsePicoImageDef(data []byte) PicoImageDef {
 			def.Version = uint32(b.version.major)<<16 | uint32(b.version.minor)
 		}
 		out = def
+		typeOff = b.offset + b.imageTypeItem*4
 	}
-	return out
+	return out, typeOff
 }

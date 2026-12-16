@@ -11,7 +11,7 @@ import (
 
 // snapshotVersion is stored in the file so a binary refuses a layout it does
 // not understand instead of silently decoding partial state.
-const snapshotVersion = 4
+const snapshotVersion = 5
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {
@@ -55,6 +55,7 @@ type ChipSnapshot struct {
 	Boots         uint64
 	ResetReason   string
 	BootType      uint8
+	BootTBYB      bool
 	BootEntry     uint32
 	BootSP        uint32
 	Booted        bool
@@ -170,6 +171,7 @@ func (c *Chip) Snapshot() ChipSnapshot {
 		Boots:         c.boots,
 		ResetReason:   c.resetReason,
 		BootType:      c.bootType,
+		BootTBYB:      c.bootTBYB,
 		BootEntry:     c.bootEntry,
 		BootSP:        c.bootSP,
 		Booted:        c.booted,
@@ -303,6 +305,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.boots = s.Boots
 	c.resetReason = s.ResetReason
 	c.bootType = s.BootType
+	c.bootTBYB = s.BootTBYB
 	c.bootEntry = s.BootEntry
 	c.bootSP = s.BootSP
 	c.booted = s.Booted

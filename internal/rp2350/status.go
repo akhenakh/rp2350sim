@@ -36,3 +36,10 @@ func (c *Chip) PowerState() PowerInfo {
 	}
 	return info
 }
+
+// BootTBYBPending reports whether the current boot selected an unbought TBYB
+// image (BOOT_TBYB_AND_UPDATE_FLAG_BUY_PENDING in BOOT_INFO).
+func (c *Chip) BootTBYBPending() bool { return c.bootTBYB }
+
+// BootType reports the SYS_INFO_BOOT_INFO boot type for the current boot.
+func (c *Chip) BootType() uint8 { return c.bootType }

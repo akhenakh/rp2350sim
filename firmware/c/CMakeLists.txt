@@ -87,6 +87,60 @@ add_executable(ota ota/main.c ${OTA2_IMAGE_C})
 target_link_libraries(ota pico_stdlib hardware_flash)
 add_dependencies(ota ota2)
 
+# A/B OTA with Try-Before-You-Buy: slot A updater embeds a slot B image marked
+# PICO_CRT0_IMAGE_TYPE_TBYB=1. Two payloads exercise explicit_buy and rollback.
+add_executable(ota_b_good ota_ab/app.c)
+target_compile_definitions(ota_b_good PRIVATE
+    PICO_CRT0_IMAGE_TYPE_TBYB=1 PICO_CRT0_VERSION_MAJOR=2 PICO_CRT0_VERSION_MINOR=0
+    APP_SELFTEST_FAIL=0)
+target_link_libraries(ota_b_good pico_stdlib hardware_flash hardware_watchdog)
+pico_enable_stdio_uart(ota_b_good 1)
+pico_enable_stdio_usb(ota_b_good 0)
+pico_add_extra_outputs(ota_b_good)
+
+add_executable(ota_b_bad ota_ab/app.c)
+target_compile_definitions(ota_b_bad PRIVATE
+    PICO_CRT0_IMAGE_TYPE_TBYB=1 PICO_CRT0_VERSION_MAJOR=2 PICO_CRT0_VERSION_MINOR=0
+    APP_SELFTEST_FAIL=1)
+target_link_libraries(ota_b_bad pico_stdlib hardware_flash hardware_watchdog)
+pico_enable_stdio_uart(ota_b_bad 1)
+pico_enable_stdio_usb(ota_b_bad 0)
+pico_add_extra_outputs(ota_b_bad)
+
+foreach(payload good bad)
+    set(OTA_B_BIN_${payload} ${CMAKE_CURRENT_BINARY_DIR}/ota_b_${payload}.bin)
+    set(OTA_B_IMAGE_C_${payload} ${CMAKE_CURRENT_BINARY_DIR}/ota_b_${payload}_image.c)
+    add_custom_command(
+        OUTPUT ${OTA_B_IMAGE_C_${payload}}
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/bin2c.py
+            ${OTA_B_BIN_${payload}} ${OTA_B_IMAGE_C_${payload}} ota_payload_bin
+        DEPENDS ota_b_${payload} ${OTA_B_BIN_${payload}}
+        COMMENT "Embedding ota_b_${payload}.bin in the A/B updater"
+        VERBATIM)
+    set_source_files_properties(${OTA_B_IMAGE_C_${payload}} PROPERTIES GENERATED TRUE)
+
+    add_executable(ota_ab_${payload} ota_ab/updater.c ${OTA_B_IMAGE_C_${payload}})
+    target_compile_definitions(ota_ab_${payload} PRIVATE
+        PICO_CRT0_VERSION_MAJOR=1 PICO_CRT0_VERSION_MINOR=0)
+    target_link_libraries(ota_ab_${payload} pico_stdlib hardware_flash)
+    pico_enable_stdio_uart(ota_ab_${payload} 1)
+    pico_enable_stdio_usb(ota_ab_${payload} 0)
+    pico_add_extra_outputs(ota_ab_${payload})
+    add_dependencies(ota_ab_${payload} ota_b_${payload})
+
+    set(OTA_AB_BIN_${payload} ${CMAKE_CURRENT_BINARY_DIR}/ota_ab_${payload}.bin)
+    set(OTA_AB_FLASH_${payload} ${CMAKE_CURRENT_BINARY_DIR}/ota_ab_${payload}_flash.bin)
+    add_custom_command(
+        OUTPUT ${OTA_AB_FLASH_${payload}}
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/ota_ab/mkflash.py
+            ${OTA_AB_BIN_${payload}} ${OTA_AB_FLASH_${payload}}
+        DEPENDS ota_ab_${payload} ${OTA_AB_BIN_${payload}}
+            ${CMAKE_CURRENT_SOURCE_DIR}/ota_ab/mkflash.py
+        COMMENT "Building A/B OTA flash image (${payload})"
+        VERBATIM)
+    add_custom_target(ota_ab_${payload}_flash ALL DEPENDS ${OTA_AB_FLASH_${payload}})
+endforeach()
+
 foreach(app hello blinky floatdemo dcp multicore otp psram debug hang ota ota2 rtosctx inputs itmdemo sdfat)
     pico_enable_stdio_uart(${app} 1)
     pico_enable_stdio_usb(${app} 0)

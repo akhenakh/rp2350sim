@@ -436,7 +436,8 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   bootrom is a synthetic service subset, not executable ROM code. Real RP2350
   picobin `PARTITION_TABLE`/`IMAGE_DEF` blocks are parsed for A/B selection and
   the partition query services (validated by pico-examples `partition_info`);
-  signed picobin, secure boot and rollback are not implemented.
+  TBYB A/B buy and failing-update rollback are modelled; signed picobin,
+  secure boot and OTP anti-rollback are not implemented.
 - **CYW43439 & BLE:** `-cyw43439` / `pico2w-cyw` / `plusw` model the gSPI
   radio, virtual AP (DHCP/DNS/NTP/ARP/NAT), and shared-bus BLE HCI for
   TinyGo's `soypat/cyw43439` driver. The Pico SDK C driver's PIO/DMA gSPI

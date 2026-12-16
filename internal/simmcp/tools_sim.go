@@ -123,6 +123,8 @@ type status struct {
 	XIPLatency     uint32           `json:"xip_latency_cycles,omitempty"`
 	FlashBytes     uint32           `json:"flash_bytes"`
 	BootEntry      uint32           `json:"boot_entry,omitempty"`
+	BootType       uint8            `json:"boot_type"`
+	TBYBPending    bool             `json:"tbyb_pending"`
 	ResetReason    string           `json:"reset_reason,omitempty"`
 	Power          rp2350.PowerInfo `json:"power"`
 	BootselHeld    bool             `json:"bootsel_held"`
@@ -149,6 +151,7 @@ func (c *Controller) status() status {
 		PSRAMBytes: s.PSRAMBytes, PSRAMLatency: s.PSRAMLatency,
 		XIPLatency: s.XIPLatency,
 		FlashBytes: s.FlashBytes, BootEntry: s.BootEntry,
+		BootType: c.Mach.BootType(), TBYBPending: c.Mach.BootTBYBPending(),
 		ResetReason: s.ResetReason, Power: c.Mach.PowerInfo(),
 		BootselHeld: s.BootselHeld, GDBAddr: c.Mach.GDBListenAddr(),
 		Err: s.Err,

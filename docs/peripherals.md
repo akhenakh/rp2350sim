@@ -510,14 +510,23 @@ reset and at exit; `-flash-out PATH` only writes the final image. A flat image
 is the default; a raw image may carry a real RP2350 picobin
 `PARTITION_TABLE`/`IMAGE_DEF` block loop or the emulator's `PT25` A/B table
 (see [cli.md](cli.md)). The synthetic bootrom serves the real table through
-`rom_get_partition_table_info`, `get_b_partition` and `pick_ab_partition`;
-signed boot and rollback policy are not implemented.
+`rom_get_partition_table_info`, `get_b_partition`, `pick_ab_partition` and
+`explicit_buy`; signed boot and OTP anti-rollback policy are not implemented.
 
 ```sh
 rp2350sim -fw firmware/c/build/ota.elf -flash build/ota.bin -seconds 2 \
   -expect "ota v2 running" -stop-on-expect
 rp2350sim -flash build/ota.bin -seconds 0.2 -quiet
 ```
+
+**A/B Try-Before-You-Buy.** `firmware/c/ota_ab` demonstrates an A/B update:
+slot A embeds a TBYB slot B image, writes it at the slot B offset found via the
+partition-table bootrom APIs, and performs a `FLASH_UPDATE` reboot. The good
+payload passes its self-test, calls `rom_explicit_buy` (clearing the TBYB flag
+and erasing slot A's first sector), and survives a normal reboot on slot B. The
+failing payload does not buy and lets its shortened watchdog reset: the next
+normal boot skips the TBYB slot and returns to slot A. `task c:ota-ab` runs
+both fixtures.
 
 **UI.** Pass `--flash` to load and persist a raw backing image. When a firmware
 file is also supplied, the backing image is restored first and the firmware
@@ -530,11 +539,12 @@ and entry point; the status line changes the ELF name to `(flash)`. `task ui:ota
 
 Raw flash images can also carry a real RP2350 picobin `PARTITION_TABLE` and
 `IMAGE_DEF` block loop (or the simpler PT25 table): the bootrom-style loader
-picks the highest-version executable slot, or the active/preferred one, maps
-its storage into the `0x10000000` window, and `rom_reboot(FLASH_UPDATE)`
-prefers the slot just written for exactly one boot. Pico-examples
-`flash/partition_info` validates the ROM partition query path. See
-[cli.md](cli.md#flash-and-self-update).
+picks the highest-version executable slot (preferring non-TBYB on a normal
+boot), maps its storage into the `0x10000000` window, and
+`rom_reboot(FLASH_UPDATE)` prefers the slot just written for exactly one boot.
+`rom_explicit_buy` commits a TBYB image; without it a watchdog reset returns to
+the other slot. Pico-examples `flash/partition_info` validates the ROM partition
+query path. See [cli.md](cli.md#flash-and-self-update).
 
 **XIP cache and flash latency.** The cached `0x10000000` window is backed by the
 RP2350's 16 KiB, two-way set-associative, 8-byte-line XIP cache (1024 sets).
@@ -545,7 +555,8 @@ latency, cache-maintenance writes at `0x18000000` invalidate lines, and the
 streaming FIFO reads external memory without allocating, so large streams do
 not evict code. PSRAM on QMI CS1 keeps its separate `-psram-latency` path.
 
-Reference firmware: `firmware/c/ota`. Task: `task c:ota`.
+Reference firmware: `firmware/c/ota` (single slot) and `firmware/c/ota_ab`
+(A/B TBYB update and rollback). Tasks: `task c:ota`, `task c:ota-ab`.
 
 ## Logic analyzer
 

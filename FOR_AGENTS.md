@@ -13,7 +13,7 @@ Full human documentation: <https://github.com/akhenakh/rp2350sim/tree/main/docs>
 - **Emulated target:** Dual-core ARM Cortex-M33 (`thumbv8m.main`) at a deterministic **150 MHz virtual clock** (`150,000,000` cycles = `1.0` virtual second).
   - Virtual time != wall time. Idle `WFI`/`WFE` loops fast-forward cleanly unless a peripheral needs per-cycle ticks.
   - RP2350A (QFN-60, 30 GPIOs) is the default; `-rp2350b` or `package: qfn80` selects RP2350B (QFN-80, 48 GPIOs).
-  - Modeled chip subsystems: GPIO/SIO (FIFOs, spinlocks, doorbells, interpolators), CP0 GPIO coprocessor, PIO0/1/2, DMA, PWM, paced ADC, UART0/1, SPI0/1, I2C0/1, USB device (CDC, MIDI, HID, MSC, CDC-NCM/ECM), timers, watchdog, TRNG, SHA-256, POWMAN AON timer with dormant/Pstate low-power modes, HSTX/DVI, OTP (4096 × 24-bit with ECC), QMI/PSRAM, configurable 1–32 MiB flash, picobin/partition metadata, FPv5-SP FPU, RP2350 DCP (CP4), MPU enforcement, and `MSPLIM`/`PSPLIM` stack limits. External models include ST7789/ST7701 RGB LCDs, CST816D/GT911 touch, QMI8658 IMU, PCF85063 RTC, PCM5102A I2S audio, nRF24L01+, and FAT16/FAT32 microSD.
+  - Modeled chip subsystems: GPIO/SIO (FIFOs, spinlocks, doorbells, interpolators), CP0 GPIO coprocessor, PIO0/1/2, DMA, PWM, paced ADC, UART0/1, SPI0/1, I2C0/1, USB device (CDC, MIDI, HID, MSC, CDC-NCM/ECM), timers, watchdog, TRNG, SHA-256, POWMAN AON timer with dormant/Pstate low-power modes, HSTX/DVI, OTP (4096 × 24-bit with ECC), QMI/PSRAM, configurable 1–32 MiB flash, picobin/partition metadata with A/B TBYB OTA rollback, FPv5-SP FPU, RP2350 DCP (CP4), MPU enforcement, and `MSPLIM`/`PSPLIM` stack limits. External models include ST7789/ST7701 RGB LCDs, CST816D/GT911 touch, QMI8658 IMU, PCF85063 RTC, PCM5102A I2S audio, nRF24L01+, and FAT16/FAT32 microSD.
 
 ---
 
@@ -91,7 +91,7 @@ List/log MCP tools default to returning at most **100** of the newest (or first)
    - Console: `read_console(since_pos=...)` (use `pos` from the previous call for incremental reads)
    - Visuals: `screenshot_lcd`, `screenshot_dvi`, `screenshot_scope`, `screenshot_logic` (return PNG image content + JSON metadata; optional `save_path`)
    - Debugger: `debugger_state`, `debugger_variables`, `debugger_symbols`, `read_memory`
-   - Boot metadata: `read_partitions` (PT25/picobin table, boot slot, `IMAGE_DEF`); `sim_status` (`flash_bytes`, `reset_reason`, `boot_entry`, `power.mode`)
+   - Boot metadata: `read_partitions` (PT25/picobin table, boot slot, `IMAGE_DEF`, `tbyb_pending`); `sim_status` (`flash_bytes`, `reset_reason`, `boot_entry`, `boot_type`, `tbyb_pending`, `power.mode`)
    - Peripherals & buses: `read_gpio`, `read_peripherals` (`kind="usb"` for MSC/NCM/ECM probes, `kind="audio"` for detected I2S format/bits, `kind="ble"` for links/role/encryption, `kind="sensors"` for touch/IMU/SD format), `get_bus_state`, `read_bus_events`, `read_uart`, `read_otp`, `read_traces`
 6. **Interact & repeat:**
    - Board controls: `drive_input(id="btn1", on=true)` / `adc` `volts` / `encoder` `steps` / `bootsel`
@@ -102,12 +102,12 @@ List/log MCP tools default to returning at most **100** of the newest (or first)
 
 | Category | Tool | Key Arguments / Purpose |
 |---|---|---|
-| **Execution** | `sim_status` | Cycles, virtual_seconds, PC/SP, running/halted, hang, board, firmware, flash size, reset reason/boot entry, `power` mode, PSRAM, XIP latency, BOOTSEL, GDB addr |
+| **Execution** | `sim_status` | Cycles, virtual_seconds, PC/SP, running/halted, hang, board, firmware, flash size, reset reason, boot entry/type, `tbyb_pending`, `power` mode, PSRAM, XIP latency, BOOTSEL, GDB addr |
 | | `sim_control` | `action`: `run`, `pause`, `reset`, `reboot`, `set_turbo` (`turbo`), `set_xip_latency` (`xip_latency_cycles`), `stop_script` |
 | | `sim_run_for` | `seconds` or `cycles`, `expect`, `stop_on_expect`, `wall_timeout` (default `10s`); pauses on return |
 | | `load_firmware` | `path` (`.elf`/`.uf2`/`.bin`/`.gob`), `paused`, `flash_path`; `.uf2` accepts both RP2350 Arm-S and absolute-family blocks |
 | | `load_flash` | `path`, `paused` (boot raw flash, PT25 or picobin `PARTITION_TABLE`; selects the boot slot) |
-| | `read_partitions` | Parsed PT25/picobin table entries (`offset`, `size`, `bootable`, `b_slot`, `version`, picobin `name`/`id`/links), `boot_slot`, `boot_entry`, `reset_reason`, `image_def` |
+| | `read_partitions` | Parsed PT25/picobin table entries (`offset`, `size`, `bootable`, `b_slot`, `tbyb_pending`, `version`, picobin `name`/`id`/links), `boot_slot`, `boot_entry`, `reset_reason`, `image_def` (`tbyb`) |
 | | `snapshot_save` | `path` (`.gob` full chip state) |
 | | `snapshot_load` | `path` (restores `.gob` state) |
 | | `drive_input` | `id`, `on` (button/switch/bootsel), `volts` (adc), `steps` (signed encoder phases) |
@@ -157,7 +157,7 @@ List/log MCP tools default to returning at most **100** of the newest (or first)
 
 - **LCD-4 / Touch-LCD-4:** load `lcd4` or `touch-lcd4` (`package: qfn80`, ST7701 RGB panel, GT911 touch, QMI8658, PCF85063, MCP2515). `screenshot_lcd`, `inject_touch` and target metadata work through the same tools as ST7789/CST816D boards; `get_bus_state` reports `ST7701 RGB LCD` and the GT911 address.
 - **Low-power modes:** `sim_status` returns `power: {mode, dormant, dormant_source, pstate_sleep, switched_core_down, pstate_wake_at_cycle, alarm_wake_at_cycle}`. `mode` is `active`, `pstate-pending` (switched-core power-down requested but cores still awake), `pstate` or `dormant`. `sim_run_for` fast-forwards through sleep until the AON alarm or a driven GPIO wake; `drive_input` can fire GPIO wake sources. A parked core in `pstate`/`dormant` is real sleep, not a hang.
-- **Partitions / UF2:** `load_flash` boots a raw image with a PT25 or real picobin table and selects the boot slot; `read_partitions` reports table type, entries, versions, linked B slots, selected slot and `IMAGE_DEF`. `load_firmware` loads absolute-family UF2s (`0xe48bff57`, Zephyr) directly.
+- **Partitions / UF2:** `load_flash` boots a raw image with a PT25 or real picobin table and selects the boot slot; `read_partitions` reports table type, entries, versions, linked B slots, `tbyb_pending`, selected slot and `IMAGE_DEF`. A `FLASH_UPDATE` reboot prefers the written slot even if it is TBYB; `rom_explicit_buy` clears the TBYB flag and erases the partner's first sector, while an unbought TBYB image loses to a non-TBYB slot on the next normal boot (watchdog rollback). `load_firmware` loads absolute-family UF2s (`0xe48bff57`, Zephyr) directly. Demo fixtures: `firmware/c/ota_ab` / `task c:ota-ab` (slot A updater with good and failing TBYB slot B payloads).
 - **Flash size / XIP:** board YAML `flash_size_mb: 1|2|4|8|16|32`; `sim_status.flash_bytes` confirms the chip size (32 MiB uses QMI CS1 and conflicts with PSRAM). `sim_control(action="set_xip_latency", xip_latency_cycles=16)` changes per-miss XIP wait states at runtime (`xip_latency_cycles` in status; 0 removes waits).
 - **USB classes:** `read_peripherals(kind="usb")` returns `attached`, `host_state`, `address`, `cdc`, `midi`, `hid[]`, `msc` (`max_lun`, `luns[]` with `ready`/`block_count`/`block_size`/`read_ok`, `inquiry`) and `net` (`kind: ncm|ecm`, `phase`, DHCP `ip`/`mask`/`router`/`dns`, `target`, `http_status`, `http_body`, NCM NTB limits). The probes start automatically when firmware exposes those classes; `read_bus_events(kind="usb")` still has CDC traffic.
 - **SD FAT32:** board YAML `sd: {spi, cs, dir, format: fat32}` or `image:`; `read_peripherals(kind="sensors")` reports the SD `Format` (`fat16`/`fat32`/`raw`) and `Source`. Firmware writes sync back after ~50 ms of quiet virtual time; `peripheral_control(action="sync_sd")` forces an immediate flush without waiting.

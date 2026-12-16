@@ -788,6 +788,16 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 		fi
 		out=$("$EMU" -flash "$BUILD/ota-flash.bin" -seconds 0.2 -quiet 2>&1)
 		contains "OTA flash boots without ELF" "ota v2 running" "$out"
+		rm -f "$BUILD/ota-ab-good.bin" "$BUILD/ota-ab-bad.bin"
+		cp "$C_BUILD/ota_ab_good_flash.bin" "$BUILD/ota-ab-good.bin"
+		out=$("$EMU" -flash "$BUILD/ota-ab-good.bin" -seconds 2 -quiet 2>/dev/null)
+		contains "A/B OTA TBYB boots flash update" "slot B v2: boot partition 1, boot-type flash-update, tbyb-pending 1" "$out"
+		contains "A/B OTA explicit buy commits" "slot B v2: explicit_buy returned 0, tbyb-pending now 0" "$out"
+		contains "A/B OTA normal boot stays B" "slot B v2: boot partition 1, boot-type normal, tbyb-pending 0" "$out"
+		cp "$C_BUILD/ota_ab_bad_flash.bin" "$BUILD/ota-ab-bad.bin"
+		out=$("$EMU" -flash "$BUILD/ota-ab-bad.bin" -seconds 2 -quiet 2>/dev/null)
+		contains "A/B OTA failing self-test" "slot B v2: self-test FAILED, not buying" "$out"
+		contains "A/B OTA watchdog rollback" "slot A v1: slot B still holds unbought TBYB image" "$out"
 		if (cd cmd/simui && go run . --board pico2 --flash "../../$BUILD/ota-ui-flash.bin" --run 0.5 \
 			--width 1920 --height 1080 --png "../../$BUILD/ota-ui-smoke.png" \
 			"../../$C_BUILD/ota.elf" >/dev/null 2>&1) &&

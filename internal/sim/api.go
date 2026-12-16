@@ -74,6 +74,23 @@ func (e *Machine) PowerInfo() rp2350.PowerInfo {
 	return e.chip.PowerState()
 }
 
+// BootType reports the current boot type (0 normal, 4 flash update, ...).
+func (e *Machine) BootType() uint8 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return 0
+	}
+	return e.chip.BootType()
+}
+
+// BootTBYBPending reports whether the current boot is an unbought TBYB image.
+func (e *Machine) BootTBYBPending() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.chip != nil && e.chip.BootTBYBPending()
+}
+
 // LoadFlashImage installs a raw flash image without booting it. It is used by
 // the MCP board tooling before a firmware image is loaded.
 func (e *Machine) LoadFlashImage(data []byte) {

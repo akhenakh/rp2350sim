@@ -22,6 +22,8 @@ const (
 	wdCtrlTrigger = 1 << 31
 	wdTimeMask    = 0x00ffffff
 
+	wdTBYBTimeout = 0x00ffffff // 16.7 s fixed TBYB window, in microseconds
+
 	wdReasonTimer = 1 << 0
 	wdReasonForce = 1 << 1
 
@@ -129,4 +131,25 @@ func (w *watchdogBlock) tick(now uint64) {
 	w.remainingValid = false
 	w.reason |= wdReasonTimer
 	w.chip.requestReset("watchdog", 0)
+}
+
+// arm starts a countdown from delayUs microseconds. It is used for the
+// bootrom's TBYB watchdog before firmware can reload it through WATCHDOG_LOAD.
+func (w *watchdogBlock) arm(delayUs uint32) {
+	if delayUs > wdTimeMask {
+		delayUs = wdTimeMask
+	}
+	w.running = true
+	w.load = delayUs
+	w.deadline = w.chip.NowMicros() + uint64(delayUs)
+	w.remainingValid = false
+	w.block.regs[0] = wdCtrlEnable | delayUs
+	w.block.regs[wdRegLoad/4] = delayUs
+}
+
+// disarm stops the countdown, used when explicit_buy completes.
+func (w *watchdogBlock) disarm() {
+	w.running = false
+	w.remainingValid = false
+	w.block.regs[0] &^= wdCtrlEnable
 }

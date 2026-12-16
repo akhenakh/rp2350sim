@@ -1586,6 +1586,8 @@ tasks:
     sources:
       - CMakeLists.txt
       - '*/main.c'
+      - 'ota_ab/*.c'
+      - 'ota_ab/*.py'
       - '*/rgb.pio'
       - bin2c.py
     generates:
@@ -1600,6 +1602,8 @@ tasks:
       - 'build/hang.elf'
       - 'build/ota.elf'
       - 'build/ota2.elf'
+      - 'build/ota_ab_good_flash.bin'
+      - 'build/ota_ab_bad_flash.bin'
       - 'build/usbhello.elf'
       - 'build/usbecho.elf'
       - 'build/aontimer.elf'
@@ -1756,6 +1760,15 @@ tasks:
       - rm -f {{.BUILD}}/ota-flash.bin
       - '{{.EMU}} -fw firmware/c/build/ota.elf -flash {{.BUILD}}/ota-flash.bin -seconds 2 -expect "ota v2 running" -stop-on-expect'
       - '{{.EMU}} -flash {{.BUILD}}/ota-flash.bin -seconds 0.2 -quiet'
+
+  c:ota-ab:
+    desc: Run the A/B TBYB OTA demo (good update buys slot B; failing payload rolls back to A)
+    deps: [build, c:build]
+    cmds:
+      - cp firmware/c/build/ota_ab_good_flash.bin {{.BUILD}}/ota-ab-good.bin
+      - '{{.EMU}} -flash {{.BUILD}}/ota-ab-good.bin -seconds 2 -quiet -expect "slot B v2: bought image is now the persistent boot slot" -stop-on-expect'
+      - cp firmware/c/build/ota_ab_bad_flash.bin {{.BUILD}}/ota-ab-bad.bin
+      - '{{.EMU}} -flash {{.BUILD}}/ota-ab-bad.bin -seconds 2 -quiet -expect "rollback complete" -stop-on-expect'
 
   release:check:
     desc: Validate the GoReleaser configuration

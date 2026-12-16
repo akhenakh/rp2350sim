@@ -328,6 +328,7 @@ type Chip struct {
 	boots               uint64
 	resetReason         string
 	bootType            uint8 // SYS_INFO_BOOT_INFO boot_type
+	bootTBYB            bool  // current boot selected a TBYB image whose buy is pending
 	rebootParams        [2]uint32
 	pendingBootType     uint8
 	pendingRebootParams [2]uint32
@@ -1805,6 +1806,7 @@ func (c *Chip) Reset() {
 	c.lastMicros = 0
 	c.nextMicros = cyclesPerMicrosecond
 	c.Halted = false
+	c.bootTBYB = false
 	c.Dormant = false
 	c.dormantSource = ""
 	c.roscStable = true
@@ -1950,6 +1952,14 @@ func (c *Chip) Boot() {
 	c.boots++
 	c.bootSP = c.CPU0.MSP
 	c.bootEntry = c.CPU0.R[15]
+	c.bootTBYB = false
+	if table, idx := c.Partition(); idx >= 0 && table.Entries[idx].TBYB {
+		// A TBYB image is entered under a 16.7 s watchdog (24-bit
+		// microsecond counter); explicit_buy clears the flag and stops it,
+		// otherwise the next normal boot skips the TBYB slot.
+		c.bootTBYB = true
+		c.wd.arm(wdTBYBTimeout)
+	}
 }
 
 // selectPartition parses a partition table at the flash base and maps the

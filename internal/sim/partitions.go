@@ -14,6 +14,7 @@ type PartitionEntryInfo struct {
 	Size     uint32 `json:"size"`
 	Bootable bool   `json:"bootable"`
 	BSlot    bool   `json:"b_slot,omitempty"`
+	TBYB     bool   `json:"tbyb_pending,omitempty"`
 	Version  uint32 `json:"version,omitempty"`
 	Name     string `json:"name,omitempty"`
 	ID       string `json:"id,omitempty"`
@@ -25,6 +26,7 @@ type PartitionEntryInfo struct {
 type ImageDefInfo struct {
 	Found      bool   `json:"found"`
 	Executable bool   `json:"executable"`
+	TBYB       bool   `json:"tbyb"`
 	ImageType  uint16 `json:"image_type,omitempty"`
 	Security   uint16 `json:"security,omitempty"`
 	CPU        uint16 `json:"cpu,omitempty"`
@@ -88,6 +90,7 @@ func (e *Machine) PartitionInfo() PartitionInfo {
 				Size:     p.Size,
 				Bootable: p.Bootable(),
 				BSlot:    p.Flags&(1<<1) != 0,
+				TBYB:     p.TBYB,
 				Version:  p.Version,
 			}
 			if pico != nil && i < len(pico.Partitions) {
@@ -118,15 +121,12 @@ func (e *Machine) PartitionInfo() PartitionInfo {
 		off = 0
 	}
 	if off >= 0 && off < len(e.chip.Flash) {
-		window := e.chip.Flash[off:]
-		if len(window) > 4096 {
-			window = window[:4096]
-		}
-		def := rp2350.ParsePicoImageDef(window)
+		def := rp2350.ParsePicoImageDef(e.chip.Flash[off:])
 		if def.Found {
 			info.ImageDef = &ImageDefInfo{
 				Found:      def.Found,
 				Executable: def.Executable,
+				TBYB:       def.TBYB,
 				ImageType:  def.ImageType,
 				Security:   def.Security,
 				CPU:        def.CPU,

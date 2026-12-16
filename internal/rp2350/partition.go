@@ -35,6 +35,7 @@ type Partition struct {
 	Size    uint32
 	Flags   uint32
 	Version uint32
+	TBYB    bool
 }
 
 // Bootable reports whether the slot contains executable firmware.
@@ -134,14 +135,12 @@ func parsePicoBootPartitionTable(flash []byte) (*PartitionTable, bool) {
 		if p.LinkType() == picobinPartLinkTypeA {
 			e.Flags |= partitionB
 		}
-		window := flash[off:]
-		if len(window) > picobinSearchWindow {
-			window = window[:picobinSearchWindow]
-		}
+		window := flash[off : off+size]
 		def := ParsePicoImageDef(window)
 		if def.Executable {
 			e.Flags |= partitionExe
 			e.Version = def.Version
+			e.TBYB = def.TBYB
 		}
 		// A real B slot linked to its A is an A/B pair; the existing
 		// selection still orders by image version.
@@ -177,7 +176,10 @@ func BootVector(flash []byte) ([]byte, error) {
 }
 
 // BootPartition picks the slot the bootrom would run: an explicit active or
-// preferred slot, otherwise the highest-version executable entry.
+// preferred slot, otherwise the best executable entry. During a normal boot a
+// non-TBYB image always beats a TBYB image; versions break ties within the
+// same TBYB state. A FLASH_UPDATE preference still wins for its one-shot boot
+// so the newly written TBYB image can be tried.
 func (t *PartitionTable) BootPartition(preferred int) int {
 	if preferred >= 0 && preferred < len(t.Entries) && t.Entries[preferred].Bootable() {
 		return preferred
@@ -190,7 +192,18 @@ func (t *PartitionTable) BootPartition(preferred int) int {
 		if !e.Bootable() {
 			continue
 		}
-		if best < 0 || e.Version > t.Entries[best].Version {
+		if best < 0 {
+			best = i
+			continue
+		}
+		b := t.Entries[best]
+		if b.TBYB != e.TBYB {
+			if b.TBYB {
+				best = i
+			}
+			continue
+		}
+		if e.Version > b.Version {
 			best = i
 		}
 	}

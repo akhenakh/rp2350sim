@@ -82,12 +82,12 @@ when older data exists. Higher limits can return a lot of data.
 
 | tool | purpose |
 |---|---|
-| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash size, reset reason/boot entry, low-power `power` state, PSRAM, XIP latency, BOOTSEL, GDB |
+| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash size, reset reason, boot entry/type, `tbyb_pending`, low-power `power` state, PSRAM, XIP latency, BOOTSEL, GDB |
 | `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `set_xip_latency` (`xip_latency_cycles`), `stop_script` |
 | `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail; leaves the machine paused and reports `stalled` on halt/breakpoint/hang |
 | `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing; UF2 accepts RP2350 Arm-S and absolute-family blocks |
 | `load_flash` | boot a raw flash image, including PT25 or picobin `PARTITION_TABLE` boot-slot selection |
-| `read_partitions` | parsed PT25/picobin table entries, boot slot/offset, boot entry, reset reason and picobin `IMAGE_DEF` |
+| `read_partitions` | parsed PT25/picobin table entries (including `tbyb_pending`), boot slot/offset, boot entry, reset reason and picobin `IMAGE_DEF` |
 | `snapshot_save` / `snapshot_load` | full machine snapshots |
 | `drive_input` | button/switch/ADC/encoder/BOOTSEL by board input id |
 | `inject_touch` | tap, hold, swipe, named target, gesture |
@@ -149,7 +149,9 @@ saves pcapng/WAV artifacts and flushes a host-backed SD directory with
 `sync_sd`.
 
 `sim_status.power` reports `active`, `pstate-pending`, `pstate` or `dormant`
-mode with the dormant source and AON/Pstate wake deadlines. `load_board` /
+mode with the dormant source and AON/Pstate wake deadlines.
+`sim_status.tbyb_pending` and `read_partitions` expose an unbought TBYB slot
+from the A/B OTA path (`firmware/c/ota_ab`). `load_board` /
 `create_board` accept the post-v0.8 board fields (`flash_size_mb`,
 `sd.format: fat32`, `lcd.kind: st7701rgb`, `touch.kind: gt911`, nRF24, I2S
 audio); `lcd4`, `touch-lcd4` and `pico2-pcm5102a` are built in.

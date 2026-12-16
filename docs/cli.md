@@ -17,8 +17,12 @@ SRAM-resident layouts are rejected by `-fw`). Raw flash images (`-flash`) may
 carry either a real RP2350 picobin `PARTITION_TABLE`/`IMAGE_DEF` block loop or
 the emulator's documented `PT25` table; the bootrom-style loader picks an A/B
 slot, maps its storage offset into the `0x10000000` XIP window, and answers
-`rom_get_partition_table_info`, `get_b_partition` and `pick_ab_partition` from
-the real table. Signed boot and rollback policy are not implemented.
+`rom_get_partition_table_info`, `get_b_partition`, `pick_ab_partition` and
+`explicit_buy` from the real table. A `PICOBIN_IMAGE_TYPE_EXE_TBYB` slot is
+entered under the 16.7 s watchdog; `explicit_buy` clears the TBYB flag and
+erases the partner's first sector, while an unbought watchdog reset makes the
+next normal boot pick the non-TBYB slot. Secure/signed boot and OTP
+anti-rollback policy are not implemented.
 
 ## Output contract
 
@@ -368,16 +372,24 @@ cmp /tmp/prefix.bin build/pico-c/ota2.bin
 
 The runner logs each reset (`reason`, `boot`, `entry`) and `flash saved`. The
 summary JSON includes `flash_path`, `boots`, `flash_writes`, `reset_reason` and
-`boot_entry`. `task c:ota` runs the single-slot demo in `firmware/c/ota`.
+`boot_entry`. `task c:ota` runs the single-slot demo in `firmware/c/ota`;
+`task c:ota-ab` runs the A/B TBYB update and failing-update rollback fixtures
+from `firmware/c/ota_ab`.
 
-This models a **single flat slot** by default. An A/B partition table is also
-recognised at the start of a raw flash image (`-flash`): magic `0x50543235`,
-two to sixteen 16-byte slot entries with offset/size/flags/version. Boot picks
-the highest-version executable slot (or the table's `active` entry), maps its
-storage offset to the `0x10000000` XIP window, and translates flash reads
-accordingly. `rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE)` with a base
-inside another slot marks it preferred for the next boot. Secure boot, rollback
-policy and the picobin/picotool signed table are not implemented.
+This models a **single flat slot** by default. A raw flash image (`-flash`) may
+carry either a real RP2350 picobin `PARTITION_TABLE`/`IMAGE_DEF` block loop
+(tables created by `picotool partition create` work) or the simpler `PT25`
+table at the start of flash: magic `0x50543235`, two to sixteen 16-byte slot
+entries with offset/size/flags/version. Boot picks the highest-version
+executable slot (or the table's `active` entry), maps its storage offset to
+the `0x10000000` XIP window, and translates flash reads accordingly.
+`rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE)` with a base inside another
+slot marks it preferred for the next boot, even when that image is a TBYB
+image. During a normal boot a non-TBYB executable image beats a TBYB image;
+`rom_explicit_buy` clears the TBYB bit in the IMAGE_DEF and erases the A/B
+partner's first sector, while a watchdog reset without a buy leaves the bit set
+so the old slot comes back. Secure boot, signed tables and OTP anti-rollback
+are not implemented.
 
 ## PSRAM
 

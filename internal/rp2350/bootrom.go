@@ -22,35 +22,36 @@ import (
 // the real bus and chip state.
 
 const (
-	bootromMagicOffset       = 0x10
-	bootromFuncTablePtr      = 0x14 // 16-bit pointer to the (opaque) function table
-	bootromLookupPtr         = 0x16 // 16-bit pointer to rom_table_lookup, Thumb bit set
-	bootromSyntheticBase     = 0x7000
-	bootromSyntheticStride   = 4
-	bootromDataBase          = 0x7800
-	bootromFuncTableData     = 0x7c00
-	bootromParkLoop          = 0x7ff0     // b . ; core 1 returns here and parks
-	bootromMagic             = 0x0002754d // 'M', 'u', 0x02
-	bootromVersion           = 3
-	sysInfoChipInfo          = 0x0001
-	sysInfoCritical          = 0x0002
-	sysInfoCPUInfo           = 0x0004
-	sysInfoFlashDevInfo      = 0x0008
-	sysInfoBootRandom        = 0x0010
-	sysInfoNonce             = 0x0020
-	sysInfoBootInfo          = 0x0040
-	bootromOK                = 0
-	bootromErrNotPermitted   = ^uint32(3)  // -4
-	bootromErrInvalidArg     = ^uint32(4)  // -5
-	bootromErrInvalidAddr    = ^uint32(9)  // -10
-	bootromErrBadAlignment   = ^uint32(10) // -11
-	bootromErrInvalidState   = ^uint32(11) // -12
-	bootromErrUnsupportedMod = ^uint32(17) // -18
-	bootromErrBufferTooSmall = ^uint32(12) // -13
-	bootromErrPrecondition   = ^uint32(13) // -14
-	bootromErrNotFound       = ^uint32(16) // -17
-	bootromRebootReason      = "bootrom reboot requested"
-	rebootNoReturnOnSuccess  = 0x0100
+	bootromMagicOffset              = 0x10
+	bootromFuncTablePtr             = 0x14 // 16-bit pointer to the (opaque) function table
+	bootromLookupPtr                = 0x16 // 16-bit pointer to rom_table_lookup, Thumb bit set
+	bootromSyntheticBase            = 0x7000
+	bootromSyntheticStride          = 4
+	bootromDataBase                 = 0x7800
+	bootromFuncTableData            = 0x7c00
+	bootromParkLoop                 = 0x7ff0     // b . ; core 1 returns here and parks
+	bootromMagic                    = 0x0002754d // 'M', 'u', 0x02
+	bootromVersion                  = 3
+	sysInfoChipInfo                 = 0x0001
+	sysInfoCritical                 = 0x0002
+	sysInfoCPUInfo                  = 0x0004
+	sysInfoFlashDevInfo             = 0x0008
+	sysInfoBootRandom               = 0x0010
+	sysInfoNonce                    = 0x0020
+	sysInfoBootInfo                 = 0x0040
+	bootromOK                       = 0
+	bootromErrNotPermitted          = ^uint32(3)  // -4
+	bootromErrInvalidArg            = ^uint32(4)  // -5
+	bootromErrInsufficientResources = ^uint32(8)  // -9
+	bootromErrInvalidAddr           = ^uint32(9)  // -10
+	bootromErrBadAlignment          = ^uint32(10) // -11
+	bootromErrInvalidState          = ^uint32(11) // -12
+	bootromErrUnsupportedMod        = ^uint32(17) // -18
+	bootromErrBufferTooSmall        = ^uint32(12) // -13
+	bootromErrPrecondition          = ^uint32(13) // -14
+	bootromErrNotFound              = ^uint32(16) // -17
+	bootromRebootReason             = "bootrom reboot requested"
+	rebootNoReturnOnSuccess         = 0x0100
 )
 
 // romStub is called with the CPU at the synthetic address. It reads arguments
@@ -136,7 +137,7 @@ func installBootROM(c *Chip) *bootROM {
 	// chaining remain unsupported rather than returning garbage.
 	b.addFunc("AB", b.stubPickABPartition)
 	b.addFunc("CI", b.stubUnsupported)
-	b.addFunc("EB", b.stubUnsupported)
+	b.addFunc("EB", b.stubExplicitBuy)
 	b.addFunc("GB", b.stubGetBPartition)
 	b.addFunc("GP", b.stubPartitionTableInfo)
 	b.addFunc("GU", b.stubUnsupported)
@@ -355,6 +356,9 @@ func (b *bootROM) stubGetSysInfo(c *Chip, cpu *m33.CPU) {
 			} else {
 				bootWord |= 0xFF << 16
 			}
+			if c.bootTBYB {
+				bootWord |= 0x01 << 24 // BOOT_TBYB_AND_UPDATE_FLAG_BUY_PENDING
+			}
 			write(kind, bootWord, 0, c.rebootParams[0], c.rebootParams[1])
 			return
 		}
@@ -479,11 +483,11 @@ func (b *bootROM) stubOTPAccess(c *Chip, cpu *m33.CPU) {
 // check for changes made through the flash API.
 func partitionImageDef(flash []byte, p PicoPartition) PicoImageDef {
 	off := uint64(p.Offset())
-	if off >= uint64(len(flash)) {
+	size := uint64(p.Size())
+	if off+size > uint64(len(flash)) {
 		return PicoImageDef{}
 	}
-	end := min(off+uint64(picobinSearchWindow), uint64(len(flash)))
-	return ParsePicoImageDef(flash[off:end])
+	return ParsePicoImageDef(flash[off : off+size])
 }
 
 func partitionTableUnpartitioned(pt *PicoPartitionTable) (location, flags uint32) {
@@ -614,6 +618,7 @@ func (b *bootROM) stubPickABPartition(c *Chip, cpu *m33.CPU) {
 	}
 	best := -1
 	var bestVer uint32
+	bestTBYB := false
 	for _, i := range candidates {
 		def := partitionImageDef(c.Flash, pt.Partitions[i])
 		if !def.Executable {
@@ -623,8 +628,10 @@ func (b *bootROM) stubPickABPartition(c *Chip, cpu *m33.CPU) {
 			cpu.R[0] = uint32(i)
 			return
 		}
-		if best < 0 || def.Version > bestVer {
-			best, bestVer = i, def.Version
+		if best < 0 ||
+			(bestTBYB && !def.TBYB) ||
+			(bestTBYB == def.TBYB && def.Version > bestVer) {
+			best, bestVer, bestTBYB = i, def.Version, def.TBYB
 		}
 	}
 	if best < 0 {
@@ -632,6 +639,89 @@ func (b *bootROM) stubPickABPartition(c *Chip, cpu *m33.CPU) {
 		return
 	}
 	cpu.R[0] = uint32(best)
+}
+
+// partitionPartner returns A/B partner index for a partition table entry, or
+// -1 when the partition is not linked to another slot.
+func partitionPartner(pt *PicoPartitionTable, idx int) int {
+	if pt == nil || idx < 0 || idx >= len(pt.Partitions) {
+		return -1
+	}
+	if p := pt.Partitions[idx]; p.LinkType() == picobinPartLinkTypeA {
+		if a := int(p.LinkValue()); a >= 0 && a < len(pt.Partitions) && a != idx {
+			return a
+		}
+	}
+	for i, p := range pt.Partitions {
+		if i != idx && p.LinkType() == picobinPartLinkTypeA && int(p.LinkValue()) == idx {
+			return i
+		}
+	}
+	return -1
+}
+
+// stubExplicitBuy commits a TBYB image. It clears the IMAGE_DEF TBYB flag by
+// erasing and rewriting the image's first flash sector without the bit, erases
+// the A/B partner's first sector so it cannot win a later versioned boot, and
+// releases the TBYB watchdog.
+func (b *bootROM) stubExplicitBuy(c *Chip, cpu *m33.CPU) {
+	buf, size := cpu.R[0], cpu.R[1]
+	if buf%4 != 0 || size%4 != 0 {
+		cpu.R[0] = bootromErrBadAlignment
+		return
+	}
+	if size < 4096 {
+		cpu.R[0] = bootromErrInsufficientResources
+		return
+	}
+	table, idx := c.Partition()
+	if table == nil || idx < 0 {
+		cpu.R[0] = bootromErrPrecondition
+		return
+	}
+	pt, ok := ParsePicoPartitionTable(c.Flash)
+	if !ok || idx >= len(pt.Partitions) {
+		cpu.R[0] = bootromErrPrecondition
+		return
+	}
+	off := pt.Partitions[idx].Offset()
+	partSize := pt.Partitions[idx].Size()
+	if uint64(off)+uint64(partSize) > uint64(len(c.Flash)) || partSize < 4096 {
+		cpu.R[0] = bootromErrInvalidAddr
+		return
+	}
+	window := c.Flash[off : off+partSize]
+	def, typeOff := parsePicoImageDefAt(window)
+	if !def.Found || !def.TBYB {
+		cpu.R[0] = bootromErrPrecondition
+		return
+	}
+	if typeOff < 0 || typeOff+4 > 4096 {
+		cpu.R[0] = bootromErrInvalidState
+		return
+	}
+	sector := append([]byte(nil), window[:4096]...)
+	header := binary.LittleEndian.Uint32(sector[typeOff:])
+	header &^= uint32(picobinImageExeTBYB) << 16
+	binary.LittleEndian.PutUint32(sector[typeOff:], header)
+	if !c.eraseFlashRange(off, 4096) || !c.programFlashRange(off, sector) {
+		cpu.R[0] = bootromErrInvalidAddr
+		return
+	}
+	if mate := partitionPartner(pt, idx); mate >= 0 {
+		moff := pt.Partitions[mate].Offset()
+		if uint64(moff)+4096 <= uint64(len(c.Flash)) {
+			c.eraseFlashRange(moff, 4096)
+		}
+	}
+	c.partTable = ParsePartitionTable(c.Flash)
+	c.bootTBYB = false
+	if c.wd != nil {
+		c.wd.disarm()
+	}
+	c.Logger.Debug("bootrom explicit_buy", slog.Int("partition", idx),
+		slog.String("offset", fmtHex(off)))
+	cpu.R[0] = bootromOK
 }
 
 // The RP2350 flash ROM services take flash offsets, not bus addresses:

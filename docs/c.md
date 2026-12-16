@@ -35,6 +35,7 @@ task c:multicore  # core 1 launch through the SIO FIFO
 task c:otp        # OTP programming and ECC demo
 task c:psram      # QSPI PSRAM size and pattern check
 task c:ota        # single-slot flash OTA self-update
+task c:ota-ab     # A/B TBYB update and failing-update rollback fixtures
 task c:rtosctx    # preemptive context switch (SVC, SysTick, PendSV, BASEPRI)
 task c:inputs     # board controls (button, switch, encoder, ADC, BOOTSEL)
 task c:itm        # ITM stimulus output
@@ -109,11 +110,13 @@ works: `multicore_launch_core1` uses the same SIO FIFO handshake as TinyGo.
 - Bootrom services: `rom_func_lookup`/`rom_table_lookup`, bootrom state reset,
   boot stack, boot random, memory helpers, flash range erase/program, OTP access,
   partition-table queries (`get_partition_table_info`, `get_b_partition`,
-  `pick_ab_partition`, `load_partition_table`) over real RP2350 picobin
-  `PARTITION_TABLE`/`IMAGE_DEF` blocks, and explicit "unsupported" replies for
-  secure-boot/chaining services. See `internal/rp2350/bootrom.go` and
+  `pick_ab_partition`, `load_partition_table`, `explicit_buy`) over real
+  RP2350 picobin `PARTITION_TABLE`/`IMAGE_DEF` blocks, plus TBYB watchdog
+  entry/rollback, and explicit "unsupported" replies for secure-boot/chaining
+  services. See `internal/rp2350/bootrom.go` and
   `internal/rp2350/picobin.go` for the synthetic table and parser; the real
-  `flash/partition_info` pico-example validates the ROM query path.
+  `flash/partition_info` pico-example validates the ROM query path, and
+  `firmware/c/ota_ab` exercises A/B TBYB buy and rollback.
 - Clocks/resets/timer/GPIO coprocessor/SIO/NVIC/MPU: enough for the SDK
   runtime, `printf`, GPIO, MPU protection and multicore.
 - Single-precision floating point (VFPv5-SP): arithmetic, comparisons,
@@ -146,10 +149,11 @@ coprocessor operation with its operands and result.
   can be misread (see above).
 - Bootrom coverage is a functional subset. `rom_reboot` (including the
   FLASH_UPDATE partition preference), flash erase/program, OTP access,
-  partition-table queries from real RP2350 picobin blocks and the
-  random-number service are modelled; `reset_usb_boot` logs a warning and
-  halts the core. Signed images, secure-boot verification, rollback and image
-  chaining return an invalid-state error rather than executing ROM zeros.
+  partition-table queries from real RP2350 picobin blocks, TBYB entry,
+  `explicit_buy` and the random-number service are modelled; `reset_usb_boot`
+  logs a warning and halts the core. Signed images, secure-boot verification,
+  OTP anti-rollback and image chaining return an invalid-state error rather
+  than executing ROM zeros.
 - USB device stdio is validated end to end for TinyUSB (`hello_world/usb`,
   `firmware/c/usbhello`, `firmware/c/usbecho`) and TinyGo (`firmware/echo`).
   The host supports CDC data/notification endpoints, USB-MIDI, USB HID

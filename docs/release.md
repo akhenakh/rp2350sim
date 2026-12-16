@@ -86,7 +86,13 @@ Work that lands after `v0.8`.
   IMAGE_DEF versions, picotool-compatible `.pt` embedding, and synthetic
   bootrom `get_partition_table_info`/`get_b_partition`/`pick_ab_partition`/
   `load_partition_table`; validated by pico-examples `flash/partition_info`
-  and new rp2350 unit tests. Signed boot and rollback remain unimplemented.
+  and new rp2350 unit tests. **Try-Before-You-Buy A/B OTA:** the bootrom
+  enters a `PICOBIN_IMAGE_TYPE_EXE_TBYB` image under a 16.7 s watchdog,
+  normal boots prefer a non-TBYB slot, `rom_explicit_buy` clears the flag and
+  erases the partner's first sector, and a failed self-test rolls back to the
+  old slot on watchdog reset. `firmware/c/ota_ab` and `task c:ota-ab` exercise
+  a good update and a failing-update rollback; signed boot and OTP
+  anti-rollback remain unimplemented.
 - **UF2 loading:** `-fw`, MCP and the UI load absolute-family UF2s
   (`0xe48bff57`, Zephyr's default `.uf2` output) at their target flash
   addresses instead of rejecting them as metadata, while still skipping only
@@ -212,7 +218,8 @@ Work that lands after `v0.8`.
   for `low_power_sleep_timer`, `low_power_dormant_timer` and
   `low_power_pstate_timer` (including the persistent run counter and retained
   AON time), and unit tests cover GPIO wake and Pstate SRAM selection.
-  Snapshots bump to version 4 to carry dormant/Pstate and POWMAN state.
+  Snapshots bump to version 5 to carry dormant/Pstate, POWMAN state and the
+  TBYB boot state.
 
 ### Bluetooth LE breadth
 
@@ -266,13 +273,15 @@ Work that lands after `v0.8`.
 ### Firmware loading and boot metadata
 
 - Real RP2350 picobin block loops are parsed (`IMAGE_DEF` and
-  `PARTITION_TABLE` items): A/B slot selection uses IMAGE_DEF versions,
-  embedded `.pt` tables from `picotool partition create` work, and the
-  synthetic bootrom answers `get_partition_table_info`, `get_b_partition`,
-  `pick_ab_partition` and `load_partition_table`. `flash/partition_info` from
-  pico-examples is built and smoke-tested. Signed boot/rollback are still out
-  of scope. See `docs/cli.md`, `docs/c.md`, `docs/peripherals.md` and
-  `docs/boards.md`.
+  `PARTITION_TABLE` items): A/B slot selection uses IMAGE_DEF versions and
+  follows the closing block past the first 4 KiB, embedded `.pt` tables from
+  `picotool partition create` work, and the synthetic bootrom answers
+  `get_partition_table_info`, `get_b_partition`, `pick_ab_partition`,
+  `explicit_buy` and `load_partition_table`. `flash/partition_info` from
+  pico-examples is built and smoke-tested. TBYB A/B rollback is tested with
+  `firmware/c/ota_ab` (self-test pass/buy and self-test fail/watchdog
+  rollback); signed boot and OTP anti-rollback remain out of scope. See
+  `docs/cli.md`, `docs/c.md`, `docs/peripherals.md` and `docs/boards.md`.
 
 - Absolute-family UF2 blocks (`0xe48bff57`) are loaded at their target flash
   addresses in the strict `-fw`/MCP/UI parser and the BOOTSEL drive instead of
@@ -288,10 +297,10 @@ Work that lands after `v0.8`.
 
 ### Tooling
 
-- New tasks: `ui:touchlcd4`, `audio:test:pcm5102a`, `run:pcm5102a`,
-  `ui:pcm5102a`; smoke covers the LCD-4 boards, GT911/IMU/RTC/CAN demo, the
-  ST7701 full-height frame (`pngcheck -nonblack-row`), nRF24 exchange and
-  PCM5102A stereo WAV.
+- New tasks: `c:ota-ab`, `ui:touchlcd4`, `audio:test:pcm5102a`, `run:pcm5102a`,
+  `ui:pcm5102a`; smoke covers the A/B TBYB good/rollback OTA fixtures, the
+  LCD-4 boards, GT911/IMU/RTC/CAN demo, the ST7701 full-height frame
+  (`pngcheck -nonblack-row`), nRF24 exchange and PCM5102A stereo WAV.
 - `docs/boards-yaml.md`, `docs/boards.md`, `docs/peripherals.md` and
   `docs/cli.md` document the new boards, `flash_size_mb`, audio formats, nRF24
   steps and audio playback flags.
@@ -299,14 +308,14 @@ Work that lands after `v0.8`.
 ### MCP and agent guide
 
 - The MCP server exposes the post-v0.8 state: `sim_status` reports flash size,
-  reset reason, boot entry and low-power `power` mode; new `read_partitions`
-  returns PT25/picobin tables, the selected boot slot and `IMAGE_DEF`;
-  `read_peripherals(kind="usb")` reports MSC LUN probes and CDC-NCM/ECM
-  DHCP/ARP/TCP/HTTP progress; `read_peripherals(kind="audio")` reports
-  detected I2S framing/bits/rate; `peripheral_control(action="sync_sd")`
-  flushes a host-backed SD directory; `sim_control(action="set_xip_latency")`
-  changes XIP miss wait states. `FOR_AGENTS.md` is now committed as the
-  binary-only agent guide.
+  reset reason, boot entry/type, `tbyb_pending` and low-power `power` mode;
+  new `read_partitions` returns PT25/picobin tables (including `tbyb_pending`),
+  the selected boot slot and `IMAGE_DEF`; `read_peripherals(kind="usb")`
+  reports MSC LUN probes and CDC-NCM/ECM DHCP/ARP/TCP/HTTP progress;
+  `read_peripherals(kind="audio")` reports detected I2S framing/bits/rate;
+  `peripheral_control(action="sync_sd")` flushes a host-backed SD directory;
+  `sim_control(action="set_xip_latency")` changes XIP miss wait states.
+  `FOR_AGENTS.md` is now committed as the binary-only agent guide.
 
 ## v0.8 highlights
 
