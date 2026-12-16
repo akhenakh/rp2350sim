@@ -504,6 +504,8 @@ type SDDevice struct {
 	// Dir backs the card with a real host directory: files are packed into
 	// the image at startup and firmware writes are mirrored back.
 	Dir string `yaml:"dir"`
+	// Format selects the host-directory filesystem ("fat16" or "fat32").
+	Format string `yaml:"format"`
 }
 
 type EthDevice struct {
@@ -913,6 +915,9 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			}
 			if d.Image != "" && d.Dir != "" {
 				return nil, fmt.Errorf("boards: %s: sd image and dir are mutually exclusive", b.ID)
+			}
+			if d.Format != "" && d.Format != "fat16" && d.Format != "fat32" {
+				return nil, fmt.Errorf("boards: %s: sd format %q must be fat16 or fat32", b.ID, d.Format)
 			}
 			if d.Dir != "" {
 				d.Dir = expandPath(d.Dir)

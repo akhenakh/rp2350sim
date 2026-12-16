@@ -1621,7 +1621,7 @@ func (e *Machine) resetChip() {
 			c.Pins.SetAnalog(d.Pin, float32(d.Volts/d.Divider))
 		}
 		if d := b.SD; d != nil {
-			card, err := devices.NewSDCard(c, d.CS, d.Image, d.Dir)
+			card, err := devices.NewSDCard(c, d.CS, d.Image, d.Dir, d.Format)
 			if err != nil {
 				e.errText = err.Error()
 			} else {

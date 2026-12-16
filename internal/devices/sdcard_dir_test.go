@@ -134,7 +134,7 @@ func TestSyncFAT16ToDir(t *testing.T) {
 
 	dst := t.TempDir()
 	writeTestFile(t, dst, "keep.me", []byte("host file"))
-	card, err := NewSDCard(rp2350.New(), -1, "", dst)
+	card, err := NewSDCard(rp2350.New(), -1, "", dst, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestSyncFAT16RejectsEscapingSymlinkParent(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		card, err := NewSDCard(rp2350.New(), -1, "", dst)
+		card, err := NewSDCard(rp2350.New(), -1, "", dst, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -232,7 +232,7 @@ func TestSyncFAT16RejectsEscapingSymlinkParent(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		card, err := NewSDCard(rp2350.New(), -1, "", dst)
+		card, err := NewSDCard(rp2350.New(), -1, "", dst, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestBuildFAT16FromDirHostBudget(t *testing.T) {
 // TestSDCardDirTick checks a dirty directory-backed card syncs on its timer.
 func TestSDCardDirTick(t *testing.T) {
 	dst := t.TempDir()
-	card, err := NewSDCard(rp2350.New(), -1, "", dst)
+	card, err := NewSDCard(rp2350.New(), -1, "", dst, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestSDCardWriteBackToDir(t *testing.T) {
 	}
 	writeTestFile(t, host, "data.bin", original)
 
-	card, err := NewSDCard(rp2350.New(), -1, "", host)
+	card, err := NewSDCard(rp2350.New(), -1, "", host, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestSDCardWriteBackToDir(t *testing.T) {
 func TestSDCardDirBoot(t *testing.T) {
 	host := t.TempDir()
 	writeTestFile(t, host, "hello.txt", []byte("hi"))
-	card, err := NewSDCard(rp2350.New(), -1, "", host)
+	card, err := NewSDCard(rp2350.New(), -1, "", host, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestSyncExternalFATWriter(t *testing.T) {
 	}
 
 	dst := t.TempDir()
-	card, err := NewSDCard(rp2350.New(), -1, "", dst)
+	card, err := NewSDCard(rp2350.New(), -1, "", dst, "")
 	if err != nil {
 		t.Fatal(err)
 	}

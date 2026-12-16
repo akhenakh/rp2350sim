@@ -23,6 +23,14 @@ target_link_libraries(usbecho pico_stdlib)
 add_executable(aontimer aontimer/main.c)
 target_link_libraries(aontimer pico_stdlib pico_aon_timer)
 
+set(FATFS_SRC "$ENV{PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source")
+add_executable(sdfat sdfat/main.c
+    ${FATFS_SRC}/ff.c
+    ${FATFS_SRC}/ffsystem.c
+    ${FATFS_SRC}/ffunicode.c)
+target_include_directories(sdfat PRIVATE ${FATFS_SRC})
+target_link_libraries(sdfat pico_stdlib hardware_spi)
+
 add_executable(itmdemo itmdemo/main.c)
 target_link_libraries(itmdemo pico_stdlib)
 
@@ -79,7 +87,7 @@ add_executable(ota ota/main.c ${OTA2_IMAGE_C})
 target_link_libraries(ota pico_stdlib hardware_flash)
 add_dependencies(ota ota2)
 
-foreach(app hello blinky floatdemo dcp multicore otp psram debug hang ota ota2 rtosctx inputs itmdemo)
+foreach(app hello blinky floatdemo dcp multicore otp psram debug hang ota ota2 rtosctx inputs itmdemo sdfat)
     pico_enable_stdio_uart(${app} 1)
     pico_enable_stdio_usb(${app} 0)
     pico_add_extra_outputs(${app})

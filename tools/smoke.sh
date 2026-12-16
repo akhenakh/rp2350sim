@@ -677,6 +677,20 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 		if in_group c; then
 		out=$("$EMU" -fw "$C_BUILD/hello.elf" -seconds 1 -quiet 2>&1)
 		contains "Pico SDK C hello" "hello c done" "$out"
+		rm -rf "$BUILD/sdfat16" "$BUILD/sdfat32"
+		mkdir -p "$BUILD/sdfat16" "$BUILD/sdfat32"
+		printf 'hello from host\n' >"$BUILD/sdfat16/hello.txt"
+		printf 'hello from host\n' >"$BUILD/sdfat32/hello.txt"
+		out=$("$EMU" -fw "$C_BUILD/sdfat.elf" -sd -sd-dir "$BUILD/sdfat16" -seconds 1 -quiet 2>&1)
+		contains "Pico SDK FatFs FAT16 mount" "sdfat: mount=0" "$out"
+		contains "Pico SDK FatFs FAT16 read" "text=hello from host" "$out"
+		contains "Pico SDK FatFs FAT16 write" "text=written by fatfs" "$out"
+		contains "Pico SDK FatFs FAT16 ok" "sdfat: ok" "$out"
+		out=$("$EMU" -fw "$C_BUILD/sdfat.elf" -sd -sd-dir "$BUILD/sdfat32" -sd-format fat32 -seconds 1 -quiet 2>&1)
+		contains "Pico SDK FatFs FAT32 mount" "sdfat: mount=0" "$out"
+		contains "Pico SDK FatFs FAT32 read" "text=hello from host" "$out"
+		contains "Pico SDK FatFs FAT32 write" "text=written by fatfs" "$out"
+		contains "Pico SDK FatFs FAT32 ok" "sdfat: ok" "$out"
 		out=$("$EMU" -fw "$C_BUILD/usbhello.elf" -seconds 1 -quiet 2>&1)
 		contains "Pico SDK USB stdio" "hello usb done" "$out"
 		out=$("$EMU" -fw "$C_BUILD/usbecho.elf" -seconds 1 -quiet \

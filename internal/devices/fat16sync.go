@@ -29,7 +29,25 @@ func (s *SDCard) Sync() error {
 	}
 	l, err := parseFAT16(s.image)
 	if err != nil {
-		return err
+		l32, err32 := parseFAT32(s.image)
+		if err32 != nil {
+			return err
+		}
+		root, err := os.OpenRoot(s.Dir)
+		if err != nil {
+			return fmt.Errorf("sd sync: %w", err)
+		}
+		defer func() { _ = root.Close() }()
+		manifest := map[string]bool{}
+		if err := s.syncLevel32(root, "", l32.rootCluster, l32, manifest); err != nil {
+			return err
+		}
+		if err := s.removeStale(root, manifest); err != nil {
+			return err
+		}
+		s.manifest = manifest
+		s.dirty = false
+		return nil
 	}
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
@@ -46,6 +64,42 @@ func (s *SDCard) Sync() error {
 	}
 	s.manifest = manifest
 	s.dirty = false
+	return nil
+}
+
+func (s *SDCard) syncLevel32(root *os.Root, rel string, cluster int, l *fat32Layout, manifest map[string]bool) error {
+	if err := ensureHostDir(root, rel); err != nil {
+		return err
+	}
+	entries, err := readDirEntries32(s.image, l, cluster)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.attr&fatAttrVolume != 0 {
+			continue
+		}
+		name := safeHostName(e.name)
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		childRel := filepath.Join(rel, name)
+		if e.attr&fatAttrDirectory != 0 {
+			manifest[childRel] = true
+			if err := s.syncLevel32(root, childRel, e.cluster, l, manifest); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := readClusterChain32(s.image, l, e.cluster, e.size)
+		if err != nil {
+			return fmt.Errorf("sd sync: %s: %w", childRel, err)
+		}
+		if err := s.writeHostFile(root, childRel, data); err != nil {
+			return err
+		}
+		manifest[childRel] = true
+	}
 	return nil
 }
 

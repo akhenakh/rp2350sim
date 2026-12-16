@@ -154,6 +154,14 @@ Work that lands after `v0.8`.
 - Tooling: CI toolchain jobs pinned to Ubuntu 24.04 after `ubuntu-latest`
   moved; the UART-over-TCP smoke clears its stale log before each run.
 
+### Filesystems and SD
+
+- Host-directory SD backing now builds and syncs FAT32 as well as FAT16
+  (`-sd-format fat32`, board `sd.format`); raw FAT32 images sync back to the
+  host directory with the FAT32 parser. `firmware/c/sdfat` uses the Pico SDK
+  TinyUSB FatFs implementation over stock `hardware_spi` to mount, read, write,
+  reread and unlink files on both FAT16 and FAT32 images in smoke.
+
 ### Firmware loading and boot metadata
 
 - Real RP2350 picobin block loops are parsed (`IMAGE_DEF` and

@@ -279,16 +279,17 @@ battery:
 
 ## `sd`
 
-A microSD card on a hardware SPI bus. Use either a host directory or a raw FAT16
-image, not both. A directory is packed at startup and firmware writes are
-mirrored back.
+A microSD card on a hardware SPI bus. Use either a host directory or a raw
+FAT16/FAT32 image, not both. A directory is packed at startup (FAT16 by default,
+FAT32 with `format: fat32`) and firmware writes are mirrored back.
 
 | field | type | default | meaning |
 |---|---|---|---|
 | `spi` | 0 \| 1 | required | SPI controller |
 | `cs` | GPIO | required | chip select |
 | `dir` | path | none | host directory backing the card |
-| `image` | path | none | raw FAT16 image |
+| `image` | path | none | raw FAT16/FAT32 image |
+| `format` | `fat16` \| `fat32` | `fat16` | host-directory filesystem |
 
 ```yaml
 sd:

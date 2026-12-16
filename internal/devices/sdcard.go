@@ -45,8 +45,10 @@ type SDCard struct {
 
 // NewSDCard creates an SPI card on cs. It is backed by a host directory when
 // dir is non-empty (files are packed at startup and written back after card
-// writes), by imagePath when non-empty, or by a generated FAT16 image.
-func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir string) (*SDCard, error) {
+// writes), by imagePath when non-empty, or by a generated FAT16 image. format
+// selects the host-directory filesystem ("fat16" or "fat32"; empty means
+// fat16) and is ignored for raw images.
+func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir, format string) (*SDCard, error) {
 	if imagePath != "" && dir != "" {
 		return nil, fmt.Errorf("sd: image and directory backings are mutually exclusive")
 	}
@@ -57,8 +59,18 @@ func NewSDCard(chip *rp2350.Chip, cs int, imagePath, dir string) (*SDCard, error
 		if err = PrepareSDDir(dir); err != nil {
 			return nil, err
 		}
-		img, manifest, err = BuildFAT16FromDir(dir, 16<<20)
+		switch format {
+		case "", "fat16":
+			img, manifest, err = BuildFAT16FromDir(dir, 16<<20)
+		case "fat32":
+			img, manifest, err = BuildFAT32FromDir(dir, 64<<20)
+		default:
+			return nil, fmt.Errorf("sd: unsupported format %q (want fat16 or fat32)", format)
+		}
 	} else {
+		if format != "" && format != "fat16" && format != "fat32" {
+			return nil, fmt.Errorf("sd: unsupported format %q (want fat16 or fat32)", format)
+		}
 		img, err = loadOrBuildImage(imagePath)
 	}
 	if err != nil {

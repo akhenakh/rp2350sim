@@ -282,11 +282,15 @@ rp2350sim -fw build/sdcard.elf -seconds 4 \
   -sd -sd-dir build/sdcard-host
 ```
 
-A directory is packed into FAT16 at startup and firmware writes are mirrored
-back after they settle (~50 ms of virtual time). Files the firmware deletes
-are removed from the host directory; host files that were never on the card
-are not deleted, and symlinks are skipped. `-sd-dir` and `-sd-image` are
-mutually exclusive; without either, a built-in FAT16 card is used.
+A directory is packed into FAT16 at startup (FAT32 with `-sd-format fat32` or
+`format: fat32` in the board) and firmware writes are mirrored back after they
+settle (~50 ms of virtual time). Files the firmware deletes are removed from
+the host directory; host files that were never on the card are not deleted, and
+symlinks are skipped. `-sd-dir` and `-sd-image` are mutually exclusive; without
+either, a built-in FAT16 card is used. Raw FAT16/FAT32 images are served as
+blocks and sync back to the host directory when one is configured. The Pico SDK
+FatFs fixture (`firmware/c/sdfat`) validates mount/read/write/unlink on both
+formats.
 
 **UI.** Boards use `sd: {spi, cs, dir}` (or `image`). The **Sensors** tab shows
 the card size and source directory. Distributed boards use `sdcards/geek` and

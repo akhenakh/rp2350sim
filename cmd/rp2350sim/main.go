@@ -110,8 +110,8 @@ func resolveAddress(spec string, info *debug.Info) (uint32, error) {
 	return 0, fmt.Errorf("%q is neither a hex address nor a known symbol", spec)
 }
 
-func newRunnerCard(c *rp2350.Chip, cs int, image, dir string) (*devices.SDCard, error) {
-	return devices.NewSDCard(c, cs, image, dir)
+func newRunnerCard(c *rp2350.Chip, cs int, image, dir, format string) (*devices.SDCard, error) {
+	return devices.NewSDCard(c, cs, image, dir, format)
 }
 
 // parseIPv4List parses a comma-separated list of dotted-quad addresses.
@@ -258,6 +258,7 @@ func main() {
 		sdFlag       = flag.Bool("sd", false, "attach a microSD card on SPI0 CS GP23 (RP2350-GEEK wiring)")
 		sdImage      = flag.String("sd-image", "", "backing image for -sd or -touch-lcd2 (default: built-in FAT16)")
 		sdDir        = flag.String("sd-dir", "", "back the card with a host directory (read/write files from the host)")
+		sdFormat     = flag.String("sd-format", "", "host-directory filesystem: fat16 (default) or fat32")
 		otpIn        = flag.String("otp", "", "load OTP rows from this JSON file before boot")
 		otpOut       = flag.String("otp-dump", "", "write programmed OTP rows to this JSON file at exit")
 		flashIn      = flag.String("flash", "", "load a raw flash image and write it back (enables self-update)")
@@ -1158,14 +1159,17 @@ func main() {
 		}
 		applyBoardBattery(c, boardDef.Battery)
 		if d := boardDef.SD; d != nil {
-			image, dir := d.Image, d.Dir
+			image, dir, format := d.Image, d.Dir, d.Format
 			if *sdDir != "" {
 				image, dir = "", *sdDir
 			}
 			if *sdImage != "" {
 				image, dir = *sdImage, ""
 			}
-			card, err = newRunnerCard(c, d.CS, image, dir)
+			if *sdFormat != "" {
+				format = *sdFormat
+			}
+			card, err = newRunnerCard(c, d.CS, image, dir, format)
 			if err != nil {
 				log.Error("sd card", slog.Any("err", err))
 				exit(1)
@@ -1201,13 +1205,13 @@ func main() {
 			const batteryVolts = float32(3.9 / 3) // battery divider
 			c.Pins.SetAnalog(28, batteryVolts)
 			c.AddResetHook(func() { c.Pins.SetAnalog(28, batteryVolts) })
-			card, err = newRunnerCard(c, 25, *sdImage, *sdDir)
+			card, err = newRunnerCard(c, 25, *sdImage, *sdDir, *sdFormat)
 			if err != nil {
 				log.Error("sd card", slog.Any("err", err))
 				exit(1)
 			}
 		} else if *sdFlag {
-			card, err = newRunnerCard(c, 23, *sdImage, *sdDir)
+			card, err = newRunnerCard(c, 23, *sdImage, *sdDir, *sdFormat)
 			if err != nil {
 				log.Error("sd card", slog.Any("err", err))
 				exit(1)

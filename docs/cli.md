@@ -257,7 +257,8 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-lcd-png PATH` | write the LCD framebuffer to a PNG at exit (implies `-lcd` in flag mode; uses the board LCD in board mode) |
 | `-sd` | microSD on SPI0 (CS GP23), GEEK wiring |
 | `-sd-dir PATH` | back the card with a host directory (read/write files from the host) |
-| `-sd-image PATH` | raw FAT16 image for `-sd`/`-touch-lcd2` (default: built-in FAT16) |
+| `-sd-image PATH` | raw FAT16/FAT32 image for `-sd`/`-touch-lcd2` (default: built-in FAT16) |
+| `-sd-format FORMAT` | host-directory filesystem: `fat16` (default) or `fat32` |
 | `-bootsel` | hold BOOTSEL/QSPI CS low (visible in `SIO_GPIO_HI_IN`) |
 | `-eth` | W5500 on SPI0 (CS GP17) |
 | `-w6300` | W6300 on SPI0 (CS GP17) |
@@ -470,7 +471,8 @@ page locking. The OTP tab in the UI shows the pages, locks and rows.
 RP2350-Touch-LCD-2 hardware (240×320 LCD, CST816D touch, QMI8658 IMU, battery
 ADC and microSD). `-sd` attaches the GEEK microSD card alone.
 
-A directory-backed card (`-sd-dir PATH`) is packed into FAT16 at startup and
+A directory-backed card (`-sd-dir PATH`) is packed into FAT16 by default or
+FAT32 with `-sd-format fat32` at startup and
 written back after the firmware's writes settle; see [boards.md](boards.md).
 The UI has more boards (see [ui.md](ui.md)); the runner flags cover the common
 bring-up cases.
