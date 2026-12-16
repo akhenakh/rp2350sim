@@ -971,6 +971,18 @@ if [ -n "${PICO_SDK_PATH:-}" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1 &
 			fi
 			out=$("$EMU" -fw "$EX/usb_dev_lowlevel/dev_lowlevel.elf" -seconds 5 -quiet 2>&1)
 			contains "pico-examples USB low-level device" "Device Enumerated" "$out"
+
+			# TinyUSB device class examples: MSC BOT probe, dual LUNs,
+			# dynamic configuration and NCM network (DHCP/ARP/TCP/HTTP).
+			out=$("$EMU" -fw "$EX/tinyusb_cdc_msc/tinyusb_dev_cdc_msc.elf" -seconds 0.02 -quiet 2>&1)
+			contains "TinyUSB CDC+MSC single LUN" '"msg":"usb msc","lun0":true,"blocks0":16,"block_size0":512,"read0":true,"lun1":false' "$out"
+			out=$("$EMU" -fw "$EX/tinyusb_msc_dual_lun/tinyusb_dev_msc_dual_lun.elf" -seconds 0.02 -quiet 2>&1)
+			contains "TinyUSB MSC dual LUN" '"lun1":true,"blocks1":16,"block_size1":512,"read1":true' "$out"
+			out=$("$EMU" -fw "$EX/tinyusb_dynamic_configuration/tinyusb_dev_dynamic_configuration.elf" -seconds 0.32 -quiet -usb-midi -midi-monitor 2>&1)
+			contains "TinyUSB dynamic configuration MIDI" "ch1 note on 74 vel 127" "$out"
+			out=$("$EMU" -fw "$EX/tinyusb_net_lwip_webserver/tinyusb_dev_net_lwip_webserver.elf" -seconds 0.02 -quiet 2>&1)
+			contains "TinyUSB NCM DHCP/ARP/TCP" '"msg":"usb net","kind":"ncm","ok":true' "$out"
+			contains "TinyUSB NCM HTTP server" "HTTP/1.0 200 OK" "$out"
 			fi
 		else
 			bad "pico-examples build" "$(tail -20 "$SMOKE_LOG")"

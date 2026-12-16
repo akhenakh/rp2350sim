@@ -33,12 +33,20 @@ type usbBlock struct {
 	sieStatus  uint32
 	irqActive  bool
 
+	// Full-speed host frame timing: a SOF every 1 ms latches INTR.DEV_SOF,
+	// which TinyUSB's RP2040 port uses to latch e15_last_sof and to release
+	// bulk-IN transfers deferred in the last 200 us of a frame.
+	sofNum  uint32
+	nextSof uint64
+	sofOn   bool
+
 	// The controller's double-buffer selector is private. Completion pending
 	// bits model BUFF_STATUS reasserting after a W1C when the other buffer has
 	// also completed.
 	bufSelect      [16][2]bool // endpoint, direction (IN=0, OUT=1)
 	buffPending    [16][2]uint8
 	bufCompletions [16][2]uint8
+	bufDone        [16][2]uint8 // completed-buffer mask for INTERRUPT_PER_DOUBLE_BUFFER
 
 	attached bool
 	addr     uint32
@@ -93,6 +101,30 @@ type usbBlock struct {
 	// String descriptor indices from the device descriptor. Zero means the
 	// device has no such string, so the host must not request it.
 	iManufacturer, iProduct, iSerial uint8
+
+	// USB mass-storage host state discovered from the configuration
+	// descriptor. MSC is independent of CDC/MIDI/HID and probes both LUNs.
+	hasMSC    bool
+	mscIn     int
+	mscOut    int
+	mscIface  int
+	mscMaxLun int
+	msc       usbMSC
+
+	// USB networking (CDC-NCM / CDC-ECM) discovered from the configuration
+	// descriptor. The host drives a minimal DHCP/ARP/TCP/HTTP client so the
+	// link is exercised end to end.
+	netKind            usbNetKind
+	netControlIface    int
+	netDataIface       int
+	netNotify          int
+	netIn              int
+	netOut             int
+	netParams          []byte
+	netNtbInMax        uint32
+	netNtbOutMax       uint32
+	netNtbOutDatagrams uint16
+	net                usbNetHost
 
 	// OnCDC receives bytes the firmware sends on the CDC data endpoint.
 	OnCDC func(b []byte)
@@ -170,6 +202,7 @@ const (
 	usbADDRENDP    = 0x000
 	usbMAINCTRL    = 0x040
 	usbSIECTRL     = 0x04C
+	usbSOFRd       = 0x048
 	usbSIESTATUS   = 0x050
 	usbBUFFSTATUS  = 0x058
 	usbBUFFCPU     = 0x05C
@@ -196,6 +229,7 @@ const (
 	usbINTBuffStatus = 1 << 4
 	usbINTBusReset   = 1 << 12
 	usbINTSetupReq   = 1 << 16
+	usbINTDevSOF     = 1 << 17
 )
 
 // SIE_STATUS bits; each is write-1-to-clear and clears its INT latch.
@@ -386,7 +420,9 @@ func (u *usbBlock) reset() {
 	u.bufSelect = [16][2]bool{}
 	u.buffPending = [16][2]uint8{}
 	u.bufCompletions = [16][2]uint8{}
+	u.bufDone = [16][2]uint8{}
 	u.irqActive = false
+	u.sofNum, u.nextSof, u.sofOn = 0, 0, false
 	if u.chip != nil {
 		u.chip.ClearPendingIRQ(usbIRQ)
 	}
@@ -398,6 +434,7 @@ func (u *usbBlock) reset() {
 	u.regs.regs[usbLINETUNING/4] = usbLineTuneRst
 	u.attached = false
 	u.addr = 0
+	u.sofNum, u.nextSof, u.sofOn = 0, 0, false
 	u.state = usbHostDetached
 	u.step = 0
 	u.wait = 0
@@ -409,6 +446,15 @@ func (u *usbBlock) reset() {
 	u.hids = u.hids[:0]
 	u.hasCDC = true
 	u.cdcControlIface = 0
+	u.hasMSC = false
+	u.mscIn, u.mscOut = 0, 0
+	u.mscIface, u.mscMaxLun = 0, 0
+	u.resetMSC()
+	u.netKind, u.netControlIface, u.netDataIface = usbNetNone, 0, 0
+	u.netNotify, u.netIn, u.netOut = 0, 0, 0
+	u.netParams = nil
+	u.netNtbInMax, u.netNtbOutMax, u.netNtbOutDatagrams = 0, 0, 0
+	u.net = usbNetHost{}
 	u.ep0MaxPacket = 64
 	u.iManufacturer, u.iProduct, u.iSerial = 0, 0, 0
 	u.requests = append(u.requests[:0], hostEnumerationBase...)
@@ -435,6 +481,11 @@ func (u *usbBlock) read(c *Chip, off uint32) (uint32, bool) {
 	switch off {
 	case usbADDRENDP:
 		return u.addr, true
+	case usbSOFRd:
+		// Reading SOF_RD returns the frame number and clears DEV_SOF.
+		u.intr &^= usbINTDevSOF
+		u.syncIRQ(c)
+		return u.sofNum & 0x7FF, true
 	case usbSIESTATUS:
 		return u.sieStatus, true
 	case usbBUFFSTATUS:
@@ -558,6 +609,15 @@ func (u *usbBlock) detach() {
 	u.hids = u.hids[:0]
 	u.hasCDC = true
 	u.cdcControlIface = 0
+	u.hasMSC = false
+	u.mscIn, u.mscOut = 0, 0
+	u.mscIface, u.mscMaxLun = 0, 0
+	u.resetMSC()
+	u.netKind, u.netControlIface, u.netDataIface = usbNetNone, 0, 0
+	u.netNotify, u.netIn, u.netOut = 0, 0, 0
+	u.netParams = nil
+	u.netNtbInMax, u.netNtbOutMax, u.netNtbOutDatagrams = 0, 0, 0
+	u.net = usbNetHost{}
 	u.ep0MaxPacket = 64
 	u.iManufacturer, u.iProduct, u.iSerial = 0, 0, 0
 	u.requests = append(u.requests[:0], hostEnumerationBase...)
@@ -577,6 +637,7 @@ func (u *usbBlock) writeDPRAM(c *Chip, off, v uint32) {
 	}
 	ep := int((off - usbBufCtrlOff(0)) / 8)
 	in := off&4 == 0
+
 	if u.word(off)&usbBufSel != 0 && u.epDouble(ep, in) {
 		u.bufSelect[ep][usbDirection(in)] = false
 	}
@@ -634,9 +695,16 @@ func (u *usbBlock) completeBuffer(ep int, in bool, buf int) {
 				u.buffCPU &^= bit
 			}
 		}
-	} else if u.epDouble(ep, in) && u.epIntEveryTwoBuffers(ep, in) && u.bufCompletions[ep][dir]&1 == 0 {
-		u.buffStatus |= bit
-		u.buffCPU &^= bit
+	} else if u.epDouble(ep, in) && u.epIntEveryTwoBuffers(ep, in) {
+		// INTERRUPT_PER_DOUBLE_BUFFER reports a double-buffered window only
+		// after both hardware buffers have completed. Previous single
+		// buffers on the same endpoint must not skew a global parity.
+		u.bufDone[ep][dir] |= 1 << uint(buf)
+		if u.bufDone[ep][dir]&3 == 3 {
+			u.bufDone[ep][dir] = 0
+			u.buffStatus |= bit
+			u.buffCPU &^= bit
+		}
 	}
 	u.syncBuffIRQ(u.chip)
 }
@@ -681,6 +749,9 @@ func (u *usbBlock) setSIEStatus(bits uint32) {
 	}
 	if bits&usbSIEReset != 0 {
 		u.intr |= usbINTBusReset
+		u.sofNum = 0
+		u.nextSof = u.chip.Cycles + cyclesPerMicrosecond*1000
+		u.sofOn = true
 	}
 	u.syncIRQ(u.chip)
 }
@@ -735,6 +806,23 @@ func (u *usbBlock) buildTail() {
 		}
 	}
 	u.requests = append(u.requests, setupRequest{0x00, 9, 1, 0, 0}) // SET_CONFIGURATION 1
+	if u.hasMSC {
+		// Mass Storage BOT class request: the reply is the highest LUN index.
+		u.requests = append(u.requests,
+			setupRequest{0xA1, 0xFE, 0, uint16(u.mscIface), 1})
+	}
+	switch u.netKind {
+	case usbNetNCM:
+		u.requests = append(u.requests,
+			setupRequest{0xA1, 0x80, 0, uint16(u.netControlIface), 28}, // GET_NTB_PARAMETERS
+			setupRequest{0x01, 0x0B, 1, uint16(u.netDataIface), 0},     // SET_INTERFACE data alt 1
+		)
+	case usbNetECM:
+		u.requests = append(u.requests,
+			setupRequest{0x01, 0x0B, 1, uint16(u.netDataIface), 0},         // SET_INTERFACE data alt 1
+			setupRequest{0x21, 0x43, 0x000C, uint16(u.netControlIface), 0}, // SET_ETHERNET_PACKET_FILTER
+		)
+	}
 	if u.hasCDC {
 		iface := uint16(u.cdcControlIface)
 		u.requests = append(u.requests,
@@ -760,6 +848,14 @@ func (u *usbBlock) buildTail() {
 
 // tick advances the host state machine. It is called once per chip cycle.
 func (u *usbBlock) tick(c *Chip) {
+	if u.attached && u.enabled() && u.sofOn {
+		frame := uint64(cyclesPerMicrosecond) * 1000
+		for c.Cycles >= u.nextSof {
+			u.sofNum = (u.sofNum + 1) & 0x7FF
+			u.intr |= usbINTDevSOF
+			u.nextSof += frame
+		}
+	}
 	u.syncIRQ(c)
 	if !u.attached || !u.enabled() {
 		return
@@ -1010,6 +1106,15 @@ func (u *usbBlock) finishStep() {
 		if req.reqType == 0x81 && req.request == 6 && req.value == 0x2200 {
 			u.setHIDReport(int(req.index), u.collected)
 		}
+		if req.reqType == 0xA1 && req.request == 0xFE && len(u.collected) >= 1 {
+			// GET_MAX_LUN replies with the highest LUN index; our MSC probe
+			// covers LUN 0 and, when present, LUN 1.
+			u.mscMaxLun = min(int(u.collected[0]), 1)
+		}
+		if req.reqType == 0xA1 && req.request == 0x80 && u.netKind == usbNetNCM {
+			u.netParams = append(u.netParams[:0], u.collected...)
+			u.logNetParams()
+		}
 	}
 	u.step++
 	if u.step < len(u.requests) {
@@ -1018,6 +1123,12 @@ func (u *usbBlock) finishStep() {
 	}
 	u.state = usbHostRunning
 	u.chip.Logger.Debug("usb enumeration complete")
+	if u.hasMSC && u.mscIn > 0 && u.mscOut > 0 {
+		u.startMSC(u.chip)
+	}
+	if u.netKind != usbNetNone && u.netIn > 0 && u.netOut > 0 {
+		u.startNet(u.chip)
+	}
 }
 
 // parseConfig discovers the CDC, MIDI and HID endpoints from the configuration
@@ -1031,9 +1142,18 @@ func (u *usbBlock) parseConfig(desc []byte) {
 	}
 	u.hids = u.hids[:0]
 	u.hasCDC = false
+	u.hasMSC = false
+	u.mscIn, u.mscOut = 0, 0
+	u.mscIface, u.mscMaxLun = 0, 0
+	u.netKind, u.netControlIface, u.netDataIface = usbNetNone, 0, 0
+	u.netNotify, u.netIn, u.netOut = 0, 0, 0
+	u.netParams = u.netParams[:0]
+	u.netNtbInMax, u.netNtbOutMax, u.netNtbOutDatagrams = 0, 0, 0
 	total := int(desc[2]) | int(desc[3])<<8
 	total = min(total, len(desc))
 	var class, subclass, protocol byte
+	curAlt := 0
+	curIface := 0
 	curHID := -1
 	foundMIDI := false
 	found := false
@@ -1047,22 +1167,41 @@ func (u *usbBlock) parseConfig(desc []byte) {
 		case 4: // INTERFACE
 			if blen >= 9 {
 				class, subclass, protocol = desc[off+5], desc[off+6], desc[off+7]
+				curAlt = int(desc[off+3])
+				curIface = int(desc[off+2])
 				curHID = -1
-				if class == 0x03 && desc[off+3] == 0 { // HID, alt 0
+				if class == 0x03 && curAlt == 0 { // HID, alt 0
 					u.hids = append(u.hids, usbHIDInterface{
-						number:   int(desc[off+2]),
+						number:   curIface,
 						subclass: subclass,
 						protocol: protocol,
 					})
 					curHID = len(u.hids) - 1
 					found = true
 				}
-				if class == 0x02 || class == 0x0A {
+				if class == 0x02 && subclass == 0x02 && curAlt == 0 { // CDC ACM
 					u.hasCDC = true
+					u.cdcControlIface = curIface
 					found = true
 				}
-				if class == 0x02 && desc[off+3] == 0 {
-					u.cdcControlIface = int(desc[off+2])
+				if class == 0x02 && curAlt == 0 && (subclass == 0x0D || subclass == 0x06) {
+					// CDC-NCM (0x0D) or CDC-ECM (0x06): control interface.
+					if subclass == 0x0D {
+						u.netKind = usbNetNCM
+					} else {
+						u.netKind = usbNetECM
+					}
+					u.netControlIface = curIface
+					found = true
+				}
+				if class == 0x0A && u.netKind != usbNetNone && curAlt == 1 {
+					u.netDataIface = curIface
+					found = true
+				}
+				if class == 0x08 { // Mass Storage
+					u.hasMSC = true
+					u.mscIface = curIface
+					found = true
 				}
 			}
 		case 0x21: // HID class descriptor (report length)
@@ -1083,7 +1222,15 @@ func (u *usbBlock) parseConfig(desc []byte) {
 						u.hids[curHID].outEP = ep
 					}
 					found = true
-				// CDC data interface: bulk IN/OUT.
+				// CDC data interface: bulk IN/OUT. Network data uses its own
+				// pair; only the active alternate setting carries endpoints.
+				case class == 0x0A && u.netKind != usbNetNone && curAlt == 1:
+					if in {
+						u.netIn = ep
+					} else {
+						u.netOut = ep
+					}
+					found = true
 				case class == 0x0A:
 					if in {
 						u.cdcIn = ep
@@ -1092,8 +1239,11 @@ func (u *usbBlock) parseConfig(desc []byte) {
 					}
 					found = true
 				// CDC communication interface: the interrupt notification EP.
-				case class == 0x02 && in && xfer == 3:
+				case class == 0x02 && subclass == 0x02 && in && xfer == 3:
 					u.cdcNotify = ep
+					found = true
+				case class == 0x02 && (subclass == 0x0D || subclass == 0x06) && in && xfer == 3:
+					u.netNotify = ep
 					found = true
 				// MIDI streaming interface: bulk IN/OUT.
 				case class == 0x01 && subclass == 0x03:
@@ -1103,6 +1253,14 @@ func (u *usbBlock) parseConfig(desc []byte) {
 						u.midiOut = ep
 					}
 					foundMIDI = true
+					found = true
+				// Mass Storage interface: bulk IN/OUT.
+				case class == 0x08 && xfer == 2:
+					if in {
+						u.mscIn = ep
+					} else {
+						u.mscOut = ep
+					}
 					found = true
 				}
 			}
@@ -1115,6 +1273,13 @@ func (u *usbBlock) parseConfig(desc []byte) {
 	if !foundMIDI {
 		u.midiIn, u.midiOut = 0, 0
 	}
+	if !u.hasMSC {
+		u.mscIn, u.mscOut = 0, 0
+	}
+	if u.netKind == usbNetNone {
+		u.netControlIface, u.netDataIface = 0, 0
+		u.netNotify, u.netIn, u.netOut = 0, 0, 0
+	}
 	if found {
 		u.chip.Logger.Debug("usb endpoints",
 			slog.Int("cdc_notify", u.cdcNotify),
@@ -1122,7 +1287,16 @@ func (u *usbBlock) parseConfig(desc []byte) {
 			slog.Int("cdc_out", u.cdcOut),
 			slog.Int("midi_in", u.midiIn),
 			slog.Int("midi_out", u.midiOut),
-			slog.Int("hid", len(u.hids)))
+			slog.Bool("msc", u.hasMSC),
+			slog.Int("msc_in", u.mscIn),
+			slog.Int("msc_out", u.mscOut),
+			slog.Int("hid", len(u.hids)),
+			slog.String("net", u.netKind.String()),
+			slog.Int("net_control", u.netControlIface),
+			slog.Int("net_data", u.netDataIface),
+			slog.Int("net_notify", u.netNotify),
+			slog.Int("net_in", u.netIn),
+			slog.Int("net_out", u.netOut))
 	}
 }
 
@@ -1184,6 +1358,16 @@ func (u *usbBlock) pollEndpoints(c *Chip) {
 			continue
 		}
 		data := u.takeIN(ep)
+		if u.netKind != usbNetNone && ep == u.netIn {
+			if u.net.active {
+				u.netHandleIN(c, data)
+			}
+			continue
+		}
+		if u.msc.active && !u.msc.done && ep == u.msc.inEP {
+			u.mscHandleIN(c, data)
+			continue
+		}
 		if len(data) == 0 {
 			continue
 		}
@@ -1217,11 +1401,17 @@ func (u *usbBlock) pollEndpoints(c *Chip) {
 			if u.midi && c.OnUSBMIDI != nil {
 				c.OnUSBMIDI(data)
 			}
-		case u.cdcNotify:
-			// Serial-state notification: no host consumer.
+		case u.cdcNotify, u.netNotify:
+			// Serial/network-state notification: no host consumer.
 		default:
 			u.chip.Logger.Debug("usb in packet on unexpected endpoint", slog.Int("ep", ep), slog.Int("bytes", len(data)))
 		}
+	}
+	if u.msc.active && !u.msc.done {
+		u.mscStep(c)
+	}
+	if u.netKind != usbNetNone {
+		u.netStep(c)
 	}
 }
 

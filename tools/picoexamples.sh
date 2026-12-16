@@ -102,6 +102,17 @@ add_subdirectory(${EX}/timer/periodic_sampler timer_periodic_sampler)
 add_subdirectory(${EX}/binary_info/hello_anything binary_info_hello)
 add_subdirectory(${EX}/usb/device/dev_lowlevel usb_dev_lowlevel)
 add_subdirectory(${EX}/low_power/low_power_sleep low_power_sleep)
+
+# Selected TinyUSB device examples from the Pico SDK's bundled TinyUSB tree.
+set(TINYUSB_OPT_OS OPT_OS_PICO)
+set(FAMILY rp2040)
+set(BOARD pico_sdk)
+set(TINYUSB_FAMILY_PROJECT_NAME_PREFIX "tinyusb_dev_")
+set(TINYUSB_LWIP_PATH ${PICO_LWIP_PATH})
+set(TOP ${PICO_TINYUSB_PATH})
+foreach(usbex cdc_msc msc_dual_lun dynamic_configuration net_lwip_webserver)
+    add_subdirectory(${PICO_TINYUSB_PATH}/examples/device/${usbex} tinyusb_${usbex})
+endforeach()
 EOF
 
 # The smoke suite consumes ELFs only. Skip picotool so the SDK never fetches

@@ -73,7 +73,7 @@ goes to stdout; emulator diagnostics stay on stderr.
 - **Stock firmware** — unmodified `tinygo build -target=pico2` programs and Pico
   SDK C binaries, including RTOS firmware such as Zephyr.
 - **Peripherals** — GPIO, PIO0/1/2, DMA, PWM, paced ADC, UART, SPI, I2C, USB
-  device (CDC, MIDI, HID), ST7789 LCDs, CST816D touch, QMI8658 IMU, microSD with
+  device (CDC, MIDI, HID, Mass Storage, NCM/ECM networking), ST7789 LCDs, CST816D touch, QMI8658 IMU, microSD with
   a host-backed FAT16 directory, an nRF24L01+ radio, OTP fuses, QSPI PSRAM,
   TRNG/SHA-256, AON timer, watchdog, HSTX DVI, bootrom flash services and A/B
   partitions.

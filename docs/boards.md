@@ -500,8 +500,10 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
   `SSAT`/`USAT` are implemented; `SEL` halts because `APSR.GE` is not tracked.
 - **USB host:** the emulated host enumerates the device from its configuration
   descriptor, follows the DPRAM buffer addresses in `EP_CONTROL`, and pumps
-  CDC (TinyGo and TinyUSB), USB-MIDI and USB HID (keyboard, mouse, media,
-  gamepad); arbitrary USB classes and isochronous endpoints are not supported.
+  CDC (TinyGo and TinyUSB), USB-MIDI, USB HID (keyboard, mouse, media,
+  gamepad), Mass Storage BOT (single/dual LUN SCSI probe) and CDC-NCM/ECM
+  Ethernet (NTB framing plus a DHCP/ARP/TCP/HTTP probe); RNDIS, arbitrary USB
+  classes and isochronous endpoints are not supported.
 - **DMA:** round-robin one-transfer-per-cycle scheduling, live/reload counts,
   pause/abort, chaining, AL1/AL2/AL3 aliases, ring/reverse/BSWAP addressing and
   completion interrupts. DREQ pacing covers PIO TX/RX, SPI, UART, I2C, PWM

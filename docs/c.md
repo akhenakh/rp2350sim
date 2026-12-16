@@ -144,9 +144,13 @@ coprocessor operation with its operands and result.
   chaining return an invalid-state error rather than executing ROM zeros.
 - USB device stdio is validated end to end for TinyUSB (`hello_world/usb`,
   `firmware/c/usbhello`, `firmware/c/usbecho`) and TinyGo (`firmware/echo`).
-  The host supports CDC data/notification endpoints, USB-MIDI and USB HID
-  (`dev_hid_composite`); other USB classes and isochronous endpoints are not
-  modelled.
+  The host supports CDC data/notification endpoints, USB-MIDI, USB HID
+  (`dev_hid_composite`), Mass Storage BOT (`tinyusb_cdc_msc` and
+  `tinyusb_msc_dual_lun`, including LUN 0/1 INQUIRY/READ CAPACITY/READ(10) and
+  `GET_MAX_LUN`) and CDC-NCM/ECM networking (`tinyusb_net_lwip_webserver`,
+  exercised end to end with DHCP, ARP, TCP and an HTTP GET). The dynamic
+  configuration example (`tinyusb_dynamic_configuration`) is covered too.
+  RNDIS, hubs and isochronous endpoints are not modelled.
 - The Pico SDK CYW43 PIO/DMA gSPI Wi-Fi transport is not modelled; Pico W
   BTstack BLE firmware is supported through the `-ble` symbol-hook controller
   (see [ble.md](ble.md)).

@@ -21,6 +21,8 @@ commands and UI steps; the register-level wiring lives in
 | USB CDC (TinyGo, TinyUSB) | `-input`, `-stdin`, `-expect` | Console | `echo`, `firmware/c/usbhello` |
 | USB-MIDI / UART MIDI | `-usb-midi`, `-midi-uart`, `-midi-udp` | `midi`, MIDI | `midi` |
 | USB HID (keyboard/mouse/gamepad) | `-usb-hid`, `-hid-out` | `hid` (auto-appears) | `hid`, `hidgamepad` |
+| USB Mass Storage (MSC BOT) | automatic probe, `usb msc` log | no tab | pico-examples TinyUSB `cdc_msc`, `msc_dual_lun` |
+| USB network (CDC-NCM/ECM) | automatic DHCP/ARP/HTTP probe, `usb net` log | no tab | pico-examples TinyUSB `net_lwip_webserver` |
 | Audio (I2S/PDM/PWM) | `-audio-*`, `-audio-out` | `audio`, Audio | `audio` |
 | HSTX / DVI | `-dvi-png` | `hstx`, DVI | pico-examples DVI |
 | RP2350B QFN-80 | `-rp2350b` | `package: qfn80` | `pico-examples`, `plusw` |
@@ -693,6 +695,37 @@ joystick). Tasks: `task run:hid`, `task run:hidgamepad`,
 `task ui:hid`, `task ui:hidgamepad`, and `task ui:hid:composite` for pico-sdk's
 keyboard/mouse/media/gamepad example (BOOTSEL latched). `task ui:hid:png`
 renders the tab headlessly to `build/ui-hid.png`.
+
+## USB Mass Storage and network classes
+
+The emulated host follows the configuration descriptor beyond CDC/MIDI/HID.
+Two class groups get an automatic functional probe once enumeration finishes,
+so stock TinyUSB firmware can be exercised headlessly with no extra flags:
+
+- **Mass Storage (BOT):** the host sends `GET_MAX_LUN`, then runs Bulk-Only
+  Transport on the discovered bulk pair with `TEST UNIT READY`, `INQUIRY`,
+  `READ CAPACITY(10)` and a one-block `READ(10)` (checking the FAT signature).
+  LUN 1 is probed only when `GET_MAX_LUN` reports it. A summary line is logged
+  as `"msg":"usb msc"` with `lun0`/`blocks0`/`block_size0`/`read0` and the
+  matching `lun1` fields plus the INQUIRY strings. The host consumes the
+  512-byte transfer packet by packet and handles full-speed SOF pulses for the
+  TinyUSB RP2040 bulk-IN timing workaround.
+- **CDC networking:** CDC-NCM (subclass `0x0D`) and CDC-ECM (subclass `0x06`)
+  data interfaces are selected with `SET_INTERFACE` alternate setting 1. NCM
+  reads NTB parameters, wraps Ethernet frames in 16-bit NTH16/NDP16 transfer
+  blocks and reassembles incoming NTBs; ECM carries raw Ethernet frames over
+  the bulk pair. An interrupt notification endpoint is drained silently.
+  After enumeration a deterministic host client performs DHCP
+  DISCOVER/OFFER/REQUEST/ACK, ARP, a TCP handshake to the DHCP server on port
+  80 and `GET / HTTP/1.1`, then logs `"msg":"usb net"` with the lease
+  (`ip`, `mask`, `router`, `dns`), `arp`, `http_status`, `http_bytes` and `ok`.
+  The probe assumes a DHCP/HTTP server on the device (as in pico-examples
+  TinyUSB `net_lwip_webserver`, whose lwIP example serves `192.168.7.1`);
+  firmware without one logs a timeout summary instead.
+
+RNDIS, isochronous endpoints and USB hubs are not modelled. Mass storage and
+network host probes are validation/diagnostic clients, not a general USB
+networking bridge to host sockets.
 
 ## Oscilloscope
 

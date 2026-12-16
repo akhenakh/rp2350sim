@@ -78,6 +78,11 @@ Work that lands after `v0.8`.
   (`0xe48bff57`, Zephyr's default `.uf2` output) at their target flash
   addresses instead of rejecting them as metadata, while still skipping only
   picotool's tagged RP2350-E10 ignore block.
+- **USB classes and network:** Mass Storage Bulk-Only Transport host probe
+  (`GET_MAX_LUN`, TEST UNIT READY, INQUIRY, READ CAPACITY, READ(10), LUN 0/1),
+  CDC-NCM/ECM data framing and a deterministic DHCP/ARP/TCP/HTTP client;
+  validated with pico-examples TinyUSB `cdc_msc`, `msc_dual_lun`,
+  `dynamic_configuration` and `net_lwip_webserver`.
 
 ### LCD-4, touch and boards
 
@@ -161,6 +166,30 @@ Work that lands after `v0.8`.
   host directory with the FAT32 parser. `firmware/c/sdfat` uses the Pico SDK
   TinyUSB FatFs implementation over stock `hardware_spi` to mount, read, write,
   reread and unlink files on both FAT16 and FAT32 images in smoke.
+
+### USB classes and networking
+
+- The emulated USB host now understands Mass Storage (class `0x08`, BOT
+  protocol): after parsing the configuration descriptor it sends
+  `GET_MAX_LUN`, then `TEST UNIT READY`, `INQUIRY`, `READ CAPACITY(10)` and a
+  one-block `READ(10)` on LUN 0 and, when `GET_MAX_LUN` reports it, LUN 1. The
+  multi-packet bulk-IN path follows the endpoint state per packet and the
+  host controller now emits 1 ms SOF pulses (`INTR.DEV_SOF`, cleared by reading
+  `SOF_RD`) so TinyUSB's RP2040 bulk-IN frame workaround releases deferred
+  transfers. `usb msc` logs device identity, block geometry and read results.
+- CDC-NCM (subclass `0x0D`) and CDC-ECM (subclass `0x06`) interfaces are
+  parsed separately from CDC-ACM. The host sends `GET_NTB_PARAMETERS`, selects
+  the active data alternate setting, drains notifications, and frames Ethernet
+  frames in NCM 16-bit NTBs or raw ECM transfers (64-byte chunks with short
+  packets/ZLPs). A deterministic host client runs DHCP, ARP, TCP and an HTTP
+  `GET /` and logs a `usb net` summary; the stock TinyUSB
+  `net_lwip_webserver` (NCM + lwIP HTTP server) answers it end to end.
+- pico-examples TinyUSB `cdc_msc`, `msc_dual_lun`, `dynamic_configuration` and
+  `net_lwip_webserver` are built by `tools/picoexamples.sh` and asserted in
+  smoke (MSC single/dual LUN, dynamic-configuration MIDI and NCM HTTP 200).
+  Snapshot state now includes USB endpoint buffer-done/SOF tracking, MSC and
+  NCM/ECM host state. See `docs/peripherals.md`, `docs/c.md` and
+  `docs/boards.md`.
 
 ### Firmware loading and boot metadata
 
