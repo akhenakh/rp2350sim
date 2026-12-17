@@ -52,6 +52,11 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 		c.vfpLoadStore(hw1, hw2)
 		return
 	}
+	if hw1&0xFF80 == 0xFE00 {
+		// ARMv8 conditional select in the FE space: VSEL<c>.F32.
+		c.vfpSelect(hw1, hw2)
+		return
+	}
 	if hw1&0xFF00 == 0xFE00 {
 		// ARMv8 round-to-integral forms in the FE space: VRINTA/N/P/M.
 		c.vfpRound(hw1, hw2)
@@ -168,6 +173,38 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 		c.vfpSetRound(sd, sm, c.vfpRounding(), true) // VRINTX (exact current mode)
 	default:
 		c.Halt(fmt.Sprintf("unimplemented VFP instruction (%04x %04x)", hw1, hw2))
+	}
+}
+
+// vfpSelect handles VSEL<c>.F32 (ARMv8 FPVSEL). The condition is one of
+// EQ, VS, GE or GT and is evaluated from the integer APSR flags. Only the
+// .F32 encoding exists on FPv5-SP; other sizes and the reserved low-bit
+// encodings are UNDEFINED.
+func (c *CPU) vfpSelect(hw1, hw2 uint16) {
+	// hw2 bits 11..8 select the F32 size (0xA); bits 6 and 4 must be clear.
+	if hw2&0x0F50 != 0x0A00 {
+		c.Halt(fmt.Sprintf("undefined VFP select encoding (%04x %04x)", hw1, hw2))
+		return
+	}
+	sd := int((hw2>>11)&0x1E) | int((hw1>>6)&1)
+	sn := int((hw1&0xF)<<1) | int((hw2>>7)&1)
+	sm := int((hw2&0xF)<<1) | int((hw2>>5)&1)
+	n, z, _, v := c.nzcv()
+	var take bool
+	switch (hw1 >> 4) & 3 {
+	case 0: // EQ
+		take = z
+	case 1: // VS
+		take = v
+	case 2: // GE
+		take = n == v
+	case 3: // GT
+		take = !z && n == v
+	}
+	if take {
+		c.vfpSetS(sd, c.vfpS(sn))
+	} else {
+		c.vfpSetS(sd, c.vfpS(sm))
 	}
 }
 

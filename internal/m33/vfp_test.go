@@ -403,3 +403,54 @@ func TestVFPRoundToIntegral(t *testing.T) {
 		}
 	}
 }
+
+// TestVFPSelect covers VSEL<c>.F32 in the FE space, emitted by the compiler
+// for conditional float expressions. Encodings from llvm-mc -mcpu=cortex-m33.
+func TestVFPSelect(t *testing.T) {
+	cases := []struct {
+		name     string
+		hw1, hw2 uint16
+		apsr     uint32
+		sd       int
+		sn, sm   int
+		want     float32
+	}{
+		// vseleq.f32 s14, s14, s15 (destination overlaps Sn)
+		{"eq taken", 0xFE07, 0x7A27, flagZ, 14, 14, 15, 2},
+		{"eq not taken", 0xFE07, 0x7A27, 0, 14, 14, 15, 3},
+		// vselvs.f32 s0, s1, s2
+		{"vs taken", 0xFE10, 0x0A81, flagV, 0, 1, 2, 2},
+		{"vs not taken", 0xFE10, 0x0A81, 0, 0, 1, 2, 3},
+		// vselge.f32 s3, s4, s5
+		{"ge taken n=v=0", 0xFE62, 0x1A22, 0, 3, 4, 5, 2},
+		{"ge taken n=v=1", 0xFE62, 0x1A22, flagN | flagV, 3, 4, 5, 2},
+		{"ge not taken", 0xFE62, 0x1A22, flagN, 3, 4, 5, 3},
+		// vselgt.f32 s6, s7, s8
+		{"gt taken", 0xFE33, 0x3A84, 0, 6, 7, 8, 2},
+		{"gt zeq", 0xFE33, 0x3A84, flagZ, 6, 7, 8, 3},
+		{"gt n!=v", 0xFE33, 0x3A84, flagN, 6, 7, 8, 3},
+	}
+	for _, tc := range cases {
+		cpu := New(newTestBus())
+		cpu.APSR = tc.apsr
+		cpu.S[tc.sn] = math.Float32bits(2)
+		cpu.S[tc.sm] = math.Float32bits(3)
+		cpu.exec32Coproc(tc.hw1, tc.hw2)
+		if cpu.Halted {
+			t.Fatalf("%s halted: %s", tc.name, cpu.HaltReason)
+		}
+		if got := math.Float32frombits(cpu.S[tc.sd]); got != tc.want {
+			t.Errorf("%s: s%d = %v, want %v", tc.name, tc.sd, got, tc.want)
+		}
+	}
+}
+
+func TestVFPSelectRejectsBadSize(t *testing.T) {
+	for _, hw2 := range []uint16{0x0B01, 0x0901, 0x0A10} {
+		cpu := New(newTestBus())
+		cpu.exec32Coproc(0xFE00, hw2)
+		if !cpu.Halted {
+			t.Fatalf("hw2 %04x: VSEL did not halt", hw2)
+		}
+	}
+}
