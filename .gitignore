@@ -3,6 +3,7 @@
 *.bin
 build/
 firmware/c/build/
+.task/
 /rp2350sim
 cmd/simui/simui
 sdcards/
