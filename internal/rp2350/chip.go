@@ -374,6 +374,14 @@ type Chip struct {
 	Trace func(addr uint32, write bool, val uint32, pc uint32)
 	// OnWrite is called for every memory write when set (debugging).
 	OnWrite func(addr uint32, val uint32, size int)
+
+	// traps holds optional sentinel PCs; trapHit records the first sentinel
+	// reached. Both are nil during a normal run without sentinels. Kept at
+	// the end so adding the oracle did not move hot fields in the struct.
+	traps   *trapSet
+	trapHit *TrapHit
+	// OnTrap, when set, observes a sentinel hit.
+	OnTrap func(TrapHit)
 }
 
 // fmtHex renders a register value for a log attribute.
@@ -1240,6 +1248,12 @@ func (c *Chip) stepCore(cpu *m33.CPU) {
 	}
 	pc := cpu.R[15]
 	c.execPC = pc
+	if c.traps != nil {
+		if tr, ok := c.traps.match(c.core, pc); ok {
+			c.hitTrap(tr)
+			return
+		}
+	}
 	if c.Debug != nil && c.Debug.checkPC(c.core, pc, c.Cycles) {
 		return
 	}
@@ -1806,6 +1820,7 @@ func (c *Chip) Reset() {
 	c.lastMicros = 0
 	c.nextMicros = cyclesPerMicrosecond
 	c.Halted = false
+	c.trapHit = nil
 	c.bootTBYB = false
 	c.Dormant = false
 	c.dormantSource = ""

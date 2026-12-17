@@ -203,7 +203,7 @@ func TestSchemaJSON(t *testing.T) {
 	if err := json.Unmarshal(schema.Defs["board"], &board); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"id", "lcd", "wifi", "ble", "inputs", "scope", "otp", "faults"} {
+	for _, key := range []string{"id", "lcd", "wifi", "ble", "inputs", "scope", "otp", "faults", "traps"} {
 		if _, ok := board.Properties[key]; !ok {
 			t.Fatalf("schema board has no %q", key)
 		}

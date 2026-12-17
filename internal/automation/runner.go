@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 // CyclesPerMillisecond is the emulated system clock rate the scenarios
@@ -62,6 +63,8 @@ type Host interface {
 	NRF24Status() NRF24Status
 	// InjectFault resolves and arms one deterministic CPU fault trigger.
 	InjectFault(spec faultinj.Spec) error
+	// ArmTrap resolves and adds one sentinel trap address.
+	ArmTrap(spec trap.Spec) error
 	// Logf records a script line.
 	Logf(format string, args ...any)
 }
@@ -479,6 +482,14 @@ func (r *Runner) runStep(now uint64) bool {
 		}
 		r.pc++
 		r.logf("fault %s", s.Fault.KV())
+		return true
+
+	case KindTrap:
+		if err := r.host.ArmTrap(s.Trap); err != nil {
+			return stepErr("trap: %v", err)
+		}
+		r.pc++
+		r.logf("trap %s", s.Trap.KV())
 		return true
 
 	case KindLog:

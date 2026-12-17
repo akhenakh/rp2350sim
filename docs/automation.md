@@ -100,6 +100,7 @@ order; a duration step delays the next one.
 | `wait_nrf24` | `{tx, rx, failed, timeout}` | wait until the given counters reach **at least** the supplied values |
 | `assert_nrf24` | `{tx, rx, failed, tx_payload, rx_payload}` | fail unless the supplied counters **equal** the values and/or the last payloads match |
 | `fault` | `{pc, kind, core, nth, reg, bit, when}` | arm a deterministic CPU fault trigger when this step runs |
+| `trap` | `{pc, core, label}` | arm a sentinel/trap address when this step runs |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is `click`, `double`, `long`, `up`, `down`, `left` or `right`. Plain
@@ -153,6 +154,21 @@ the scenario with exit code 6 instead of silently continuing.
 - assert_console: "recovered"
 ```
 
+### Trap steps
+
+A `trap` step arms a sentinel address that normal execution should never reach.
+The board-level `traps:` list and CLI `-trap` flags are installed at boot; a
+scenario `trap:` step adds its sentinel when the step runs. If execution reaches
+any armed sentinel, the chip stops before executing it, logs `trap hit`, and the
+CLI exits 7. A bad symbol, invalid address or duplicate overlapping trap fails
+the scenario with exit code 6.
+
+```yaml
+- wait_console: "ready"
+- trap: { pc: main.commit_sled_end, core: 0, label: commit_guard }
+- wait: 100ms
+```
+
 ### Inline actions
 
 `-do` accepts one action per flag:
@@ -182,13 +198,15 @@ nrf24:ack,on=false
 wait-nrf24:tx=1,timeout=2s
 assert-nrf24:tx=1,failed=0
 fault:pc=main.worker,kind=reg-zero,reg=r0,when=after
+trap:pc=main.commit_sled_end,core=0,label=commit_guard
 log:checkpoint
 ```
 
 The `nrf24` action takes a positional `rx` or `ack`; `data`/`payload` is hex.
 `wait-nrf24` and `assert-nrf24` take `tx`, `rx`, `failed`, `tx-payload`,
 `rx-payload` and (for the wait) `timeout`. `fault:` accepts the same
-comma-separated `key=value` spec as `-fault`.
+comma-separated `key=value` spec as `-fault`; `trap:` accepts
+`pc=ADDR|SYMBOL[,core=0|1][,label=NAME]`.
 
 ## Waits versus assertions
 

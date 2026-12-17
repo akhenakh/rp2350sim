@@ -180,6 +180,7 @@ List/log MCP tools default to returning at most **100** of the newest (or first)
   - `4`: One or more `-expect` strings were not observed on stdout.
   - `5`: `-wall-timeout` expired.
   - `6`: `-scenario` or `-do` assertion failed or script did not complete within budget.
+  - `7`: a trap/sentinel address was reached (`-trap`, board `traps:`, or scenario `trap:` step).
 
 ### Common CLI Recipes
 
@@ -229,6 +230,9 @@ rp2350sim -fw app.elf -seconds 1 -bp main.handler -watch g_state -trace-last -st
 
 # Deterministic fault injection (CLI, board faults: or scenario fault: step)
 rp2350sim -fw app.elf -seconds 1 -fault pc=main,kind=skip -summary-file fault.json
+
+# Trap/sentinel oracle (NOP-sled end symbol; hit logs and exits 7)
+rp2350sim -fw app.elf -seconds 1 -trap pc=main.sled_end,label=worker_guard
 
 # GDB RSP server (Thread 1 = core0, Thread 2 = core1)
 rp2350sim -fw app.elf -gdb 127.0.0.1:3333

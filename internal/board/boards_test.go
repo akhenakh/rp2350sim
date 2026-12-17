@@ -230,6 +230,52 @@ func TestFaultsBoardYAML(t *testing.T) {
 	}
 }
 
+func TestTrapsBoardYAML(t *testing.T) {
+	boards, err := parseBoards([]byte(`boards:
+  - id: trap-lab
+    traps:
+      - { pc: main.nop_end, label: sled_guard }
+      - { pc: 0x10000200, core: 1, label: core1_guard }
+    scenarios:
+      - name: arm-later
+        steps:
+          - trap: { pc: main.verify_end, core: 0, label: late_guard }
+          - log: armed
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := boards[0]
+	if len(b.Traps) != 2 {
+		t.Fatalf("traps = %+v", b.Traps)
+	}
+	if tr := b.Traps[0]; tr.PC != "main.nop_end" || tr.Core != nil || tr.Label != "sled_guard" {
+		t.Fatalf("trap0 = %+v", tr)
+	}
+	if tr := b.Traps[1]; tr.PC != "0x10000200" || tr.Core == nil || *tr.Core != 1 || tr.Label != "core1_guard" {
+		t.Fatalf("trap1 = %+v", tr)
+	}
+	if len(b.Scenarios) != 1 || len(b.Scenarios[0].Steps) != 2 {
+		t.Fatalf("scenario = %+v", b.Scenarios)
+	}
+	step := b.Scenarios[0].Steps[0]
+	if step.Kind.String() != "trap" || step.Trap.PC != "main.verify_end" ||
+		step.Trap.Core == nil || *step.Trap.Core != 0 || step.Trap.Label != "late_guard" {
+		t.Fatalf("trap step = %+v", step)
+	}
+	for _, src := range []string{
+		"boards:\n  - id: bad\n    traps: [{ pc: 0x10000001 }]\n",
+		"boards:\n  - id: bad\n    traps: [{ pc: main, core: 2 }]\n",
+		"boards:\n  - id: bad\n    traps: [{ pc: main }, { pc: main, core: 0 }]\n",
+		"boards:\n  - id: bad\n    traps: [{ label: guard }]\n",
+		"boards:\n  - id: bad\n    scenarios:\n      - name: bad\n        steps:\n          - trap: { pc: main, bogus: 1 }\n",
+	} {
+		if _, err := parseBoards([]byte(src), ""); err == nil {
+			t.Fatalf("accepted invalid trap board:\n%s", src)
+		}
+	}
+}
+
 func TestPCM5102ABoardAudio(t *testing.T) {
 	boards, err := parseBoards([]byte(`boards:
   - id: pcm

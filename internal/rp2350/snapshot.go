@@ -400,6 +400,7 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.hang = [2]hangTrack{}
 	c.Hang = nil
 	c.Paused = false
+	c.trapHit = nil
 	c.Halted = c.CPU0.Halted || c.CPU1.Halted
 	// The host-side samplers and one-shot deadlines belong to the old
 	// timeline: restart their grids at the restored cycle and disarm

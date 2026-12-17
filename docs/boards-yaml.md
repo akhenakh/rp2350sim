@@ -108,6 +108,7 @@ boards:
 | `scope` | list of GPIOs | `[0, 1]` | default scope channels, at most 16 |
 | `inputs` | list | empty | interactive Board-tab controls |
 | `faults` | list | empty | deterministic CPU fault triggers installed at boot (see below) |
+| `traps` | list | empty | sentinel/trap addresses that stop the run if reached (see below) |
 | `scenarios` | list | empty | named scripted touch/input runs (see below) |
 | `analog` | list | empty | generated analog signals |
 | `logic` | mapping | empty | logic-analyzer protocol hints |
@@ -589,6 +590,38 @@ occurrences from that point. Unresolved symbols or duplicate `(core, pc, nth)`
 triggers fail board loading or the scenario step with a clear error. See
 [Fault injection](cli.md#fault-injection) for fault semantics and logging.
 
+## `traps`
+
+Sentinel instruction addresses that should never be reached in normal
+operation, for example the end of a NOP sled placed after a protected function.
+They are checked before fetch; reaching one stops the run with a `trap hit`
+record and summary entry (CLI exit code 7).
+
+```yaml
+boards:
+  - id: trap-lab
+    traps:
+      - { pc: main.worker_sled_end, label: worker_guard }
+      - { pc: 0x10000200, core: 1, label: core1_guard }
+    scenarios:
+      - name: arm-later
+        steps:
+          - wait_console: "ready"
+          - trap: { pc: main.commit_sled_end, core: 0, label: commit_guard }
+```
+
+| field | meaning |
+|---|---|
+| `pc` | required instruction address (hex) or ELF symbol; must be halfword-aligned |
+| `core` | optional `0` or `1`; omit to watch both cores |
+| `label` | optional name reported in logs and summary (defaults to `pc`) |
+
+Boards boot with `traps:` installed; a board selected before firmware loads waits
+until a firmware image exists. Traps are host-side configuration and are not
+serialized in snapshots. Unresolved symbols and overlapping duplicate addresses
+fail board loading or the scenario step. See
+[Trap/sentinel oracle](cli.md#trapsentinel-oracle).
+
 ## `scenarios`
 
 Named runs of touch, board-control and console actions. They run on the
@@ -638,6 +671,7 @@ milliseconds. Touch coordinates are **display** pixels; prefix a point with
 | `assert_pixel` | `{x, y, color, tolerance}` | fail unless the pixel matches |
 | `assert_pin` | `{pin, level}` | fail unless a GPIO is `high` or `low` |
 | `fault` | a fault mapping (same fields as `faults[]`) | arm an additional deterministic CPU fault trigger |
+| `trap` | a trap mapping (same fields as `traps[]`) | arm an additional sentinel address |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is one of `click`, `double`, `long`, `up`, `down`, `left`, `right`.

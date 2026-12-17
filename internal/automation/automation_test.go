@@ -8,6 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 type fakeHost struct {
@@ -20,6 +21,7 @@ type fakeHost struct {
 	written uint64
 	nrf     NRF24Status
 	faults  []faultinj.Spec
+	traps   []trap.Spec
 }
 
 func newFakeHost() *fakeHost {
@@ -93,6 +95,14 @@ func (h *fakeHost) InjectFault(spec faultinj.Spec) error {
 	}
 	h.faults = append(h.faults, spec)
 	h.events = append(h.events, fmt.Sprintf("%dms fault %s", h.cycles/150_000, spec.KV()))
+	return nil
+}
+func (h *fakeHost) ArmTrap(spec trap.Spec) error {
+	if spec.PC == "missing" {
+		return fmt.Errorf("unknown symbol")
+	}
+	h.traps = append(h.traps, spec)
+	h.events = append(h.events, fmt.Sprintf("%dms trap %s", h.cycles/150_000, spec.KV()))
 	return nil
 }
 func (h *fakeHost) Screenshot(path string) error {
@@ -507,6 +517,105 @@ steps:
 	r2.Tick()
 	if r2.Failed() == "" || !strings.Contains(r2.Failed(), "unknown symbol") {
 		t.Fatalf("fault failure = %q", r2.Failed())
+	}
+}
+
+func TestTrapStepYAMLAndDSL(t *testing.T) {
+	steps := parseStepsYAML(t, `
+steps:
+  - trap: { pc: main.nop_end, core: 1, label: sled_guard }
+  - trap: "pc=0x10000200,label=second"
+`)
+	if len(steps) != 2 || steps[0].Kind != KindTrap || steps[1].Kind != KindTrap {
+		t.Fatalf("steps = %+v", steps)
+	}
+	if tr := steps[0].Trap; tr.PC != "main.nop_end" || tr.Core == nil || *tr.Core != 1 || tr.Label != "sled_guard" {
+		t.Fatalf("trap0 = %+v", tr)
+	}
+	compiled, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile trap steps: %v", err)
+	}
+	if got := FormatDSL(compiled[0]); got != "trap:pc=main.nop_end,core=1,label=sled_guard" {
+		t.Fatalf("FormatDSL trap = %q", got)
+	}
+	round, err := ParseDSL([]string{FormatDSL(compiled[0]), "trap:pc=0x10000200,label=second"})
+	if err != nil {
+		t.Fatalf("ParseDSL trap: %v", err)
+	}
+	if round[0].Kind != KindTrap || round[0].Trap.KV() != compiled[0].Trap.KV() {
+		t.Fatalf("DSL round trip = %+v", round[0])
+	}
+	formatted := FormatYAMLSteps(compiled[:1], "      ")
+	if !strings.Contains(formatted, `pc: "main.nop_end"`) || !strings.Contains(formatted, `core: 1`) {
+		t.Fatalf("FormatYAMLSteps trap = %q", formatted)
+	}
+	var doc struct {
+		Scenarios []Scenario `yaml:"scenarios"`
+	}
+	body := "scenarios:\n  - name: trapped\n    steps:\n" + formatted
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("trap YAML round trip: %v\n%s", err, body)
+	}
+	if len(doc.Scenarios) != 1 || len(doc.Scenarios[0].Steps) != 1 ||
+		doc.Scenarios[0].Steps[0].Trap.KV() != compiled[0].Trap.KV() {
+		t.Fatalf("YAML round trip = %+v", doc.Scenarios)
+	}
+	var badDoc struct {
+		Steps []Step `yaml:"steps"`
+	}
+	if err := yaml.Unmarshal([]byte("steps:\n  - trap: { pc: 0x10000001 }\n"), &badDoc); err == nil {
+		t.Fatal("invalid trap YAML accepted")
+	}
+	bad := []Step{{Kind: KindTrap, Trap: trap.Spec{PC: "0x10000001"}}}
+	if _, err := Compile(bad, nil, testGeometry(), testInputs()); err == nil {
+		t.Fatal("invalid trap spec compiled")
+	}
+}
+
+func TestRunnerTrapStep(t *testing.T) {
+	steps := parseStepsYAML(t, `
+steps:
+  - wait: 10ms
+  - trap: { pc: main.nop_end, core: 0, label: guard }
+  - log: armed
+`)
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	for i := range 20 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if !r.Done() || len(h.traps) != 1 {
+		t.Fatalf("done=%v traps=%+v logs=%v", r.Done(), h.traps, h.logs)
+	}
+	if tr := h.traps[0]; tr.PC != "main.nop_end" || tr.Core == nil || *tr.Core != 0 || tr.Label != "guard" {
+		t.Fatalf("trap = %+v", tr)
+	}
+	if len(h.events) == 0 || !strings.Contains(h.events[0], "10ms trap pc=main.nop_end") {
+		t.Fatalf("events = %v", h.events)
+	}
+	foundLog := false
+	for _, line := range h.logs {
+		if strings.Contains(line, "trap pc=main.nop_end") {
+			foundLog = true
+		}
+	}
+	if !foundLog {
+		t.Fatalf("logs = %v", h.logs)
+	}
+
+	badSteps := parseStepsYAML(t, "steps:\n  - trap: { pc: missing }\n")
+	badSteps, _ = Compile(badSteps, nil, testGeometry(), testInputs())
+	h2 := newFakeHost()
+	r2 := New(h2, testGeometry(), badSteps)
+	r2.Tick()
+	if r2.Failed() == "" || !strings.Contains(r2.Failed(), "unknown symbol") {
+		t.Fatalf("trap failure = %q", r2.Failed())
 	}
 }
 

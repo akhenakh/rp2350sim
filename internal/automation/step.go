@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 // Kind is one scripted action.
@@ -40,6 +41,7 @@ const (
 	KindWaitNRF24
 	KindAssertNRF24
 	KindFault
+	KindTrap
 )
 
 var kindNames = map[Kind]string{
@@ -67,6 +69,7 @@ var kindNames = map[Kind]string{
 	KindWaitNRF24:     "wait_nrf24",
 	KindAssertNRF24:   "assert_nrf24",
 	KindFault:         "fault",
+	KindTrap:          "trap",
 }
 
 // String returns the YAML key for the action.
@@ -140,6 +143,8 @@ type Step struct {
 
 	// Fault is the CPU trigger armed by a KindFault step.
 	Fault faultinj.Spec
+	// Trap is the sentinel address armed by a KindTrap step.
+	Trap trap.Spec
 }
 
 // Verb returns a compact label used by the UI progress line.
@@ -171,6 +176,8 @@ func (s Step) Verb() string {
 		return fmt.Sprintf("nrf24 rx pipe %d % X", s.Pipe, s.Data)
 	case KindFault:
 		return "fault " + s.Fault.KV()
+	case KindTrap:
+		return "trap " + s.Trap.KV()
 	default:
 		return s.Kind.String()
 	}
@@ -340,6 +347,9 @@ func (s *Step) UnmarshalYAML(node *yaml.Node) error {
 	case "fault":
 		s.Kind = KindFault
 		err = s.decodeFault(value)
+	case "trap", "arm_trap", "arm-trap":
+		s.Kind = KindTrap
+		err = s.decodeTrap(value)
 	default:
 		return fmt.Errorf("unknown step %q", key)
 	}
@@ -363,6 +373,23 @@ func (s *Step) decodeFault(node *yaml.Node) error {
 		return err
 	}
 	s.Fault = f
+	return nil
+}
+
+func (s *Step) decodeTrap(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		t, err := trap.ParseKV(node.Value)
+		if err != nil {
+			return err
+		}
+		s.Trap = t
+		return nil
+	}
+	var t trap.Spec
+	if err := node.Decode(&t); err != nil {
+		return err
+	}
+	s.Trap = t
 	return nil
 }
 
@@ -1101,6 +1128,8 @@ func (s Step) yamlValue() any {
 		return mappingNode(kv...)
 	case KindFault:
 		return s.Fault.YAMLNode()
+	case KindTrap:
+		return s.Trap.YAMLNode()
 	case KindConsole, KindLog, KindScreenshot, KindAssertPin:
 		if s.Kind == KindAssertPin {
 			level := "low"

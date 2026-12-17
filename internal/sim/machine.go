@@ -2011,7 +2011,10 @@ func (e *Machine) resetChip() error {
 	if err := e.installBoardFaultsLocked(c); err != nil {
 		return err
 	}
-	installFaultLogger(c)
+	if err := e.installBoardTrapsLocked(c); err != nil {
+		return err
+	}
+	installChipLoggers(c)
 	// A chip reset restarts the virtual clock at zero; replay the scenario so
 	// Reset from the toolbar (or a reload) starts it from the first step.
 	e.restartScriptLocked()

@@ -221,6 +221,10 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 			if err := s.Fault.Validate(); err != nil {
 				return nil, fmt.Errorf("step %d: fault: %w", i+1, err)
 			}
+		case KindTrap:
+			if err := s.Trap.Validate(); err != nil {
+				return nil, fmt.Errorf("step %d: trap: %w", i+1, err)
+			}
 		}
 	}
 	return out, nil

@@ -75,6 +75,7 @@ traces, PIO state-machine steps, USB enumeration and network socket activity.
 | `4` | one or more `-expect` strings were not seen |
 | `5` | `-wall-timeout` expired |
 | `6` | a `-scenario`/`-do` assertion failed, or the script did not finish within the run budget |
+| `7` | a trap/sentinel address was reached |
 
 Use `-allow-halt` to make code `3` exit `0` (useful while developing the CPU
 core).
@@ -148,7 +149,8 @@ all of them matched. `missing_expectations`, `halt_reason`, `network`,
 `fused_bails`, `fused_bail_*` and `fused_block`) appear when the fused path was
 used or bailed. A `-scenario`/`-do` run adds `scenario`, `scenario_steps`,
 `scenario_position`, `scenario_done` and `scenario_failed`. A run with
-`-fault` specs (or a restored snapshot carrying a plan) adds `faults`.
+`-fault` specs (or a restored snapshot carrying a plan) adds `faults`. A run
+with armed traps adds `trapped` when one is hit and a `traps` array.
 
 ## Console input
 
@@ -434,6 +436,40 @@ Snapshots save and restore the active plan and its occurrence counters. The
 feature is intentionally CPU-level so normal runs pay only one nil check per
 instruction; peripheral/memory persistent bit-flips and randomized campaign
 control are outside this interface.
+
+## Trap/sentinel oracle
+
+A trap is a sentinel instruction address that normal firmware should never
+reach, such as the end of a NOP sled after a protected function. `-trap SPEC`
+arms one sentinel (repeatable):
+
+| form | meaning |
+|---|---|
+| `-trap ADDR\|SYMBOL` | shorthand for `pc=ADDR\|SYMBOL` watching both cores |
+| `-trap pc=ADDR\|SYMBOL[,core=0\|1][,label=NAME]` | explicit sentinel; `core` omitted watches both cores |
+
+Traps are checked at the instruction boundary before fetch, before the debugger
+or any side effect. The trap address must be halfword-aligned. Symbols resolve
+against a loaded ELF; hex addresses work without debug symbols. Board YAML
+`traps:` lists and scenario `trap:` steps use the same fields (see
+[boards-yaml.md](boards-yaml.md#traps)). Duplicate overlapping addresses are
+rejected (`core` 0 and `core` 1 may watch the same PC separately).
+
+```sh
+rp2350sim -fw app.elf -seconds 1 \
+  -trap pc=main.worker_sled_end,label=worker_guard \
+  -trap 0x10000200 \
+  -summary-file trap.json
+```
+
+A hit stops both cores immediately at that PC and ends the run with exit code
+7, even with `-allow-halt` or `-continue-after-halt`. Each configured trap logs
+`trap configured`; a hit logs `trap hit` with core, PC, label and virtual cycle.
+`-summary-file` adds `trapped: true` and a `traps` array with `pc`, optional
+`core` (omitted means both), `label`, `hit`, and on the hit entry `hit_core` and
+`hit_cycle`. Traps are host-side configuration and are not stored in snapshots:
+board/CLI traps are reapplied after `-snapshot-load`, and scenario `trap:` steps
+re-arm when the scenario replays.
 
 ## Flash and self-update
 
@@ -771,6 +807,7 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-bp ADDR\|SYMBOL`, `-bp2 ADDR\|SYMBOL` | log at an address or ELF symbol (requires ELF symbols for names) |
 | `-watch ADDR\|SYMBOL`, `-watch-val V`, `-watch-reg N` | log writes at an address/symbol / value / register changes |
 | `-fault SPEC` | inject a deterministic instruction, register or opcode fault (repeatable; see [Fault injection](#fault-injection)) |
+| `-trap SPEC` | arm a sentinel/trap address; hitting it stops the run (repeatable; see [Trap/sentinel oracle](#trapsentinel-oracle)) |
 | `-poke ADDR=VAL` | write memory after boot |
 | `-peek ADDR` | print a word at exit |
 | `-sample N` | print the PC in 10M-cycle chunks (obeys input, expectations and the wall timeout) |

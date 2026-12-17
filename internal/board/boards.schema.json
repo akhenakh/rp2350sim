@@ -213,6 +213,13 @@
           },
           "description": "Deterministic CPU fault triggers installed at boot; scenario fault steps can arm more"
         },
+        "traps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trap"
+          },
+          "description": "Sentinel PCs that should never be reached; a hit stops the run"
+        },
         "scenarios": {
           "type": "array",
           "items": {
@@ -1786,6 +1793,39 @@
         "kind"
       ],
       "description": "One deterministic CPU fault trigger"
+    },
+    "trap": {
+      "type": "object",
+      "properties": {
+        "pc": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "Sentinel instruction address (hex) or ELF symbol"
+        },
+        "core": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ],
+          "description": "Core to watch; omit to watch both cores"
+        },
+        "label": {
+          "type": "string",
+          "description": "Name reported in trap logs and summary"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pc"
+      ],
+      "description": "One sentinel/trap address"
     },
     "scenario": {
       "type": "object",

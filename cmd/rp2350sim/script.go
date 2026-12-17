@@ -10,6 +10,7 @@ import (
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 // boardControls is the CLI's live state for the interactive board inputs, so
@@ -239,6 +240,11 @@ func (h *cliScriptHost) NRF24Status() automation.NRF24Status {
 
 func (h *cliScriptHost) InjectFault(spec faultinj.Spec) error {
 	_, err := faultinj.Inject(h.chip, spec, h.debugInfo)
+	return err
+}
+
+func (h *cliScriptHost) ArmTrap(spec trap.Spec) error {
+	_, err := trap.Add(h.chip, spec, h.debugInfo)
 	return err
 }
 

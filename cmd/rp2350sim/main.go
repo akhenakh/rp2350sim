@@ -338,12 +338,14 @@ func main() {
 	var expectFlag stringList
 	var doFlag stringList
 	var faultFlag stringList
+	var trapFlag stringList
 	var i2cTCPFlag, spiTCPFlag stringList
 	var i2cPresetFlag, spiPresetFlag stringList
 	var i2cPluginFlag, spiPluginFlag, uartPluginFlag stringList
 	flag.Var(&expectFlag, "expect", "fail unless this console output appears (repeatable)")
 	flag.Var(&doFlag, "do", "run one scripted action, e.g. tap:e2 or swipe:240,120->40,120 (repeatable)")
 	flag.Var(&faultFlag, "fault", "inject a deterministic fault: pc=ADDR|SYMBOL,kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip[,nth=N][,core=0|1][,reg=r0..r14][,bit=0..31][,when=before|after] (repeatable)")
+	flag.Var(&trapFlag, "trap", "arm a sentinel trap: pc=ADDR|SYMBOL[,core=0|1][,label=NAME] or a bare ADDR|SYMBOL (repeatable)")
 	scenarioName := flag.String("scenario", "", "run a named scenario from boards.yaml")
 	listScenarios := flag.Bool("list-scenarios", false, "list scripted scenarios and exit")
 	flag.Var(&i2cTCPFlag, "i2c-tcp", "I2C target over TCP: bus:addr[,addr][@listen|=connect] (repeatable)")
@@ -834,6 +836,23 @@ func main() {
 	faultPlans, ferr := buildFaultPlans(faultConfigs)
 	if ferr != nil {
 		log.Error("fault", slog.Any("err", ferr))
+		exit(2)
+	}
+	trapConfigs, terr := parseTrapFlags(trapFlag, dbgInfo)
+	if terr != nil {
+		log.Error("trap", slog.Any("err", terr))
+		exit(2)
+	}
+	if boardMode && boardDef != nil {
+		boardTraps, berr := resolveBoardTraps(boardDef, dbgInfo)
+		if berr != nil {
+			log.Error("board trap", slog.Any("err", berr))
+			exit(2)
+		}
+		trapConfigs = append(boardTraps, trapConfigs...)
+	}
+	if terr := validateTrapConfigs(trapConfigs); terr != nil {
+		log.Error("trap", slog.Any("err", terr))
 		exit(2)
 	}
 	c := rp2350.New()
@@ -2138,6 +2157,13 @@ func main() {
 		}
 	}
 	installFaultLogger(c, log)
+	if len(trapConfigs) > 0 {
+		c.SetTraps(trapConfigs)
+		if !*quiet {
+			logTrapConfigs(log, trapConfigs)
+		}
+	}
+	installTrapLogger(c, log)
 	start := time.Now()
 	timedOut := false
 	if *sampleN == 0 {
@@ -2324,6 +2350,7 @@ func main() {
 		}
 	}
 	wall := time.Since(start)
+	_, trapped := c.TrapHit()
 	halted := c.CPU0.Halted || c.CPU1.Halted || c.Halted
 	missing := expects.missing()
 	scriptFailed := ""
@@ -2340,6 +2367,8 @@ func main() {
 	switch {
 	case timedOut:
 		exitCode = 5
+	case trapped:
+		exitCode = 7
 	case len(missing) > 0:
 		exitCode = 4
 	case scriptFailed != "":
@@ -2593,6 +2622,8 @@ func main() {
 			FusedBailOther uint64                `json:"fused_bail_other,omitempty"`
 			FusedBlock     []uint64              `json:"fused_block,omitempty"`
 			Faults         []faultSummary        `json:"faults,omitempty"`
+			Trapped        bool                  `json:"trapped,omitempty"`
+			Traps          []trapSummary         `json:"traps,omitempty"`
 		}{
 			Firmware:       *path,
 			Format:         fwFormat,
@@ -2637,6 +2668,8 @@ func main() {
 			FusedBailOther: fWhyOther,
 			FusedBlock:     fBlock[:],
 			Faults:         faultSummaries(c),
+			Trapped:        trapped,
+			Traps:          trapSummaries(c),
 		}
 		if c.CPU0.Halted {
 			sum.HaltReason = c.CPU0.HaltReason

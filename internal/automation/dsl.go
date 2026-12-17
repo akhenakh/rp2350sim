@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 // ParseDSL parses the repeatable command-line form used by -do and the UI
@@ -138,6 +139,9 @@ func parseDSLStep(spec string) (Step, error) {
 	case "fault":
 		s.Kind = KindFault
 		s.Fault, err = faultinj.ParseKV(arg)
+	case "trap", "arm-trap":
+		s.Kind = KindTrap
+		s.Trap, err = trap.ParseKV(arg)
 	default:
 		err = fmt.Errorf("unknown action %q", verb)
 	}
@@ -642,6 +646,8 @@ func FormatDSL(s Step) string {
 		return verb + strings.Join(parts, ",")
 	case KindFault:
 		return "fault:" + s.Fault.KV()
+	case KindTrap:
+		return "trap:" + s.Trap.KV()
 	}
 	return ""
 }
