@@ -44,6 +44,7 @@ type CPUState struct {
 	IRQPending    bool
 	LazyActive    bool
 	LazySP        uint32
+	Faults        FaultState
 }
 
 // Snapshot returns a serializable copy of the CPU state.
@@ -91,6 +92,7 @@ func (c *CPU) Snapshot() CPUState {
 		IRQPending:    c.IRQPending,
 		LazyActive:    c.lazyActive,
 		LazySP:        c.lazySP,
+		Faults:        c.faultState(),
 	}
 }
 
@@ -138,6 +140,7 @@ func (c *CPU) Restore(s CPUState) {
 	c.IRQPending = s.IRQPending
 	c.lazyActive = s.LazyActive
 	c.lazySP = s.LazySP
+	c.restoreFaults(s.Faults)
 	// sync R[13] with banked SP
 	if c.IPSR == 0 && c.CONTROL&2 != 0 {
 		c.R[13] = c.PSP

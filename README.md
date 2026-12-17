@@ -100,6 +100,10 @@ The default demo boots a mate-in-1 chess game on the Touch-LCD-2:
   poll loops with the SVD register and source line.
 - **Profiling** — exact instruction/line coverage, LCOV export, sampled
   per-function cycles, IRQ latency histogram and stack watermarks.
+- **Fault injection** — deterministic, one-shot `-fault` specs for instruction
+  skip, register corruption (zero, all-ones or one-bit flip) and transient
+  opcode bit-flips, keyed by PC/symbol and occurrence on either core, with
+  event logs, summary entries and snapshot-resumable progress.
 - **Scripted devices** — Lua and compiled-WASM I2C, SPI and UART device models,
   plus 11 built-in presets (BME280, SSD1306, MPU6050, W25Q16, AT24Cxx,
   MCP23017, PCA9685, SHT4x, DS3231, PCF85063, MCP3008), timed

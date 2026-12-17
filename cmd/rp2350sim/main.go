@@ -337,11 +337,13 @@ func main() {
 	)
 	var expectFlag stringList
 	var doFlag stringList
+	var faultFlag stringList
 	var i2cTCPFlag, spiTCPFlag stringList
 	var i2cPresetFlag, spiPresetFlag stringList
 	var i2cPluginFlag, spiPluginFlag, uartPluginFlag stringList
 	flag.Var(&expectFlag, "expect", "fail unless this console output appears (repeatable)")
 	flag.Var(&doFlag, "do", "run one scripted action, e.g. tap:e2 or swipe:240,120->40,120 (repeatable)")
+	flag.Var(&faultFlag, "fault", "inject a deterministic fault: pc=ADDR|SYMBOL,kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip[,nth=N][,core=0|1][,reg=r0..r14][,bit=0..31][,when=before|after] (repeatable)")
 	scenarioName := flag.String("scenario", "", "run a named scenario from boards.yaml")
 	listScenarios := flag.Bool("list-scenarios", false, "list scripted scenarios and exit")
 	flag.Var(&i2cTCPFlag, "i2c-tcp", "I2C target over TCP: bus:addr[,addr][@listen|=connect] (repeatable)")
@@ -815,6 +817,16 @@ func main() {
 	var dbgInfo *debug.Info
 	if img != nil && img.Format == "elf" {
 		dbgInfo, _ = debug.Load(*path)
+	}
+	faultConfigs, ferr := parseFaultFlags(faultFlag, dbgInfo)
+	if ferr != nil {
+		log.Error("fault", slog.Any("err", ferr))
+		exit(2)
+	}
+	faultPlans, ferr := buildFaultPlans(faultConfigs)
+	if ferr != nil {
+		log.Error("fault", slog.Any("err", ferr))
+		exit(2)
 	}
 	c := rp2350.New()
 	if err := c.ConfigureFlash(flashBytes); err != nil {
@@ -2111,6 +2123,15 @@ func main() {
 				slog.Uint64("cycles", cycles))
 		}
 	}
+	if len(faultConfigs) > 0 {
+		installFaultPlans(c, faultPlans)
+		if !*quiet {
+			logFaultConfigs(log, faultConfigs)
+		}
+	}
+	if len(faultConfigs) > 0 || *snapshotLoad != "" {
+		installFaultLogger(c, log)
+	}
 	start := time.Now()
 	timedOut := false
 	if *sampleN == 0 {
@@ -2565,6 +2586,7 @@ func main() {
 			FusedBailTX    uint64                `json:"fused_bail_tx,omitempty"`
 			FusedBailOther uint64                `json:"fused_bail_other,omitempty"`
 			FusedBlock     []uint64              `json:"fused_block,omitempty"`
+			Faults         []faultSummary        `json:"faults,omitempty"`
 		}{
 			Firmware:       *path,
 			Format:         fwFormat,
@@ -2608,6 +2630,7 @@ func main() {
 			FusedBailTX:    fWhy[2],
 			FusedBailOther: fWhyOther,
 			FusedBlock:     fBlock[:],
+			Faults:         faultSummaries(c),
 		}
 		if c.CPU0.Halted {
 			sum.HaltReason = c.CPU0.HaltReason

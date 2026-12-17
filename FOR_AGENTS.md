@@ -227,6 +227,9 @@ rp2350sim -fw app.elf -seconds 1 -profile -coverage cov.info -profile-out prof.j
 # Breakpoint / watchpoint / fault ring / hang detector
 rp2350sim -fw app.elf -seconds 1 -bp main.handler -watch g_state -trace-last -strict-mmio
 
+# Deterministic fault injection (one-shot PC/symbol trigger, logged + summarized)
+rp2350sim -fw app.elf -seconds 1 -fault pc=main,kind=skip -summary-file fault.json
+
 # GDB RSP server (Thread 1 = core0, Thread 2 = core1)
 rp2350sim -fw app.elf -gdb 127.0.0.1:3333
 ```
@@ -277,7 +280,7 @@ If the firmware talks to custom I2C, SPI, or UART peripherals not present on a b
 5. **Low-power firmware looks parked:** In `dormant`/`pstate` the cores do not execute instructions while virtual time fast-forwards to an alarm or GPIO wake. Check `sim_status.power.mode` (or `alarm_wake_at_cycle`) before calling it a hang; use `sim_run_for` long enough to reach the wake.
 6. **USB CDC input timing:** USB enumeration takes ~150–200 ms of virtual time. In CLI mode, keep `-input-at 200ms` (or higher for slow boot paths). MSC/NCM/ECM host probes are validation clients, not general USB network/storage backends.
 7. **PIO/PWM programs that return from `main`:** If firmware configures PIO/PWM and exits `main`, core 0 halts; pass `-continue-after-halt` if you want peripherals to keep running for `-logic-out` or `-audio-out`.
-8. **Snapshots do not persist host-side sockets or LCD pixels:** Restoring a `.gob` resumes flash, SRAM, PSRAM, cores, NVIC/MPU, and peripheral engines (including low-power/USB host state) at the exact saved cycle, while host devices rebuild from board/flags and the LCD stays blank until repainted. Snapshot restore does not rewrite a host-backed SD directory; use `peripheral_control(action="sync_sd")` (or the CLI exit sync) for that.
+8. **Snapshots do not persist host-side sockets or LCD pixels:** Restoring a `.gob` resumes flash, SRAM, PSRAM, cores, NVIC/MPU, peripheral engines (including low-power/USB host state) and pending CPU fault plans at the exact saved cycle, while host devices rebuild from board/flags and the LCD stays blank until repainted. Snapshot restore does not rewrite a host-backed SD directory; use `peripheral_control(action="sync_sd")` (or the CLI exit sync) for that.
 9. **Board YAML schema is enforced by MCP `create_board`:** `sd.format: fat32` and `flash_size_mb` are valid board fields; `-sd-format`/`-sd-dir` can override a board at CLI runtime, while MCP uses board YAML or `load_board`/`create_board`.
 
 ---

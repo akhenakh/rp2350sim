@@ -147,7 +147,8 @@ all of them matched. `missing_expectations`, `halt_reason`, `network`,
 (`fused_lines`, `fused_pulses`, `fused_pixels`, `fused_engagements`,
 `fused_bails`, `fused_bail_*` and `fused_block`) appear when the fused path was
 used or bailed. A `-scenario`/`-do` run adds `scenario`, `scenario_steps`,
-`scenario_position`, `scenario_done` and `scenario_failed`.
+`scenario_position`, `scenario_done` and `scenario_failed`. A run with
+`-fault` specs (or a restored snapshot carrying a plan) adds `faults`.
 
 ## Console input
 
@@ -347,8 +348,73 @@ restored cycle. A save at `-snapshot-at` or on SIGUSR1 suppresses the exit
 save so the file keeps the requested state; a later SIGUSR1 overwrites it.
 Host devices (LCD framebuffer, SD backing, network sockets, bus bridges,
 plugins) are not captured: the restored board is rebuilt from the same flags,
-and the panel stays blank until the firmware repaints it. See
+and the panel stays blank until the firmware repaints it. Fault plans and their
+occurrence counters are captured, so a restored run resumes pending
+`-fault` triggers where the snapshot left them. See
 [snapshot.md](snapshot.md) for the Go API.
+
+## Fault injection
+
+`-fault SPEC` installs one deterministic, one-shot fault trigger on a core;
+repeat the flag to schedule several. The spec is a comma-separated
+`key=value` list with fields:
+
+| field | meaning |
+|---|---|
+| `pc=ADDR\|SYMBOL` | required instruction address (hex) or ELF symbol; must be halfword-aligned |
+| `kind=skip\|reg-zero\|reg-ones\|reg-bitflip\|opcode-bitflip` | required fault kind |
+| `nth=N` | 1-based occurrence of that PC to hit (default 1) |
+| `core=0\|1` | target core (default 0) |
+| `reg=r0..r14` | required for `reg-zero`, `reg-ones` and `reg-bitflip`; `r15`/FPU registers are not supported |
+| `bit=0..31` | required for `reg-bitflip` and `opcode-bitflip` |
+| `when=before\|after` | register corruption timing (default `before`); rejected for skip/opcode faults |
+
+Faults apply at an executed instruction boundary, after fetch and after any
+IT-block condition has passed. The `nth` count only advances for instructions
+that actually execute on the targeted core; idle fast-forward, sleeping cores
+and fused scanline execution trigger nothing. Duplicate `(pc, nth)` triggers
+on one core are rejected (exit 2).
+
+- `skip` suppresses the instruction's side effects, advances PC by its
+  original width (2 or 4 bytes), advances IT state normally and consumes one
+  cycle.
+- `reg-zero`, `reg-ones` and `reg-bitflip` write `0x00000000`, `0xFFFFFFFF` or
+  XOR one bit of a general-purpose register. `when=before` corrupts the value
+  the instruction consumes; `when=after` corrupts the value it produces. An
+  SP write keeps the banked MSP/PSP in sync.
+- `opcode-bitflip` XORs one bit of the fetched instruction for that execution
+  only, never mutating the predecode cache or memory: a repeated instruction
+  runs intact next time. Bit 0..15 selects the first halfword; bit 16..31
+  selects the second halfword of a 32-bit instruction (it is a no-op on a
+  16-bit instruction). If the flip changes the first halfword's width, the
+  decoder follows the corrupted width, fetching the second halfword when a
+  16-bit instruction becomes 32-bit.
+
+A corrupted opcode that turns into a `UDF`, invalid or unimplemented encoding
+halts the core with its diagnostic reason (exit 3) rather than entering an
+architectural UsageFault handler; inspect `halted`/`halt_reason` in the
+summary. Register and skip faults do not have this limitation.
+
+Each `-fault` logs a `fault configured` record; each firing logs
+`fault injected` with its core, PC, kind, occurrence, virtual cycle and the
+old/new register or opcode values. `-summary-file` adds a `faults` array whose
+entries include `core`, `pc`, `kind`, `nth`, `seen`, `fired`, and the relevant
+`reg`, `bit` and `when` fields.
+
+```sh
+rp2350sim -fw firmware/c/build/hello.elf -seconds 0.2 \
+  -fault pc=main,kind=reg-zero,reg=r0,when=after \
+  -fault pc=main,kind=opcode-bitflip,bit=4,nth=5 \
+  -summary-file fault.json
+```
+
+Faults are deterministic: the same firmware, spec, `nth` and core produce the
+same event cycle and state. Snapshots save and restore the active plan and its
+occurrence counters; passing `-fault` with `-snapshot-load` replaces the
+restored plan with the new CLI specs. The feature is intentionally CPU-level so
+normal runs pay only one nil check per instruction; peripheral/memory
+persistent bit-flips and randomized campaign control are outside this
+interface.
 
 ## Flash and self-update
 
@@ -685,6 +751,7 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-trace-pins 25,15` | log GPIO level changes |
 | `-bp ADDR\|SYMBOL`, `-bp2 ADDR\|SYMBOL` | log at an address or ELF symbol (requires ELF symbols for names) |
 | `-watch ADDR\|SYMBOL`, `-watch-val V`, `-watch-reg N` | log writes at an address/symbol / value / register changes |
+| `-fault SPEC` | inject a deterministic instruction, register or opcode fault (repeatable; see [Fault injection](#fault-injection)) |
 | `-poke ADDR=VAL` | write memory after boot |
 | `-peek ADDR` | print a word at exit |
 | `-sample N` | print the PC in 10M-cycle chunks (obeys input, expectations and the wall timeout) |

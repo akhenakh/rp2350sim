@@ -11,7 +11,7 @@ import (
 
 // snapshotVersion is stored in the file so a binary refuses a layout it does
 // not understand instead of silently decoding partial state.
-const snapshotVersion = 5
+const snapshotVersion = 6
 
 // ChipSnapshot is a serializable snapshot of the machine state.
 type ChipSnapshot struct {

@@ -209,6 +209,16 @@ type CPU struct {
 
 	// TracePC, when set, is called before each instruction executes.
 	TracePC func(c *CPU, pc uint32, hw1 uint16)
+
+	// faults, when non-nil, holds deterministic fault-injection triggers.
+	// Nil is the normal case: Step pays only one pointer check per executed
+	// instruction.
+	faults *FaultPlan
+	// faultCur is armed during one instruction when a fault's post-execute
+	// step or event remains pending. It is always nil while faults are off.
+	faultCur *faultEntry
+	// OnFault, when set, observes each injected fault after it has applied.
+	OnFault func(FaultEvent)
 }
 
 // New returns a CPU with the reset vector taken from the bus.
@@ -257,6 +267,7 @@ func (c *CPU) Reset() {
 	c.VTOR = 0
 	c.monitorValid = false
 	c.EventRegister = false
+	c.faultCur = nil
 }
 
 // SetVectorTable points the core at a vector table whose first two words are
@@ -523,6 +534,12 @@ func (c *CPU) Step() int {
 		}
 	}
 
+	// Keep the no-fault path free of calls into fault code: the disabled
+	// cost is this one pointer check and branch.
+	if c.faults != nil {
+		return c.stepFault()
+	}
+
 	c.exceptionBack = false
 	pc := c.R[15]
 	c.curPC = pc
@@ -568,6 +585,61 @@ func (c *CPU) Step() int {
 	// stacked xPSR; advancing it would corrupt the thread's IT block.
 	if itBefore != 0 && !c.exceptionBack {
 		c.advanceIT()
+	}
+	return 1
+}
+
+// stepFault is the fault-injection execution path. It mirrors Step's fetch,
+// IT, execution and retirement sequence; keep the two in sync. The fetched
+// opcode is mutated only in locals, so a predecode-cache entry stays intact.
+func (c *CPU) stepFault() int {
+	c.exceptionBack = false
+	pc := c.R[15]
+	c.curPC = pc
+	hw1, hw2, wide := c.fetch(pc)
+	if c.TracePC != nil {
+		c.TracePC(c, pc, hw1)
+	}
+	if wide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+		return 1
+	}
+
+	itBefore := c.itstate
+	if c.itstate != 0 {
+		cond := c.itstate >> 4
+		if !c.condTrue(cond) {
+			if hw1 >= 0xE800 {
+				c.R[15] = pc + 4
+			} else {
+				c.R[15] = pc + 2
+			}
+			c.advanceIT()
+			c.Cycles++
+			return 1
+		}
+	}
+
+	res := c.faultBefore(pc, itBefore, hw1, hw2, wide)
+	if res.done {
+		return 1
+	}
+	hw1, hw2, wide = res.hw1, res.hw2, res.wide
+
+	c.Cycles++
+	if wide {
+		c.exec32(pc, hw1, hw2)
+	} else {
+		c.R[15] = pc + 2
+		c.itNoFlags = itBefore != 0
+		c.exec16(pc, hw1)
+		c.itNoFlags = false
+	}
+	c.syncSP()
+	if itBefore != 0 && !c.exceptionBack {
+		c.advanceIT()
+	}
+	if c.faultCur != nil {
+		c.faultAfter()
 	}
 	return 1
 }
