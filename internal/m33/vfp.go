@@ -178,10 +178,10 @@ func (c *CPU) vfpExecute(hw1, hw2 uint16) {
 
 // vfpSelect handles VSEL<c>.F32 (ARMv8 FPVSEL). The condition is one of
 // EQ, VS, GE or GT and is evaluated from the integer APSR flags. Only the
-// .F32 encoding exists on FPv5-SP; other sizes and the reserved low-bit
-// encodings are UNDEFINED.
+// .F32 encoding exists on FPv5-SP, using coprocessor 10 (hw2[11:8] == 0xA);
+// bit 4 and bit 6 are reserved zero.
 func (c *CPU) vfpSelect(hw1, hw2 uint16) {
-	// hw2 bits 11..8 select the F32 size (0xA); bits 6 and 4 must be clear.
+	// The CP10 field must be 0xA, and bits 6 and 4 must be clear.
 	if hw2&0x0F50 != 0x0A00 {
 		c.Halt(fmt.Sprintf("undefined VFP select encoding (%04x %04x)", hw1, hw2))
 		return

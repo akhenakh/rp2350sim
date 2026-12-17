@@ -458,7 +458,7 @@ func TestVFPSelect(t *testing.T) {
 	}
 }
 
-func TestVFPSelectRejectsBadSize(t *testing.T) {
+func TestVFPSelectRejectsInvalidEncoding(t *testing.T) {
 	for _, hw2 := range []uint16{0x0B01, 0x0901, 0x0A10, 0x0A40} {
 		cpu := New(newTestBus())
 		cpu.exec32Coproc(0xFE00, hw2)
