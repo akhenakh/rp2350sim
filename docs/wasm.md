@@ -51,7 +51,7 @@ Speed difference: the browser is much slower than the desktop for compute-bound
 firmware, because Go's WebAssembly backend runs the interpreter at about 3.2M
 emulated cycles per second against ~36M natively (same benchmark). The LCD demo
 firmware sleeps between frames, so the virtual clock fast-forwards through the
-idle time and both browser demos now run above real time:
+idle time and both browser demos run above real time:
 
 | demo | desktop | browser |
 |---|---|---|

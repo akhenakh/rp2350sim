@@ -102,8 +102,15 @@ passes its vector and 1 MB NIST test with and without DMA, and `system/rand`
 passes its distribution checks through the TRNG. The `hstx/dvi_out_hstx_encoder`
 example renders a 640x480 frame (`-dvi-png`, or the UI DVI tab). `pico_multicore`
 works: `multicore_launch_core1` uses the same SIO FIFO handshake as TinyGo.
+The Touch-LCD-4 C demo (`firmware/c/lcd4`, built by `task c:build` and run
+with `task ui:touchlcd4`) drives the ST7701 RGB panel over PIO+DMA and
+exercises GT911 touch. The TinyGo `firmware/touchlcd4` demo exercises GT911,
+QMI8658, PCF85063 and the CAN controller (`task run:touchlcd4`).
+`firmware/c/sdfat` mounts and exercises host-backed FAT16 and FAT32 cards
+through the Pico SDK FatFs driver (`task c:build` builds it; `tools/smoke.sh`
+runs both formats).
 
-## What runs today
+## What runs
 
 - Boot: the SDK flash image layout (`.vectors` first, bootrom skipped) boots
   through the reset handler and `runtime_init`.

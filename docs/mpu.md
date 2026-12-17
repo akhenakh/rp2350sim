@@ -1,6 +1,6 @@
 # Memory Protection Unit (MPU)
 
-The Cortex-M33 MPU is now enforced. When firmware enables the MPU
+The Cortex-M33 MPU is enforced. When firmware enables the MPU
 (`MPU_CTRL.ENABLE`), every instruction fetch and data access is checked
 against the configured regions; a violation raises a **MemManage fault**
 (exception 4) with `MMFSR`/`MMFAR` populated, exactly as on hardware.
@@ -39,7 +39,7 @@ hang detector reports the faulting PC. A violation is entered after the
 offending instruction retires, so the stacked return address points at that
 instruction and the handler can repair the cause and retry it.
 
-Typical use: Zephyr `CONFIG_USERSPACE` and FreeRTOS MPU stack guards now
+Typical use: Zephyr `CONFIG_USERSPACE` and FreeRTOS MPU stack guards
 isolate tasks the way they do on silicon.
 
 ## Limitations

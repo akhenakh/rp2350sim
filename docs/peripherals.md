@@ -12,7 +12,7 @@ commands and UI steps; the register-level wiring lives in
 
 | Peripheral | Headless runner | UI board key / tab | Reference firmware |
 |---|---|---|---|
-| GPIO, PWM, ADC | `-trace-pins`, `-logic-pins` | Board, Scope | `blinky`, `pico-examples` |
+| GPIO/SIO, PWM, ADC | `-trace-pins`, `-logic-pins` | Board, Scope | `blinky`, `pico-examples` |
 | Board controls (inputs) | `inputs` in `-boards` YAML | `inputs`, Board | `firmware/c/inputs` |
 | UART0/1 | console, `-serial-tcp`, `-logic-uart` | `serial`, Console, Logic, UART | `uart`, `serialbridge` |
 | SPI0/1 | `-logic-spi` | Logic | `protocols` |
@@ -23,22 +23,25 @@ commands and UI steps; the register-level wiring lives in
 | USB HID (keyboard/mouse/gamepad) | `-usb-hid`, `-hid-out` | `hid` (auto-appears) | `hid`, `hidgamepad` |
 | USB Mass Storage (MSC BOT) | automatic probe, `usb msc` log | no tab | pico-examples TinyUSB `cdc_msc`, `msc_dual_lun` |
 | USB network (CDC-NCM/ECM) | automatic DHCP/ARP/HTTP probe, `usb net` log | no tab | pico-examples TinyUSB `net_lwip_webserver` |
-| Audio (I2S/PDM/PWM) | `-audio-*`, `-audio-out` | `audio`, Audio | `audio` |
+| Audio (I2S/PDM/PWM) | `-audio-i2s`, `-audio-pdm`, `-audio-pwm`, `-audio-out`, `-audio-play` | `audio`, Audio | `audio` |
+| PCM5102A I2S DAC | `-audio-i2s 3,4,2,format=left,bits=auto -audio-rate 0` | `audio: {kind: i2s, format: left, bits: 0, rate: 0}`, Audio | `pcm5102a` |
 | HSTX / DVI | `-dvi-png` | `hstx`, DVI | pico-examples DVI |
 | RP2350B QFN-80 | `-rp2350b` | `package: qfn80` | `pico-examples`, `plusw` |
 | TRNG / SHA-256 | no user flag | no tab | pico-examples `rand`, `sha256` |
 | POWMAN AON timer | no user flag | no tab | `firmware/c/aontimer`, pico-examples `low_power_*` |
 | Low-power sleep/dormant/Pstate | no user flag | no tab | pico-examples `low_power_sleep/dormant/pstate` |
+| FPv5-SP FPU / DCP (CP4) | no user flag | no tab | `firmware/c/floatdemo`, `firmware/c/dcp` |
+| MPU / `MSPLIM`/`PSPLIM` | no user flag | no tab | [mpu.md](mpu.md), Zephyr, FreeRTOS-style kernels |
 | GDB remote | `-gdb ADDR` | Debug, toolbar GDB | any ELF |
-| DMA, timers, watchdog | no user flag | no tab | `pico-examples` |
+| DMA, timers, watchdog, SysTick/NVIC | no user flag | no tab | `pico-examples` |
 | ST7789 LCD | `-lcd`, `-touch-lcd2`, `-lcd-png` | `lcd`, LCD | `lcd`, `touchlcd` |
 | CST816D touch | `-touch-lcd2`, `-touch` | `touch`, LCD, Sensors | `touchlcd` |
-| ST7701 RGB LCD | `-board lcd4` / `-board touch-lcd4`, `-lcd-png` | `lcd: {kind: st7701rgb}`, LCD | Waveshare Pico SDK `lcd_image` / LVGL demos (no TinyGo driver yet) |
+| ST7701 RGB LCD | `-board lcd4` / `-board touch-lcd4`, `-lcd-png` | `lcd: {kind: st7701rgb}`, LCD | `firmware/c/lcd4`; Waveshare `lcd_image` / LVGL demos |
 | GT911 touch | `-board touch-lcd4`, `-touch` | `touch: {kind: gt911}`, LCD, Sensors | Waveshare `lcd_touch`; TinyGo `touchlcd4` via `drivers/gt911` |
-| PCF85063 RTC | `-board touch-lcd4` | `i2c_presets: pcf85063`, Bus | Waveshare `rtc_pcf85063`; TinyGo `touchlcd4` via `drivers/pcf85063` |
+| PCF85063 RTC | `-board lcd4` / `-board touch-lcd4` | `i2c_presets: pcf85063`, Bus | `firmware/touchlcd4` via `drivers/pcf85063`; Waveshare `rtc_pcf85063` |
 | QMI8658 IMU | `-touch-lcd2`, `-board touch-lcd4`, `-sensors` | `imu`, Sensors | `touchlcd`, `touchlcd4` |
 | Battery monitor | `-touch-lcd2`, `-sensors` | `battery`, Sensors | `touchlcd` |
-| microSD / FAT16 | `-sd`, `-sd-dir`, `-sd-image` | `sd`, Sensors | `sdcard` |
+| microSD / FAT16–FAT32 | `-sd`, `-sd-dir`, `-sd-image`, `-sd-format` | `sd: {..., format: fat16\|fat32}`, Sensors | `sdcard`, `firmware/c/sdfat` |
 | W5500 Ethernet | `-eth` | `ethernet: w5500`, Ethernet | `w5500` |
 | W6300 Ethernet | `-w6300` | `ethernet: w6300`, Ethernet | `w6300` |
 | CH9120 Ethernet | `-ch9120` | `ethernet: ch9120`, Ethernet | `ch9120` |
@@ -48,11 +51,11 @@ commands and UI steps; the register-level wiring lives in
 | WS2812B strip | `-ws2812 GPIO` | `ws2812`, LEDs | `ws2812` |
 | QSPI PSRAM | `-psram 8 -psram-latency 6` | `psram`, Board status | `firmware/c/psram` |
 | OTP fuses | `-otp`, `-otp-dump` | OTP | `firmware/c/otp` |
-| Flash / OTA, A/B slots | `-flash`, `-flash-out` | `--flash`, Board banner | `firmware/c/ota` |
-| Logic analyzer | `-logic-*` | Logic | `protocols` |
-| Oscilloscope | pin trace + `pincheck` | Scope | `pico2-analog` |
+| Flash, OTA, A/B TBYB, flash size, XIP cache | `-flash`, `-flash-out`, `-xip-latency` | `flash_size_mb`, `--flash`, `--xip-latency`, Board banner | `firmware/c/ota`, `firmware/c/ota_ab` |
+| Logic analyzer | `-logic-*`, `-vcd` | Logic | `protocols` |
+| Oscilloscope | pin trace + `pincheck` | Scope | `pico2-analog`, `pico2-adc` |
 | Bus Pirate target | `-i2c-tcp`, `-spi-tcp` | `i2c_tcp` / `spi_tcp`, Bus | `busmaster`, `busdevice` |
-| Built-in bus presets | `-i2c-preset`, `-spi-preset`, `-list-presets` | `i2c_presets` / `spi_presets`, Bus | `presets` |
+| Built-in bus presets (11) | `-i2c-preset`, `-spi-preset`, `-list-presets` | `i2c_presets` / `spi_presets`, Bus | `presets`, `touchlcd4` |
 | Scripted I2C/SPI/UART devices | `-i2c-plugin`, `-spi-plugin`, `-uart-plugin` | `i2c_plugins` / `spi_plugins` / `serial_plugins`, Plugins and UART | `plugins/examples` |
 | 1-Wire DS18B20 | `-onewire PIN[:C]` | `onewire`, Bus (Device logs) | `onewire` |
 | DHT11/DHT22 | `-dht PIN[:KIND[:HUM[:TEMP]]]` | `dht`, Bus (Device logs) | `dht` |
@@ -66,12 +69,14 @@ commands and UI steps; the register-level wiring lives in
 Build the demo firmware once with:
 
 ```sh
-task firmware:blinky firmware:lcd firmware:touchlcd firmware:piotest \
-  firmware:ws2812 firmware:w5500 firmware:w6300 firmware:ch9120 firmware:wifi \
-  firmware:pico2w firmware:pico2wnet firmware:pico2wble firmware:wificlock \
-  firmware:protocols firmware:serialbridge firmware:busmaster firmware:busdevice \
-  firmware:presets firmware:cores firmware:assigncore firmware:sdcard \
-  firmware:audio firmware:midi
+task firmware:blinky firmware:lcd firmware:touchlcd firmware:touchlcd4 \
+  firmware:piotest firmware:ws2812 firmware:w5500 firmware:w6300 firmware:ch9120 \
+  firmware:wifi firmware:pico2w firmware:pico2wnet firmware:pico2wble \
+  firmware:wificlock firmware:protocols firmware:serialbridge firmware:busmaster \
+  firmware:busdevice firmware:presets firmware:cores firmware:assigncore \
+  firmware:sdcard firmware:audio firmware:pcm5102a firmware:midi firmware:hid \
+  firmware:hidgamepad firmware:nrf24 firmware:onewire firmware:dht \
+  firmware:ultrasonic firmware:gps firmware:can firmware:lab firmware:itm
 ```
 
 ## GPIO, PWM and ADC
@@ -252,6 +257,41 @@ inject touches by clicking or dragging the **LCD** panel.
 
 Reference board: `touch-lcd2`. Task: `task ui:touchlcd`.
 
+## ST7701 RGB LCD, GT911 and PCF85063 (LCD-4 boards)
+
+`lcd4` and `touch-lcd4` model Waveshare's RP2350-LCD-4 / RP2350-Touch-LCD-4
+(RP2350B, 480×480 IPS). The ST7701S panel is a 16-bit RGB parallel bus driven
+by PIO (DE, VSYNC, HSYNC, PCLK, data GP24–39) with a bit-banged 9-bit init
+link; it has no GRAM, so the model captures the streamed RGB565 frame. The
+touch version adds a GT911 controller on I2C1 at `0x5D` (multi-point reports
+are collapsed to the single point the host injects). Both boards also carry a
+QMI8658 IMU, an MCP2515/XL2515 CAN controller, a PCF85063 RTC on I2C1 at
+`0x51` (INT GP0, the `pcf85063` preset), RS485 on UART1 and a PWM buzzer on
+GP1.
+
+**Headless.** The boards carry board-specific panel and bus wiring:
+
+```sh
+rp2350sim -fw firmware/c/build/lcd4.elf -seconds 1 -board touch-lcd4 -lcd-png lcd4.png
+rp2350sim -fw build/touchlcd4.elf -seconds 4 -board touch-lcd4 \
+  -touch 240,240 -touch-at 2s -touch-hold 800ms -sensors
+```
+
+`-lcd-png` exports the captured frame; `-touch` uses native 480×480
+coordinates. The ST7701 panel has no TinyGo display driver yet:
+`firmware/touchlcd4` exercises GT911, QMI8658, PCF85063 and the CAN
+controller, while `firmware/c/lcd4` drives the panel over its PIO/DMA RGB
+stream. Waveshare's Pico SDK `lcd_image`, `lcd_touch`, `rtc_pcf85063` and LVGL
+demos also run against these models. The 1-bit SDIO microSD slot is not
+emulated (`sd:` is intentionally absent).
+
+**UI.** Boards declare `lcd: {kind: st7701rgb, ...}` and, on the touch model,
+`touch: {kind: gt911, ...}`; the PCF85063 is an `i2c_presets` entry. The LCD
+tab renders the captured frame and accepts taps, the Sensors tab reports
+GT911/QMI8658 state, and the Bus tab shows the RTC preset state. Use
+`--board lcd4` or `--board touch-lcd4` (tasks `task ui:touchlcd4`,
+`task run:touchlcd4`).
+
 ## HSTX and DVI
 
 **Headless.** The HSTX command expander and TMDS encoder are decoded into a
@@ -275,7 +315,7 @@ renders it headlessly.
 
 ![DVI tab with the stock HSTX example](images/dvi.png)
 
-## microSD and FAT16
+## microSD and FAT16/FAT32
 
 **Headless.** `-sd` attaches the GEEK-wiring card; `-touch-lcd2` includes the
 Touch-LCD-2 card. Back it with a host directory or a raw image:
@@ -290,14 +330,19 @@ A directory is packed into FAT16 at startup (FAT32 with `-sd-format fat32` or
 settle (~50 ms of virtual time). Files the firmware deletes are removed from
 the host directory; host files that were never on the card are not deleted, and
 symlinks are skipped. `-sd-dir` and `-sd-image` are mutually exclusive; without
-either, a built-in FAT16 card is used. Raw FAT16/FAT32 images are served as
-blocks and sync back to the host directory when one is configured. The Pico SDK
-FatFs fixture (`firmware/c/sdfat`) validates mount/read/write/unlink on both
-formats.
+either, a built-in FAT16 card is used. A raw FAT16/FAT32 image is served as
+blocks for the run (detected as FAT16 or FAT32); images built from a host
+directory sync back to that directory through the matching FAT16 or FAT32
+parser. The Pico SDK FatFs fixture (`firmware/c/sdfat`) validates
+mount/read/write/unlink on both formats.
 
-**UI.** Boards use `sd: {spi, cs, dir, [format]}` (or `image`). The **Sensors** tab shows
-the card size and source directory. Distributed boards use `sdcards/geek` and
-`sdcards/touch-lcd2` relative to the UI's working directory. Firmware writes
+**UI.** Boards use `sd: {spi, cs, dir, [format]}` (or `image`), with
+`format: fat16` (default) or `format: fat32`; `-sd-format fat32` overrides a
+board's format for one run. The **Sensors** tab shows the card size and source
+directory, and MCP `read_peripherals(kind="sensors")` reports the detected
+format (and `sync_sd` flushes host-backed writes immediately). Distributed
+boards use `sdcards/geek` and `sdcards/touch-lcd2` relative to the UI's working
+directory. Firmware writes
 sync back on the next interval; host edits are picked up on the next start.
 
 Reference board: `geek`, `touch-lcd2`. Task: `task run:sdcard`.
@@ -505,8 +550,10 @@ Reference firmware: pico-examples `sha/sha256` and `system/rand`,
 
 ## Flash and OTA
 
-**Headless.** `-flash PATH` loads a raw 16 MiB image and writes it back after a
-reset and at exit; `-flash-out PATH` only writes the final image. A flat image
+**Headless.** `-flash PATH` loads a raw flash image (16 MiB by default; a board
+sets `flash_size_mb` to 1, 2, 4, 8, 16 or 32 MiB) and writes the full configured
+array back after a reset and at exit; `-flash-out PATH` only writes the final
+image. A flat image
 is the default; a raw image may carry a real RP2350 picobin
 `PARTITION_TABLE`/`IMAGE_DEF` block loop or the emulator's `PT25` A/B table
 (see [cli.md](cli.md)). The synthetic bootrom serves the real table through
@@ -812,8 +859,8 @@ The token reference, transcripts and fake-peripheral recipes are in
 
 **Built-in presets.** `-i2c-preset` and `-spi-preset` attach an embedded
 device model directly, with no external process: `bme280`, `ssd1306`,
-`mpu6050`, `at24cx`, `mcp23017`, `pca9685`, `sht4x` and `ds3231` (I2C);
-`w25q16` and `mcp3008` (SPI). `-list-presets` prints the registry. For
+`mpu6050`, `at24cx`, `mcp23017`, `pca9685`, `sht4x`, `ds3231` and `pcf85063`
+(I2C); `w25q16` and `mcp3008` (SPI). `-list-presets` prints the registry. For
 example:
 
 ```sh
@@ -845,8 +892,9 @@ The address byte is `addr << 1`. `-bus-timeout` (1 s) bounds a request;
 NAKs/returns `0xff`. `tools/busfake` is a ready-made EEPROM/JEDEC device.
 
 The demo `firmware/presets` probes the original four models and, with the
-device lab presets, the six new ones; `task run:presets` and
-`task run:devicelab` print each result. **UI.** The **Bus** tab lists built-in presets and TCP bridges. A board with
+device lab presets, its six models; `pcf85063` is exercised by the LCD-4
+boards and `firmware/touchlcd4`. `task run:presets` and `task run:devicelab`
+print each result. **UI.** The **Bus** tab lists built-in presets and TCP bridges. A board with
 `i2c_presets`/`spi_presets` (for example `pico2-presets`) shows the attached
 models and needs no terminal. For a bridge, select it, press **Connect
 terminal**, queue `ACK`/`NAK`/hex tokens, then run the firmware. Each bridge
@@ -1078,20 +1126,25 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | UI board | Headless flags | Task |
 |---|---|---|
 | `pico2` | none | `task ui:blinky` |
+| `pico2-inputs` | `-board pico2-inputs` (controls; no device flag) | `task ui:inputs`, `task c:inputs` |
 | `pico2-lcd` | `-lcd` | `task ui:lcd` |
 | `pico2-ws2812` | `-ws2812 0` | `task ui:ws2812` |
 | `pico2-psram` | `-psram 8 -psram-cs 8 -psram-latency 6` | `task ui:psram` |
 | `geek` | `-lcd -sd -sd-dir build/sdcard-host` | `task ui:lcd`, `task run:sdcard` |
 | `touch-lcd2` | `-touch-lcd2 -touch x,y` | `task ui:touchlcd` |
+| `touch-lcd2-plugins` | `-touch-lcd2 -i2c-plugin ... -uart-plugin ...` (or `-board touch-lcd2-plugins`) | `task ui:pluginlcd` |
 | `lcd4` / `touch-lcd4` | `-board lcd4` / `-board touch-lcd4 -touch x,y` | `task run:touchlcd4`, `task ui:touchlcd4` |
 | `pico2-dvi` | `-dvi-png PATH` | `task ui:dvi`, `task ui:dvi:png` |
 | `pico2b` | `-rp2350b` | — (48-GPIO package) |
+| `pico2-adc` | `-board pico2-adc` (generated analog sources are board-defined) | `task ui:adc`, `task ui:adc:png` |
 | `pico2-w5500` | `-eth` | `task ui:w5500` |
 | `poe-eth` | `-w6300` | `task ui:w6300` |
 | `rp2350-eth` | `-ch9120` | `task ui:ch9120` |
 | `pico2w` | `-ch9120` (Wi-Fi transport) | `task ui:wifi` |
 | `pico2w-cyw` | `-cyw43439` | `task run:pico2w`, `task run:pico2wnet` |
 | `plusw` | `-rp2350b -cyw43439 -cyw43439-pins plusw` | `task run:plusw` |
+| `pico2w-lcd` | `-board pico2w-lcd` (CYW43439 + 320×240 ST7789; `-cyw43439` alone lacks the panel) | `task ui:wificlock`, `task ui:wificlock:png` |
+| `pico2-w-ble` | `-ble` | `task run:ble`, `task ui:ble` |
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` | `task ui:serial` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` | `task ui:bus` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` | — (built-in models) |
@@ -1102,9 +1155,11 @@ Reference firmware: `firmware/lab`; board `pico2-lcd-lab`; tasks `run:lab`,
 | `pico2-ultrasonic` | `-ultrasonic 6:7` | `task run:ultrasonic` |
 | `pico2-gps` | `-gps 1` | `task run:gps` |
 | `pico2-can` | `-can 17:20` | `task run:can` |
+| `pico2-nrf24` | `-nrf24 17:20:21` | `task run:nrf24`, `task ui:nrf24` |
 | `pico2-lcd-lab` | all timed devices | `task ui:lab`, `task run:lab` |
-| `pico2-analog` | `-logic-pins`, `-logic-uart`, `-logic-i2c`, `-logic-spi` | `task ui:scope`, `task ui:logic` |
+| `pico2-analog` | `-board pico2-analog` (analog source; `-logic-*` for captures) | `task ui:scope`, `task ui:logic` |
 | `pico2-audio` | `-audio-pwm 0 -audio-out PATH` | `task run:audio`, `task ui:audio` |
+| `pico2-pcm5102a` | `-audio-i2s 3,4,2,format=left,bits=auto -audio-rate 0 -audio-out PATH` | `task run:pcm5102a`, `task ui:pcm5102a` |
 | `pico2-midi` | `-usb-midi -midi-monitor` | `task run:midi`, `task ui:midi` |
 | `pico2-midi-uart` | `-midi-uart 1 -midi-monitor` | `task run:midi:uart`, `task ui:midi:uart` |
 

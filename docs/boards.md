@@ -20,11 +20,13 @@ and reference firmware. In short:
 | `pico2-lcd-lab` | `-onewire 2 -dht 3 -ultrasonic 5:6 -gps 1 -can 13:14` |
 | `pico2-dvi` | `-dvi-png PATH` |
 | `pico2b` | `-rp2350b` |
+| `pico2-adc` | `-board pico2-adc` (generated analog sources are board-defined) |
 | `pico2-audio` | `-audio-pwm 0 -audio-out PATH` |
 | `pico2-pcm5102a` | `-audio-i2s 3,4,2,format=left -audio-out PATH` |
 | `pico2-midi` | `-usb-midi -midi-monitor` |
 | `pico2-midi-uart` | `-midi-uart 1 -midi-monitor` |
 | `pico2-ws2812` | `-ws2812 0` |
+| `pico2-nrf24` | `-nrf24 17:20:21` |
 | `geek` | `-lcd -sd` (or `-sd-dir`) |
 | `touch-lcd2` | `-touch-lcd2` (plus `-touch`, `-sensors`, `-lcd-png`) |
 | `touch-lcd2-plugins` | `-touch-lcd2` plus `-i2c-plugin` / `-uart-plugin` |
@@ -37,13 +39,13 @@ and reference firmware. In short:
 | `pico2w` | `-ch9120` (legacy virtual Wi-Fi transport) |
 | `pico2w-cyw` | `-cyw43439` (on-board CYW43439 gSPI radio) |
 | `plusw` | `-rp2350b -cyw43439 -cyw43439-pins plusw` (Waveshare RP2350B-Plus-W) |
-| `pico2w-lcd` | `-cyw43439` (Wi-Fi clock with a 320×240 ST7789) |
+| `pico2w-lcd` | `-board pico2w-lcd` (CYW43439 + 320×240 ST7789; `-cyw43439` alone has no panel) |
 | `pico2-serial` | `-serial-tcp 1:127.0.0.1:0` |
 | `pico2-bus` | `-i2c-tcp`, `-spi-tcp` |
 | `pico2-presets` | `-i2c-preset`, `-spi-preset` |
 | `pico2-devicelab` | `-i2c-preset`, `-spi-preset` with options (see [peripherals.md](peripherals.md)) |
 | `pico2-plugins` | `-i2c-plugin`, `-spi-plugin`, `-uart-plugin` |
-| `pico2-analog` | `-logic-*` (the generated waveform is UI-only) |
+| `pico2-analog` | `-board pico2-analog` (generated sine plus logic pins) |
 | `pico2-psram` | `-psram 8 -psram-cs 8 -psram-latency 6` |
 
 ## Raspberry Pi Pico 2 (RP2350A)
@@ -52,7 +54,8 @@ No device flags are needed. The core brings up the RP2350 peripherals the
 TinyGo and Pico SDK runtimes use: GPIO/IO_BANK0/PADS, SIO (FIFOs, doorbells,
 spinlocks and both interpolators), NVIC/SCB, timers,
 clocks/PLL/XOSC, watchdog, UART0/1, SPI0/1, I2C0/1, PWM, ADC, DMA, USB device
-(CDC, MIDI, HID), and PIO0/1/2. TinyGo `-scheduler=cores` and Pico SDK
+(CDC, MIDI, HID, Mass Storage, CDC-NCM/ECM), TRNG/SHA-256, POWMAN/AON, HSTX and
+PIO0/1/2. TinyGo `-scheduler=cores` and Pico SDK
 `multicore_launch_core1` both boot core 1. Sub-word peripheral register writes
 replicate across the 32-bit register as on silicon (with `+0x4000` zero-fill
 qualifiers); SIO/SCS priority bytes and USB DPRAM/boot RAM keep their
@@ -63,9 +66,10 @@ lane-oriented memory writes.
 - ST7789VW 240×135 on SPI1: CS GP9, DC GP8, RST GP12, backlight GP25.
 - microSD on SPI0: SCK GP18, MOSI GP19, MISO GP20, CS GP23. The card is backed
   by the real host directory `sdcards/geek` by default: files are packed into
-  a FAT16 image at startup and firmware writes are mirrored back. `-sd-dir`
-  changes the directory; `-sd-image` uses a raw image instead. Use `-sd`
-  (runner) or the `geek` UI board.
+  a FAT16 image at startup (or FAT32 with `-sd-format fat32` / `format: fat32`)
+  and firmware writes are mirrored back. `-sd-dir` changes the directory;
+  `-sd-image` uses a raw image instead. Use `-sd` (runner) or the `geek` UI
+  board.
 - The 3-pin SWD/UART and 4-pin I2C headers are pass-through connectors to the
   target board, not on-board devices.
 - Use `-lcd` (runner) or the `geek` UI board; `-lcd-png out.png` exports the
@@ -161,9 +165,10 @@ example `firmware/c/psram` verifies the size and a 1 MiB pattern.
 ## microSD backing
 
 A card can be backed by a host directory (`sd.dir` in `boards.yaml`, or
-`-sd-dir PATH`). The directory is packed into a 16 MiB FAT16 image at startup
-and the image is mirrored back after firmware writes settle (about 50 ms of
-virtual time). Drop files into the directory before starting, or read files
+`-sd-dir PATH`). The directory is packed into a 16 MiB FAT16 image by default,
+or a 64 MiB FAT32 image with `format: fat32` in the board or `-sd-format fat32`
+on the runner, and the image is mirrored back after firmware writes settle
+(about 50 ms of virtual time). Drop files into the directory before starting, or read files
 the firmware creates while it runs; files deleted on the card are removed
 from the directory too. Host files that were not part of the card are never
 deleted, and symlinks are skipped. Startup rejects host trees whose regular
@@ -172,8 +177,10 @@ directory even if a parent directory is replaced by a symlink. Host edits made
 while the emulator is running are picked up on the next start, not live.
 
 The UI uses `sdcards/<board>` relative to its working directory by default.
-`-sd-image PATH` uses a raw FAT image instead; `image` and `dir` are mutually
-exclusive.
+`-sd-image PATH` uses a raw FAT16/FAT32 image instead for that run (detected by
+reading its boot sector); `image` and `dir` are mutually exclusive. Directory
+backing in FAT32 mode uses the FAT32 builder and write-back parser, while the
+default FAT16 mode uses the FAT16 one.
 
 ## Network endpoints
 
@@ -239,7 +246,7 @@ GP24 `WL_D` (bidirectional, also `HOST_WAKE`), GP25 `WL_CS` and GP29 `WL_CLK`.
 `internal/devices/cyw43439` speaks the gSPI command/status protocol, so the
 stock `github.com/soypat/cyw43439` driver (PIO `spi3w` + DMA) runs unmodified.
 
-What works today:
+What works:
 
 - Reset through `WL_REG_ON`, the bus test registers, backplane windowing and
   chip identity.
@@ -308,9 +315,9 @@ The guest may drive the radio from PIO with `GPIOBASE=16` (the upstream driver
 uses PIO window-relative pin indices and then remaps the pads); `firmware/plusw`
 covers that path with `-target=pico-plus2`.
 
-## Device lab (MCP23017, PCA9685, SHT4x, AT24C, DS3231, MCP3008)
+## Device lab (MCP23017, PCA9685, SHT4x, AT24C, DS3231, MCP3008, W25Q16)
 
-The `pico2-devicelab` board attaches six first-class I2C/SPI models, driven by
+The `pico2-devicelab` board attaches seven built-in I2C/SPI models, driven by
 the stock `tinygo.org/x/drivers` packages:
 
 | Device | Bus | Address | What it exercises |
@@ -321,8 +328,11 @@ the stock `tinygo.org/x/drivers` packages:
 | AT24C32 | I2C0 | 0x50 | two-byte addressing, page wrap, write-cycle address NACK |
 | DS3231 | I2C1 | 0x68 (SQW GP22) | BCD time on virtual time, alarms, INT/SQW |
 | MCP3008 | SPI0 CS 20 | — | start/SGL/DIFF framing, 10-bit results |
+| W25Q16 | SPI0 CS 17 | — | 2 MiB JEDEC SPI NOR flash (EF 40 15) |
 
-`firmware/presets` probes them and prints `at24c: devicelab-at24c`,
+The PCF85063 RTC preset is used on the LCD-4 boards (see above).
+`firmware/presets` probes the device-lab models and prints
+`at24c: devicelab-at24c`,
 `mcp23017: intf 01`, `pca9685: on 307 off 0`, `sht4x: 24.5 C 45.0 %`,
 `mcp3008: ch0 4992` and a DS3231 alarm. `task run:devicelab` runs the headless
 demo; `task ui:devicelab` opens the Bus tab, which shows each model's live
@@ -554,9 +564,11 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/piotest` | PIO API conformance (FIFOs, autopush/pull, IRQ, side-set) |
 | `firmware/ws2812` | WS2812B strip over PIO |
 | `firmware/audio` | GPIO square wave for the audio decoder and WAV export |
+| `firmware/pcm5102a` | PCM5102A left-justified stereo I2S tone |
 | `firmware/midi` | USB-MIDI traffic and UART MIDI echo |
 | `firmware/hid` | USB HID keyboard + mouse reports |
 | `firmware/hidgamepad` | USB HID gamepad reports |
+| `firmware/touchlcd4` | Touch-LCD-4 I2C/SPI devices (`GT911`, `QMI8658`, `PCF85063`, CAN; no TinyGo ST7701 driver) |
 | `firmware/cores` | `-scheduler=cores` and core 1 |
 | `firmware/assigncore` | `machine.AssignCore` pins goroutines to both cores |
 | `firmware/c/ble` | stock Pico W BTstack BLE client/server and LESC fixtures on the virtual controller |
@@ -585,4 +597,6 @@ stderr); the UI board key is `serial: [{uart: 1}]`.
 | `firmware/pico2wble` | CYW43439 Bluetooth shared-bus HCI (soypat driver) |
 | `firmware/plusw` | Waveshare RP2350B-Plus-W CYW43439 with PIO GPIOBASE 16 |
 | `firmware/wificlock` | Wi-Fi DHCP + NTP clock on ST7789 |
-| `firmware/c/*` | Pico SDK C examples (see [c.md](c.md)) |
+| `firmware/c/lcd4` | Pico SDK C Touch-LCD-4 panel/touch demo (ST7701 PIO+DMA stream, GT911) |
+| `firmware/c/sdfat` | Pico SDK FatFs mount/read/write/unlink on FAT16 and FAT32 SD backing |
+| `firmware/c/*` | the other Pico SDK C examples (see [c.md](c.md)) |

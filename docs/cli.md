@@ -84,8 +84,10 @@ core).
 `-mcp-stdio` and `-mcp-http HOST:PORT` replace the one-shot run loop with an
 interactive MCP server over the shared machine (firmware load, run, memory,
 console, buses, screenshots, boards and controls). Firmware output stays in the
-MCP buffers instead of stdout. See [mcp.md](mcp.md) for the tool catalog and
-client configuration.
+MCP buffers instead of stdout. `-mcp-stdio` cannot be combined with `-stdin` or
+`-mcp-http`. Without `-board`/`-boards` the machine starts on the `pico2`
+board, and device-selection flags are rejected in that mode; see [mcp.md](mcp.md)
+for the tool catalog and client configuration.
 
 ## Running and timing
 
@@ -141,9 +143,11 @@ usually runs faster than the emulated clock, so a 3 s run may take less than
 
 `expectations_matched` is `true` only when at least one `-expect` was given and
 all of them matched. `missing_expectations`, `halt_reason`, `network`,
-`flash_path` and `logic_trace` appear when relevant. A `-scenario`/`-do` run
-adds `scenario`, `scenario_steps`, `scenario_position`, `scenario_done` and
-`scenario_failed`.
+`flash_path` and `logic_trace` appear when relevant; fused-fast-path counters
+(`fused_lines`, `fused_pulses`, `fused_pixels`, `fused_engagements`,
+`fused_bails`, `fused_bail_*` and `fused_block`) appear when the fused path was
+used or bailed. A `-scenario`/`-do` run adds `scenario`, `scenario_steps`,
+`scenario_position`, `scenario_done` and `scenario_failed`.
 
 ## Console input
 
@@ -160,7 +164,7 @@ adds `scenario`, `scenario_steps`, `scenario_position`, `scenario_done` and
 
 | flag | meaning |
 |---|---|
-| `-scenario NAME` | run a named scenario from `boards.yaml` (see [boards-yaml.md](boards-yaml.md#scenarios)) |
+| `-scenario NAME` | run a named scenario from `boards.yaml` (needs `-board`; see [boards-yaml.md](boards-yaml.md#scenarios)) |
 | `-do ACTION` | add one inline action, e.g. `tap:centre` or `swipe:240,120->40,120`; repeatable |
 | `-list-scenarios` | print the scenario names and exit (all boards, or `-board ID`) |
 
@@ -181,7 +185,9 @@ Inline forms: `wait:150ms`, `wait-console:TEXT`, `wait-frame:N`, `wait-pixel:x,y
 `press:ID`, `release:ID`, `button:ID[,hold=D]`, `switch:ID=on|off`,
 `encoder:ID=N`, `adc:ID=VOLTS`, `bootsel:on|off|hold=D`, `console:TEXT`,
 `screenshot:PATH`, `assert-console:TEXT`, `assert-pixel:...`, `assert-pin:N=high|low`,
-`log:TEXT`.
+`log:TEXT`, plus the nRF24 actions `nrf24:rx,pipe=0,data=04 DE AD BE EF`
+(`data`/`payload` are hex bytes), `nrf24:ack,on=false`,
+`wait-nrf24:tx=1,timeout=2s` and `assert-nrf24:tx=1,failed=0`.
 
 A tap at virtual time zero can land while the firmware pulses the shared panel
 reset; the CST816D model re-reports a finger that is still down. Firmware that
@@ -242,8 +248,9 @@ In board mode, device-selection flags such as `-lcd`, `-sd`, `-eth`,
 rejected with exit code 2: the board already declares them, and mixing the two
 descriptions would be ambiguous. Run, assert and output flags still apply
 (`-seconds`, `-expect`, `-lcd-png`, `-sensors`, `-trace-pins`, `-logic-*`,
-`-cyw43439-pcap`, …), and `-sd-dir`, `-sd-image` and `-otp` may override the
-board's fixture for one run. See the [boards.yaml reference](boards-yaml.md)
+`-cyw43439-pcap`, …), and runtime/fixture overrides such as `-xip-latency`,
+`-sd-dir`, `-sd-image`, `-sd-format`, `-bootsel` and `-otp` may be used for one
+run. See the [boards.yaml reference](boards-yaml.md)
 and the [workflow guide](workflow_guide.md). `-check-boards` reports the failing
 line and a suggested fix, and exits 2 on error; the same checks power the UI
 board editor. `-board-schema` prints the JSON Schema for editor completion.
@@ -290,12 +297,12 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-ble-host-wake GPIO` | CYW43 HOST_WAKE pin (default 24) |
 | `-ble-seed N` | BLE controller PRNG seed (default 42) |
 | `-ble-hci-log PATH` | write HCI traffic to a pcapng file |
-| `-usb-hid` | log decoded USB HID reports (keyboard, mouse, gamepad) |
+| `-usb-hid` | log decoded USB HID reports (keyboard, mouse, media, gamepad) |
 | `-hid-out HEX` | send one host-to-device HID report after enumeration |
 | `-ws2812 GPIO` | decode a WS2812B strip driven on that pin |
 | `-otp PATH` | seed the OTP array from a JSON dump before boot |
 | `-otp-dump PATH` | write every programmed OTP row to a JSON file at exit |
-| `-flash PATH` | load a raw flash image matching the configured flash size and write it back after self-updates |
+| `-flash PATH` | load a raw flash image (up to the configured flash size) and write the final image back after resets and at exit |
 | `-flash-out PATH` | write the final flash image to this path without loading one |
 | `-snapshot-load PATH` | restore a machine snapshot at startup (no firmware needed) |
 | `-snapshot-save PATH` | write a machine snapshot at exit, at `-snapshot-at`, or on SIGUSR1 |
@@ -306,6 +313,7 @@ every UI board to its flags and demo firmware. These flags are for flag mode:
 | `-psram-cs GPIO` | QMI CS1 GPIO reported to firmware (default 8) |
 | `-rp2350b` | model the RP2350B QFN-80 package (48 GPIOs, PACKAGE_SEL=0) |
 | `-dvi-png PATH` | write the last HSTX/DVI frame to a PNG |
+| `-serial-tcp uart:addr[,uart:addr]` | bridge hardware UARTs (or `usb:addr`) to TCP; port `0` picks a free port |
 
 `-sd-dir` and `-sd-image` are mutually exclusive. `-eth` and `-w6300` are
 mutually exclusive, `-ble` and `-cyw43439` are mutually exclusive, and `-lcd`
@@ -461,7 +469,7 @@ rp2350sim -fw reader.elf -seconds 0.3 -otp otp.json
 ```
 
 `firmware/c/otp` expects blank rows on its demo run; after a dump, rerunning
-that same demo reports that its rows are no longer blank. Use the dump to seed
+that same demo reports that its rows are already programmed. Use the dump to seed
 firmware that reads the rows instead.
 
 `-otp-dump` writes `{"writes": N, "rows": [{"row": 1024, "raw": "0x096548",
@@ -505,9 +513,9 @@ IMU acceleration/temperature, battery voltage, PWM backlight and SD card state:
  "backlight":1}
 ```
 
-The UI-only `pico2-analog` board adds generated waveforms for the scope; every
-other UI board maps to the flags above (see
-[peripherals.md](peripherals.md#board-to-flag-map)).
+Board mode also applies generated `analog:` sources (for example `-board
+pico2-analog` or `-board pico2-adc`) and declared inputs/scenarios. See
+[peripherals.md](peripherals.md#board-to-flag-map) for the full board map.
 
 ### UART over TCP
 
@@ -622,13 +630,15 @@ rp2350sim -fw build/protocols.elf -seconds 5 \
 | `pca9685` | I2C | `0x40`–`0x4f` | 16-channel PWM, prescaler/SLEEP rules |
 | `sht4x` | I2C | `0x44`, `0x45` | command-only measurement, CRC-8 |
 | `ds3231` | I2C | `0x68` | BCD RTC on virtual time, alarms, SQW |
+| `pcf85063` | I2C | `0x51` | BCD RTC on virtual time, packed alarm, INT pin |
 | `w25q16` | SPI | any CS | 2 MiB JEDEC flash (EF 40 15) |
 | `mcp3008` | SPI | any CS | 10-bit 8-channel ADC |
 
 I2C options: `int`, `int_a`, `int_b`, `sqw` (GPIO for device pins), `file`
 (AT24C persistence), `inputs`/`pullups` (MCP23017 seeds), `toggle_ms`
 (MCP23017 input toggle), `wr_ms` (AT24C write cycle), `temp`/`rh` (SHT4x).
-SPI options: `volts` (MCP3008 channel voltages, colon separated).
+`pcf85063` uses `int` for its active-low interrupt pin. SPI options: `volts`
+(MCP3008 channel voltages, colon separated).
 
 ```sh
 rp2350sim -fw build/presets.elf -seconds 8 \
@@ -639,6 +649,7 @@ rp2350sim -fw build/presets.elf -seconds 8 \
 ```
 
 `firmware/presets` probes the original four plus the device lab models;
+`pcf85063` is exercised by the LCD-4 boards and `firmware/touchlcd4`.
 `task run:presets` and `task run:devicelab` build and run it. The Bus tab
 renders each attached preset's live state (EEPROM hex, RTC time, ADC counts,
 PWM pulse widths, expander ports) and lets you toggle MCP23017 inputs.
@@ -679,6 +690,7 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-sample N` | print the PC in 10M-cycle chunks (obeys input, expectations and the wall timeout) |
 | `-continue-after-halt` | keep peripherals (PIO/PWM/DMA) running after a core halts (implies `-allow-halt`) |
 | `-hang-cycles N` | report a tight poll loop after N cycles (default 30M, 0 disables) |
+| `-no-sm-fusion` | disable the fused scanline fast path (results are identical; bisection/performance switch, also `RP2350SIM_NO_FUSE`) |
 | `-profile` | collect PC samples and exact instruction coverage |
 | `-profile-interval N` | PC sampling period in cycles (default 4096) |
 | `-coverage PATH` | write an LCOV tracefile at exit |
@@ -690,9 +702,9 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-cpuprofile PATH` | write a Go CPU profile |
 | `-gdb ADDR` | serve the GDB remote protocol on `ADDR` (e.g. `127.0.0.1:3333`) |
 | `-version` | print the version and exit |
-| `-logic-pins 0,1,4,5` | sample these GPIOs into the logic analyzer trace |
+| `-logic-pins 0,1,4,5` | sample these GPIOs into the logic analyzer trace (at most 16 pins total including protocol pins) |
 | `-logic-out PATH` | write the trace file (default `logic-analyze-trace-<date>-<board>.txt`) |
-| `-logic-uart tx[,rx],baud` | decode a UART pin trace |
+| `-logic-uart tx[,rx],baud` | decode a UART pin trace (`tx,baud` samples one line for both, `tx,rx,baud` both) |
 | `-logic-i2c sda,scl` | decode an I2C pin trace |
 | `-logic-spi sck,mosi[,miso[,cs]]` | decode an SPI pin trace |
 | `-logic-rate HZ` | sample rate (default 2 MHz) |
@@ -809,7 +821,7 @@ required, plus `-audio-out` and/or `-audio-play`.
 |---|---|
 | `-audio-out PATH` | write the decoded capture as 16-bit PCM WAV |
 | `-audio-play` | play a DC-blocked, attenuated copy on the host after the run |
-| `-audio-i2s bclk,lrclk,data[,bits][,format=i2s\|left]` | I2S input; `bits` 16/20/24/32 or `auto`; `format=left` selects left-justified (PCM5102A FMT high) |
+| `-audio-i2s bclk,lrclk,data[,bits][,format=i2s\|left]` | I2S input; `bits=1..32` (fixed width) or `bits=auto` (default; detects 16/20/24/32), bare fourth number = fixed width; `format=i2s` (Philips, default) or `format=left` (left-justified, PCM5102A FMT high); also accepts `delay=0\|1` and `left=high\|low` |
 | `-audio-pdm data,clock[,decimation]` | PDM microphone bitstream, density averaged (default 64 clocks per sample) |
 | `-audio-pwm PIN` | PWM or plain GPIO pin: average the duty cycle over the sample period |
 | `-audio-rate HZ` | output sample rate (default 48000; `0` auto-detects I2S LRCK) |
@@ -827,7 +839,10 @@ left-justified framing (`format=left`, LRCK high = left), matching the
 PCM5102A FMT pin. With `bits=auto` (the default) the slot width is measured
 from the BCLK/LRCK ratio, and `-audio-rate 0` measures the LRCK rate; both are
 what the PCM5102A does itself. PDM is decoded from the bitstream. The capture
-is capped at ten minutes to bound memory.
+is capped at ten minutes to bound memory. `format` also accepts the aliases
+`philips`, `lj` and `left-justified`; the low-level `delay=0|1` and
+`left=high|low` options override the framing defaults when testing custom
+slots.
 
 ```sh
 # PCM5102A: left-justified, auto 16-bit slots and 44.1 kHz LRCK
@@ -866,8 +881,10 @@ descriptor.
 
 ### Environment variables
 
-Each legacy variable enables one debug stream without changing the level of
-the others. Setting `-log-level debug` enables all of them.
+The `RP2350SIM_*_LOG` variables each enable one debug stream without changing
+the level of the others. Setting `-log-level debug` enables all of them.
+`RP2350SIM_NO_FUSE` and `RP2350SIM_BOARDS` configure the fused-path kill switch
+and the board list.
 
 | variable | effect |
 |---|---|
@@ -881,6 +898,8 @@ the others. Setting `-log-level debug` enables all of them.
 | `RP2350SIM_PIO_LOG` | PIO state machine execution |
 | `RP2350SIM_I2C_LOG` | every I2C address, byte and STOP |
 | `RP2350SIM_DCP_LOG` | RP2350 double coprocessor operations (operands and result) |
+| `RP2350SIM_NO_FUSE` | same as `-no-sm-fusion` (disable the fused scanline fast path) |
+| `RP2350SIM_BOARDS` | board list file replacing the embedded `boards.yaml` (see [boards-yaml.md](boards-yaml.md)) |
 
 ## Examples
 

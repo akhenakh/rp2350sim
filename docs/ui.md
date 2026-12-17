@@ -3,9 +3,9 @@
 `rp2350sim-ui` is a Shirei desktop application that wraps the same emulator as
 the headless runner. It starts with a board picker, attaches that board's
 devices, and exposes the live machine through tabs: GPIO, LCD, DVI, sensors,
-Ethernet, LEDs, scope, logic analyzer, GPS, CAN, audio, MIDI, HID, BLE, OTP,
-built-in bus presets, Bus Pirate terminals, the debugger, the ITM trace, the
-profile and the firmware console. Live reload
+Ethernet/Wi-Fi, LEDs, scope, logic analyzer, GPS, CAN, nRF24, audio, MIDI, HID,
+BLE, OTP, built-in bus presets, Bus Pirate terminals, the debugger, the ITM
+trace, the profile, UART and the firmware console. Live reload
 (`--watch`) restarts the machine when the firmware file changes on disk.
 
 The UI is a separate Go module (`cmd/simui/`) so GUI dependencies never enter
@@ -148,16 +148,20 @@ reserved BOOTSEL id.
 | key | fields | tab |
 |---|---|---|
 | `package` | `qfn60` (RP2350A, 30 GPIOs) or `qfn80` (RP2350B, 48 GPIOs) | Board, GPIO |
+| `flash_size_mb` | 1, 2, 4, 8, 16 or 32 MiB external flash | Board status |
 | `hstx` | `true` enables the DVI tab (HSTX command-stream decoder) | DVI |
-| `lcd` | `spi`, `cs`, `dc`, `rst`, `width`, `height`, `rotation`, `backlight` | LCD |
-| `touch` | `bus`, `addr`, `int`, `rst`, `width`, `height`, `rotation` | LCD, Sensors |
+| `inputs` | buttons, switches, encoders, ADC pots and BOOTSEL (`inputs` table below) | Board |
+| `scenarios` | named touch/control/console automation runs | automation |
+| `lcd` | `kind` (`st7789` \| `st7701rgb`), `width`, `height`, `rotation`, `backlight`, `backlight_inverted`; ST7789 `spi`, `cs`, `dc`, `rst`; ST7701 `cs`, `sck`, `sda`, `de`, `vsync`, `hsync`, `pclk`, `data0` | LCD |
+| `touch` | `kind` (`cst816d` \| `gt911`), `bus`, `addr`, `int`, `rst`, `width`, `height`, `rotation`, `targets` | LCD, Sensors |
 | `imu` | `bus`, `addr`, `int`, `int2` | Sensors |
 | `battery` | `pin` (26–29), `divider`, `volts` | Sensors |
-| `sd` | `spi`, `cs`, `dir` (host directory) or `image` (raw FAT image) | Sensors |
+| `sd` | `spi`, `cs`, `dir` (host directory) or `image` (raw FAT image), `format` (`fat16`/`fat32`) | Sensors |
 | `ethernet` | `kind` (`w5500`/`w6300`), `spi`, `cs`; or `kind: ch9120` with `uart`, `cfg0`, `rst`, `tcpcs` | Ethernet |
-| `wifi` | `uart`, `cfg0`, `rst`, `tcpcs` | Wi-Fi |
+| `wifi` | `kind: ch9120` with `uart`, `cfg0`, `rst`, `tcpcs`; or `kind: cyw43439` with `reg_on`, `data`, `cs`, `clk`, `mac`, `ssid`, `password`, `hosts`, `dns`, `dns_rotate`, `dns_faults`, `no_hairpin`, `ntp_passthrough`, `no_net` | Wi-Fi |
+| `ble` | `addr`, `host_wake`, `seed` | BLE |
 | `ws2812` | `pin` | LEDs |
-| `audio` | `kind` (`i2s`/`pdm`/`pwm`), pins, `rate`, `bits`, `decimation` | Audio |
+| `audio` | `kind` (`i2s`/`pdm`/`pwm`), pins, `format` (`i2s`/`left`), `rate`, `bits`, `decimation` | Audio |
 | `midi` | `kind` (`usb`/`uart`), `uart` | MIDI |
 | `psram` | `size_mb`, `cs`, `latency` (extra cycles per access) | Board status |
 | `scope` | list of GPIO pins | default scope channels |
@@ -166,13 +170,17 @@ reserved BOOTSEL id.
 | `serial` | list of `{uart, listen}` | Console (UART TCP bridge) |
 | `i2c_tcp` | `{bus, addrs, listen \| connect}` | Bus |
 | `spi_tcp` | `{bus, cs, listen \| connect}` | Bus |
-| `i2c_presets` | list of `{bus, preset, addr}` (built-in target) | Bus |
-| `spi_presets` | list of `{bus, cs, preset}` (built-in target) | Bus |
-| `i2c_plugins` / `spi_plugins` | list of `{bus, addr or cs, file, url, config}` (Lua/WASM target) | Bus |
-| `serial_plugins` | list of `{uart, file, url, config}` (Lua/WASM serial target) | Console |
+| `i2c_presets` | list of `{bus, preset, addr, ...}` (built-in target) | Bus |
+| `spi_presets` | list of `{bus, cs, preset, volts?}` (built-in target) | Bus |
+| `i2c_plugins` / `spi_plugins` | list of `{bus, addr or cs, file, url, config}` (Lua/WASM target) | Plugins |
+| `serial_plugins` | list of `{uart, file, url, config}` (Lua/WASM serial target) | Plugins + UART |
+| `onewire` | list of `{pin, type, temperature}` (DS18B20) | Bus (Device logs) |
+| `dht` | list of `{pin, kind, humidity, temperature}` | Bus (Device logs) |
+| `ultrasonic` | list of `{trig, echo, distance_cm}` | Bus (Device logs) |
 | `gps` | `uart`, `lat`, `lon`, `altitude`, `speed_mps`, `course`, `satellites`, `fix`, `rate_ms` | GPS |
 | `can` | `bus`, `cs`, `int`, `peer_id`, `reply_id` | CAN |
-| `ble` | `addr`, `host_wake`, `seed` | BLE |
+| `nrf24` | `bus`, `cs`, `ce`, `irq`, `channel`, `ack`, `address` | nRF24 |
+| `otp` | `file`, inline `rows`, `persist` | OTP |
 
 `listen` defaults to `127.0.0.1:0` (a free port). `connect: host:port` makes the
 emulator dial an external device server instead of listening.
@@ -271,7 +279,7 @@ board diagram and drive the pins the firmware reads:
 | `button` | momentary press (or Space/Enter when focused) | one GPIO, active low by default |
 | `switch` | click toggles the position | one GPIO |
 | `encoder` | drag the knob, use the wheel, or `‹`/`›` | two GPIOs, one quadrature step per detent |
-| `adc` | slider | GP26–GP29; sets the voltage the ADC channels and scope read |
+| `adc` | slider | GP26–GP29 (qfn60) or GP40–GP47 (qfn80); sets the voltage the ADC channels and scope read |
 | `bootsel` | momentary press | QSPI chip select, not a GPIO |
 
 ```yaml
@@ -328,7 +336,8 @@ entry point and write count, as in the banner below.
 
 ### LCD
 
-The ST7789 framebuffer, only for boards with `lcd`. On a touch board, clicking
+The LCD framebuffer (ST7789 over SPI or ST7701 RGB parallel capture), only for
+boards with `lcd`. On a touch board, clicking
 or dragging the panel injects a finger at the corresponding native panel
 coordinate; the UI maps the displayed (rotated) frame back through the LCD
 `rotation`. Release injects a lift. Hovering the panel shows the display pixel,
@@ -649,7 +658,7 @@ it on `firmware/c/itmdemo`; `ui:trace:png` renders it.
 ### Bus
 
 The I2C/SPI tab is available on every board. Its **Board devices** card lists
-everything the board model attaches directly — LCD, touch, IMU, SD, CAN,
+everything the board model attaches directly — LCD, touch, IMU, SD, CAN, nRF24,
 1-Wire, DHT, ultrasonic, GPS, Ethernet, Wi-Fi, WS2812 and BLE — with the bus,
 chip select or GPIO it uses. A **Device logs** card below it shows the
 transaction log of the timed wire devices that have no tab of their own:
@@ -657,13 +666,15 @@ transaction log of the timed wire devices that have no tab of their own:
 keeps the decoded value and adds the raw payload (the nine scratchpad bytes,
 the five DHT bytes, or the echo pulse width in hex microseconds); **Copy**
 exports the visible lines and **Clear** empties the log. CAN frames,
-GPS sentences, WS2812 frames and BLE HCI traffic stay in their dedicated tabs.
+GPS sentences, WS2812 frames, nRF24 radio traffic and BLE HCI traffic stay in
+their dedicated tabs.
 When the board has no scripted, preset or TCP-bridged target, the tab still
 keeps a stable position and explains that those timed devices are modelled
 outside the I2C/SPI target registry. It lists the board's built-in presets
 (`i2c_presets` / `spi_presets`) and TCP bridges. A preset or plugin is
 attached directly to the emulated controller, so firmware sees a real BME280,
-SSD1306, MPU6050 or W25Q16 without an external script.
+RTC, EEPROM, IO expander, PWM driver, ADC, display or SPI flash without an
+external script.
 
 For TCP bridges, select a listening bridge and **Connect terminal** to act as
 the device: the panel shows the Bus Pirate request tokens and sends the

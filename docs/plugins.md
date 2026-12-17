@@ -9,7 +9,7 @@ the emulator. Two formats are supported:
 
 Both use the same small bus ABI. Desktop and the headless runner execute them
 with wazero's compiler; the browser uses the native WebAssembly engine, with
-JavaScript host imports bridging back to Go. This is how the four built-in
+JavaScript host imports bridging back to Go. This is how the built-in
 presets grow into a device ecosystem: anyone can share a BME280, a flash chip,
 a modem or a companion radio as a file.
 

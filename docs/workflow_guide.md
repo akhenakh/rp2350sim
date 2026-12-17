@@ -1,5 +1,9 @@
 # Developer workflow: flags, a board file, then scenarios
 
+[![rp2350sim from flags to scenarios](https://img.youtube.com/vi/IS0fc9i3D40/hqdefault.jpg)](https://www.youtube.com/watch?v=IS0fc9i3D40)
+
+Video walkthrough: [rp2350sim from flags to scenarios](https://www.youtube.com/watch?v=IS0fc9i3D40)
+
 This guide follows one developer through a custom RP2350 board: a CYW43439
 radio, a small LCD, an I2C battery gauge and a microSD card. The journey has
 three stages, and each one is a real workflow you can stop at:
@@ -28,7 +32,7 @@ For our board:
 | part | bus | pins | notes |
 |---|---|---|---|
 | ST7789 LCD | SPI1 | SCK 10, MOSI 11, CS 9, DC 8, RST 12, backlight 25 | 240×135, rotated 90° |
-| microSD | SPI0 | SCK 18, MOSI 19, MISO 16, CS 23 | FAT16 |
+| microSD | SPI0 | SCK 18, MOSI 19, MISO 16, CS 23 | FAT16 (default) or FAT32 |
 | CYW43439 | gSPI | REG_ON 36, DATA 37, CS 38, CLK 39 | Wi-Fi + BLE |
 | fuel gauge | I2C0 | SDA 4, SCL 5 | address `0x36` |
 | status LED | GPIO | GP25 | optional |
@@ -144,7 +148,8 @@ What each block buys you:
 - **`lcd`** attaches the ST7789 model. `width`/`height` are the logical size
   after `rotation`; the model handles native addressing.
 - **`sd`** packs the host directory into a FAT16 image at startup and mirrors
-  firmware writes back. Use `image:` instead of `dir:` for a fixed image.
+  firmware writes back; add `format: fat32` for a FAT32 volume, or use
+  `image:` instead of `dir:` for a fixed image.
 - **`i2c_plugins`** attaches a scripted device with no TCP bridge. The Lua file
   is resolved relative to this YAML, and `config` is passed to `new(config)`.
 - **`wifi`** attaches the CYW43439 at its host pins. The virtual AP answers
@@ -285,8 +290,9 @@ rejected:
 
 Run, assert and output flags still apply: `-seconds`, `-expect`, `-stdin`,
 `-input`, `-summary-file`, `-wall-timeout`, `-lcd-png`, `-sensors`, `-trace-pins`,
-`-logic-*`, `-cyw43439-pcap`, `-gdb`, and so on. `-sd-dir`/`-sd-image` and
-`-otp` can override the board's fixture for one run.
+`-logic-*`, `-cyw43439-pcap`, `-gdb`, and so on. Runtime/fixture overrides
+such as `-xip-latency`, `-sd-dir`/`-sd-image`/`-sd-format`, `-bootsel` and
+`-otp` can apply for one run.
 
 If the file has one board, `-board` may be omitted. With several boards the CLI
 asks for an id.
@@ -514,7 +520,7 @@ UI with `--scenario`, and the LCD tab's **Record** button writes one for you.
 
 ## 3. Stage 3 — board variants with YAML anchors
 
-The board file is now the source of truth. A variant is the same board with one
+The board file is the source of truth. A variant is the same board with one
 device changed: a healthy battery, a low battery, a gauge that is absent. YAML
 anchors and merge keys (`<<`) let one base board feed several variants. (The
 `scenarios:` key inside a board is a different thing: a scripted run of touch

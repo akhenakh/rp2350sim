@@ -152,9 +152,10 @@ saves pcapng/WAV artifacts and flushes a host-backed SD directory with
 mode with the dormant source and AON/Pstate wake deadlines.
 `sim_status.tbyb_pending` and `read_partitions` expose an unbought TBYB slot
 from the A/B OTA path (`firmware/c/ota_ab`). `load_board` /
-`create_board` accept the post-v0.8 board fields (`flash_size_mb`,
+`create_board` accept the documented board device blocks (`flash_size_mb`,
 `sd.format: fat32`, `lcd.kind: st7701rgb`, `touch.kind: gt911`, nRF24, I2S
-audio); `lcd4`, `touch-lcd4` and `pico2-pcm5102a` are built in.
+audio, `ble`, `otp`, `onewire`, `dht`, `ultrasonic`, `gps` and `can`);
+`lcd4`, `touch-lcd4` and `pico2-pcm5102a` are built in.
 
 ## UI thread safety
 

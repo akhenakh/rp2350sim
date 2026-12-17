@@ -42,8 +42,8 @@ rp2350sim -fw build/presets.elf -seconds 2 \
 ```
 
 Built-in I2C presets include `bme280`, `ssd1306`, `mpu6050`, `at24cx`,
-`mcp23017`, `pca9685`, `sht4x` and `ds3231`; SPI presets include `w25q16` and
-`mcp3008`. `-list-presets` prints the full registry. The same models are
+`mcp23017`, `pca9685`, `sht4x`, `ds3231` and `pcf85063`; SPI presets include
+`w25q16` and `mcp3008`. `-list-presets` prints the full registry. The same models are
 selectable in `boards.yaml` with `i2c_presets`/`spi_presets`, for example the
 `pico2-presets` and `pico2-devicelab` boards (`task run:presets`,
 `task run:devicelab`).

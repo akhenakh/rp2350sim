@@ -11,8 +11,8 @@ UI and packaging are the product.
 The closest upstream machine is `mps2-an505`: a Cortex-M33, but a different
 board. QEMU has no RP2350/Pico 2 machine, RP2350 bootrom, XIP/QMI interface,
 PIO, OTP, PSM/POWMAN, HSTX, RP2350 ADC/PWM/timers, USB device controller,
-CYW43439 radio, ST7789 panel, microSD card or the W5500/W6300/CH9120 Ethernet
-parts.
+CYW43439 radio, ST7789/ST7701 panels, GT911 touch, PCF85063 RTC, PCM5102A I2S
+audio, nRF24L01+, microSD card or the W5500/W6300/CH9120 Ethernet parts.
 
 Using QEMU would therefore still mean writing an RP2350 machine model and every
 one of those devices — only inside QEMU's QOM/C framework instead of this
@@ -67,7 +67,7 @@ every device and every cycle observable and reproducible.”
 ### QEMU is still part of the verification method
 
 QEMU did not disappear. `qemu-system-arm -M mps2-an505` is the differential
-oracle for instruction semantics — currently about 1,900 cases — alongside
+oracle for instruction semantics — about 1,900 cases — alongside
 `llvm-mc` encodings, the RP2350 datasheet, TinyGo and the Pico SDK examples.
 That is the right role for QEMU here: an independent check on the ISA, not the
 shipped engine.

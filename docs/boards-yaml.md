@@ -16,8 +16,8 @@ wiring, see [boards.md](boards.md); for the guided workflow, see
   embedded list). The board is the only hardware description for that run:
   device-selection flags are rejected with exit code 2, while run, assert and
   output flags (`-seconds`, `-expect`, `-lcd-png`, `-sensors`, …) still apply.
-  `-sd-dir`, `-sd-image` and `-otp` may override the board's fixture for one
-  run.
+  Runtime/fixture overrides such as `-xip-latency`, `-sd-dir`, `-sd-image`,
+  `-sd-format`, `-bootsel` and `-otp` may be used for one run.
 
 The rule exists so one run never mixes two descriptions of the same pin, chip
 select or I2C address.
@@ -116,16 +116,16 @@ has no tab.
 
 | device key | tab | peripheral |
 |---|---|---|
-| `lcd` | LCD | ST7789 over SPI |
-| `touch` | LCD + Sensors | CST816D touch on I2C, optional named tap targets |
+| `lcd` | LCD | ST7789 over SPI (default) or ST7701 RGB parallel panel (`kind: st7701rgb`) |
+| `touch` | LCD + Sensors | CST816D (default) or GT911 touch on I2C, optional named tap targets |
 | `imu` | Sensors | QMI8658 on I2C |
 | `battery` | Sensors | resistor-divider battery ADC |
-| `sd` | Sensors | microSD over SPI |
+| `sd` | Sensors | microSD over SPI, FAT16 or FAT32 backing |
 | `ethernet` | Ethernet | W5500, W6300 or CH9120 |
 | `wifi` | Wi-Fi | CYW43439 gSPI radio (Wi-Fi + BLE) or CH9120 virtual serial netdev |
 | `ble` | BLE | virtual CYW43 BLE controller (symbol hooks for BTstack) |
 | `ws2812` | LEDs | WS2812B pin decoder |
-| `audio` | Audio | I2S, PDM or PWM input |
+| `audio` | Audio | I2S (PCM5102A-compatible), PDM or PWM input |
 | `midi` | MIDI | USB or UART MIDI |
 | `psram` | Board status | QSPI PSRAM on QMI CS1 |
 | `serial` | Console | UART TCP bridge |
@@ -489,8 +489,9 @@ psram:
 
 ## `analog`
 
-Generated analog sources for the Scope tab and the ADC. The same definitions
-work in headless snapshots.
+Generated analog sources for the Scope tab and the ADC, also applied by the
+headless runner in board mode. The same definitions work in headless UI
+snapshots.
 
 | field | type | default | meaning |
 |---|---|---|---|
@@ -713,6 +714,7 @@ Built-in presets:
 | `pca9685` | I2C | `0x40`–`0x4f` | frequency, prescale, sleep/awake, 16 pulse widths |
 | `sht4x` | I2C | `0x44`, `0x45` | temperature, humidity, measurements, heater/window |
 | `ds3231` | I2C | `0x68` | UTC time, control/status, SQW/INT, alarm count |
+| `pcf85063` | I2C | `0x51` | UTC time, control/status, packed alarm, INT |
 | `w25q16` | SPI | any CS | — |
 | `mcp3008` | SPI | any CS | VREF, sample count, 8 channel voltages and counts |
 
@@ -721,7 +723,8 @@ write-cycle time (the default 2 ms matches the TinyGo driver's wait, the
 datasheet allows up to 10 ms at 3.3 V). `mcp23017` seeds `inputs`/`pullups`,
 drives `int` (or separate `int_a`/`int_b`) and flips GPA0 every `toggle_ms`
 for interrupt tests. `ds3231` needs `sqw` for the INT/SQW pin and runs on
-virtual time; `sht4x` takes `temp`/`rh` and `pca9685` accepts any address
+virtual time; `pcf85063` uses `int` for its active-low interrupt pin and runs
+on virtual time; `sht4x` takes `temp`/`rh` and `pca9685` accepts any address
 from `0x40` to `0x4f`. `mcp3008` takes up to eight `volts` values (0..5 V).
 
 ```yaml
@@ -733,7 +736,9 @@ spi_presets:
   - { bus: 0, cs: 20, preset: mcp3008, volts: [0.25, 0.5, 1.0, 1.5] }
 ```
 
-The embedded `pico2-devicelab` board wires all of these.
+The embedded `pico2-devicelab` board wires the device-lab models (MCP23017,
+PCA9685, SHT4x, AT24C, DS3231, MCP3008 and W25Q16); `pico2-presets` wires the
+default four, and the LCD-4 boards attach `pcf85063`.
 
 Run `rp2350sim -list-presets` for the current list.
 
@@ -753,7 +758,7 @@ onewire:
 | `type` | `ds18b20` | `ds18b20` | device model |
 | `temperature` | float | `22.5` | reported Celsius value |
 
-Only one device per pin is supported today; duplicate pins are a validation
+Only one device per pin is supported; duplicate pins are a validation
 error.
 
 ## `dht` and `ultrasonic`

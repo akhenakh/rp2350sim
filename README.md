@@ -65,6 +65,13 @@ task ui:logic
 `-fw` accepts `.uf2`, `.elf` or raw binaries. The content of `println`/`printf`
 goes to stdout; emulator diagnostics stay on stderr.
 
+## Try it in the browser
+
+The desktop UI also runs as a WebAssembly demo — the same window, no install.
+The default demo boots a mate-in-1 chess game on the Touch-LCD-2:
+
+[Open the web demo](https://akhenakh.github.io/rp2350sim/demo/) · [rp9ux tutorial demo](https://akhenakh.github.io/rp2350sim/demo/?board=touch-lcd2&fw=firmware/rp9ux-tutorial.elf&tab=lcd) · [GEEK LCD demo](https://akhenakh.github.io/rp2350sim/demo/?board=geek&fw=firmware/lcd.elf&tab=lcd)
+
 ## Features
 
 - **Cortex-M33 core** — RP2350/Pico 2 at 150 MHz, deterministic virtual time,
@@ -72,11 +79,13 @@ goes to stdout; emulator diagnostics stay on stderr.
   instruction by instruction against QEMU.
 - **Stock firmware** — unmodified `tinygo build -target=pico2` programs and Pico
   SDK C binaries, including RTOS firmware such as Zephyr.
-- **Peripherals** — GPIO, PIO0/1/2, DMA, PWM, paced ADC, UART, SPI, I2C, USB
-  device (CDC, MIDI, HID, Mass Storage, NCM/ECM networking), ST7789 LCDs, CST816D touch, QMI8658 IMU, microSD with
-  a host-backed FAT16 directory, an nRF24L01+ radio, OTP fuses, QSPI PSRAM,
+- **Peripherals** — GPIO/SIO, PIO0/1/2, DMA, PWM, paced ADC, UART, SPI, I2C,
+  USB device (CDC, MIDI, HID, Mass Storage, NCM/ECM networking), ST7789/ST7701
+  RGB LCDs, CST816D/GT911 touch, QMI8658 IMU, PCF85063 RTC, PCM5102A I2S audio,
+  microSD with host-backed FAT16/FAT32 directories, an nRF24L01+ radio, OTP
+  fuses, QSPI PSRAM, configurable 1–32 MiB flash with XIP cache timing,
   TRNG/SHA-256, AON timer and low-power sleep/dormant/Pstate modes, watchdog,
-  HSTX DVI, bootrom flash services and A/B partitions.
+  HSTX DVI, bootrom flash services and A/B TBYB partitions.
 - **Networking** — W5500, W6300 and CH9120 Ethernet models, plus the Pico 2 W's
   **CYW43439** at the gSPI pins: the stock TinyGo Wi-Fi driver, a virtual access
   point (DHCP, DNS, NTP, ARP) and a **gVisor userland TCP/IP stack** with NAT to
@@ -92,7 +101,8 @@ goes to stdout; emulator diagnostics stay on stderr.
 - **Profiling** — exact instruction/line coverage, LCOV export, sampled
   per-function cycles, IRQ latency histogram and stack watermarks.
 - **Scripted devices** — Lua and compiled-WASM I2C, SPI and UART device models,
-  plus built-in presets (BME280, SSD1306, MPU6050, W25Q16), timed
+  plus 11 built-in presets (BME280, SSD1306, MPU6050, W25Q16, AT24Cxx,
+  MCP23017, PCA9685, SHT4x, DS3231, PCF85063, MCP3008), timed
   1-Wire/DHT/HC-SR04/GPS/CAN fixtures and a scripted nRF24L01+ air/peer.
 - **Headless and scriptable** — expect-style console assertions, JSON run
   summaries, PNG/WAV/VCD/pcapng artifacts and a full CI smoke suite. Named
@@ -110,10 +120,17 @@ goes to stdout; emulator diagnostics stay on stderr.
 The full user guide is in **[docs/](docs/README.md)** and published at
 <https://akhenakh.github.io/rp2350sim/>.
 
+New here? Start with the [workflow guide](docs/workflow_guide.md): it takes
+you from one CLI command to a shared board file and scripted CI scenarios.
+If you are using an AI coding agent, give it [FOR_AGENTS.md](FOR_AGENTS.md)
+so it can load boards, run firmware, inspect the machine and drive
+scenarios through the CLI and MCP.
+
 | I want to… | Read |
 |---|---|
+| **start here:** go from CLI flags to a board file and CI scenarios | [docs/workflow_guide.md](docs/workflow_guide.md) |
 | install, build, use TinyGo | [docs/README.md](docs/README.md), [docs/tinygo.md](docs/tinygo.md) |
-| go from CLI flags to a board file and CI scenarios | [docs/workflow_guide.md](docs/workflow_guide.md) |
+| have an LLM/agent assist with the simulator | [FOR_AGENTS.md](FOR_AGENTS.md) |
 | understand why this is not QEMU-based | [docs/FAQ.md](docs/FAQ.md) |
 | use the CLI and its flags | [docs/cli.md](docs/cli.md) |
 | tour the desktop UI | [docs/ui.md](docs/ui.md) |
