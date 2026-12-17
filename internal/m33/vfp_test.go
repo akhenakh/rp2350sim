@@ -429,6 +429,16 @@ func TestVFPSelect(t *testing.T) {
 		{"gt taken", 0xFE33, 0x3A84, 0, 6, 7, 8, 2},
 		{"gt zeq", 0xFE33, 0x3A84, flagZ, 6, 7, 8, 3},
 		{"gt n!=v", 0xFE33, 0x3A84, flagN, 6, 7, 8, 3},
+		// Register-field boundaries (D/N/M split bits).
+		// vselgt.f32 s31, s0, s15 (destination overlaps Sm)
+		{"gt s31 overlaps Sm", 0xFE70, 0xFA27, 0, 31, 0, 15, 2},
+		{"gt s31 not taken", 0xFE70, 0xFA27, flagZ, 31, 0, 15, 3},
+		// vseleq.f32 s31, s16, s31
+		{"eq s31 overlaps Sm", 0xFE48, 0xFA2F, flagZ, 31, 16, 31, 2},
+		// vselvs.f32 s16, s31, s0
+		{"vs s31 source", 0xFE1F, 0x8A80, flagV, 16, 31, 0, 2},
+		// vselge.f32 s0, s31, s16
+		{"ge s31 source", 0xFE2F, 0x0A88, 0, 0, 31, 16, 2},
 	}
 	for _, tc := range cases {
 		cpu := New(newTestBus())
@@ -442,15 +452,44 @@ func TestVFPSelect(t *testing.T) {
 		if got := math.Float32frombits(cpu.S[tc.sd]); got != tc.want {
 			t.Errorf("%s: s%d = %v, want %v", tc.name, tc.sd, got, tc.want)
 		}
+		if cpu.APSR != tc.apsr || cpu.FPSCR != 0 {
+			t.Errorf("%s modified flags: APSR=%#x FPSCR=%#x", tc.name, cpu.APSR, cpu.FPSCR)
+		}
 	}
 }
 
 func TestVFPSelectRejectsBadSize(t *testing.T) {
-	for _, hw2 := range []uint16{0x0B01, 0x0901, 0x0A10} {
+	for _, hw2 := range []uint16{0x0B01, 0x0901, 0x0A10, 0x0A40} {
 		cpu := New(newTestBus())
 		cpu.exec32Coproc(0xFE00, hw2)
 		if !cpu.Halted {
 			t.Fatalf("hw2 %04x: VSEL did not halt", hw2)
+		}
+	}
+}
+
+// TestVFPDispatchFESpace exhausts the FE instruction-space low byte. Bit 7
+// selects VRINT (1) from VSEL (0); every valid form must execute and every
+// reserved encoding must halt instead of falling into the wrong decoder.
+func TestVFPDispatchFESpace(t *testing.T) {
+	for low := 0; low <= 0xFF; low++ {
+		hw1 := uint16(0xFE00 | low)
+		cpu := New(newTestBus())
+		if low&0x80 == 0 {
+			// VSEL<c>.F32 takes a valid .F32 hw2.
+			cpu.exec32Coproc(hw1, 0x0A00)
+			if cpu.Halted {
+				t.Fatalf("VSEL %04x halted: %s", hw1, cpu.HaltReason)
+			}
+			continue
+		}
+		validRound := low&0xB0 == 0xB0 && low&0xF >= 8 && low&0xF <= 11
+		cpu.exec32Coproc(hw1, 0x0A40)
+		if validRound && cpu.Halted {
+			t.Fatalf("VRINT %04x halted: %s", hw1, cpu.HaltReason)
+		}
+		if !validRound && !cpu.Halted {
+			t.Fatalf("reserved %04x did not halt", hw1)
 		}
 	}
 }
