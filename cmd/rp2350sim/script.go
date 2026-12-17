@@ -6,7 +6,9 @@ import (
 
 	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/board"
+	"github.com/akhenakh/rp2350sim/internal/debug"
 	"github.com/akhenakh/rp2350sim/internal/devices"
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
 
@@ -126,13 +128,14 @@ func (bc *boardControls) StepEncoder(id string, delta int) bool {
 // debugMu is already held), so sending console bytes must not take that lock
 // again.
 type cliScriptHost struct {
-	chip     *rp2350.Chip
-	lcd      devices.Display
-	touch    devices.TouchController
-	nrf      *devices.NRF24
-	controls *boardControls
-	console  func([]byte)
-	logf     func(string)
+	chip      *rp2350.Chip
+	debugInfo *debug.Info
+	lcd       devices.Display
+	touch     devices.TouchController
+	nrf       *devices.NRF24
+	controls  *boardControls
+	console   func([]byte)
+	logf      func(string)
 }
 
 func (h *cliScriptHost) Cycles() uint64 { return h.chip.Cycles }
@@ -232,6 +235,11 @@ func (h *cliScriptHost) NRF24Status() automation.NRF24Status {
 		Present: true, TX: c.TX, RX: c.RX, Failed: c.Failed,
 		LastTX: c.LastTX, LastRX: c.LastRX, ACK: c.ACK, ACKPayload: c.ACKPayload,
 	}
+}
+
+func (h *cliScriptHost) InjectFault(spec faultinj.Spec) error {
+	_, err := faultinj.Inject(h.chip, spec, h.debugInfo)
+	return err
 }
 
 func (h *cliScriptHost) Logf(format string, args ...any) {

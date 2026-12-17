@@ -823,6 +823,14 @@ func main() {
 		log.Error("fault", slog.Any("err", ferr))
 		exit(2)
 	}
+	if boardMode && boardDef != nil && *snapshotLoad == "" {
+		boardFaults, berr := resolveBoardFaults(boardDef, dbgInfo)
+		if berr != nil {
+			log.Error("board fault", slog.Any("err", berr))
+			exit(2)
+		}
+		faultConfigs = append(boardFaults, faultConfigs...)
+	}
 	faultPlans, ferr := buildFaultPlans(faultConfigs)
 	if ferr != nil {
 		log.Error("fault", slog.Any("err", ferr))
@@ -1948,7 +1956,7 @@ func main() {
 		}
 		if len(steps) > 0 {
 			host := &cliScriptHost{
-				chip: c, lcd: lcd, touch: touch, nrf: nrf24, controls: controls,
+				chip: c, debugInfo: dbgInfo, lcd: lcd, touch: touch, nrf: nrf24, controls: controls,
 				console: func(data []byte) {
 					c.SendUART(0, data)
 					usbPending = append(usbPending, data...)
@@ -2129,9 +2137,7 @@ func main() {
 			logFaultConfigs(log, faultConfigs)
 		}
 	}
-	if len(faultConfigs) > 0 || *snapshotLoad != "" {
-		installFaultLogger(c, log)
-	}
+	installFaultLogger(c, log)
 	start := time.Now()
 	timedOut := false
 	if *sampleN == 0 {

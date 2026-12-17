@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"time"
+
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 )
 
 // CyclesPerMillisecond is the emulated system clock rate the scenarios
@@ -58,6 +60,8 @@ type Host interface {
 	NRF24ACK(enabled bool, payload []byte) bool
 	// NRF24Status returns the radio counters and last payloads.
 	NRF24Status() NRF24Status
+	// InjectFault resolves and arms one deterministic CPU fault trigger.
+	InjectFault(spec faultinj.Spec) error
 	// Logf records a script line.
 	Logf(format string, args ...any)
 }
@@ -467,6 +471,14 @@ func (r *Runner) runStep(now uint64) bool {
 		}
 		r.pc++
 		r.logf("assert nrf24 tx=%d rx=%d failed=%d", st.TX, st.RX, st.Failed)
+		return true
+
+	case KindFault:
+		if err := r.host.InjectFault(s.Fault); err != nil {
+			return stepErr("fault: %v", err)
+		}
+		r.pc++
+		r.logf("fault %s", s.Fault.KV())
 		return true
 
 	case KindLog:

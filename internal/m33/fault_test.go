@@ -537,6 +537,56 @@ func TestFaultPlanSnapshotProgress(t *testing.T) {
 	}
 }
 
+func TestAddFaultsPreservesProgress(t *testing.T) {
+	const base = 0x20000160
+	bus := newExecBus()
+	bus.Write16(base, 0x3001)   // adds r0, #1
+	bus.Write16(base+2, 0x3002) // adds r0, #2
+	c := New(bus)
+	c.R[15] = base
+	if err := c.AddFaults(FaultSpec{PC: base, Nth: 2, Kind: FaultSkip}); err != nil {
+		t.Fatal(err)
+	}
+	c.Step() // first occurrence: seen=1, not fired
+	st := c.Faults().Status()
+	if len(st) != 1 || st[0].Seen != 1 || st[0].Fired {
+		t.Fatalf("initial progress = %+v", st)
+	}
+	// A failed batch must not append anything.
+	if err := c.AddFaults(
+		FaultSpec{PC: base + 2, Nth: 1, Kind: FaultRegZero, Reg: 0, When: FaultAfter},
+		FaultSpec{PC: base, Nth: 2, Kind: FaultSkip},
+	); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate batch error = %v", err)
+	}
+	if st := c.Faults().Status(); len(st) != 1 || st[0].Seen != 1 {
+		t.Fatalf("failed batch changed plan: %+v", st)
+	}
+	if err := c.AddFaults(FaultSpec{PC: base + 2, Nth: 1, Kind: FaultRegZero, Reg: 0, When: FaultAfter}); err != nil {
+		t.Fatal(err)
+	}
+	st = c.Faults().Status()
+	if len(st) != 2 || st[0].Seen != 1 || st[0].Fired || st[1].Seen != 0 || st[1].Fired {
+		t.Fatalf("merged progress = %+v", st)
+	}
+	c.Step() // base+2 adds r0,#2 then register fault clears r0
+	if c.R[0] != 0 {
+		t.Fatalf("new trigger did not fire: r0=%#x", c.R[0])
+	}
+	st = c.Faults().Status()
+	if st[0].Seen != 1 || st[0].Fired || !st[1].Fired {
+		t.Fatalf("after merged step = %+v", st)
+	}
+	// No plan + AddFaults creates a fresh plan.
+	c2 := New(bus)
+	if err := c2.AddFaults(FaultSpec{PC: base, Nth: 1, Kind: FaultSkip}); err != nil {
+		t.Fatal(err)
+	}
+	if c2.Faults() == nil || len(c2.Faults().Status()) != 1 {
+		t.Fatalf("AddFaults on empty CPU = %+v", c2.Faults())
+	}
+}
+
 func mustPlan(t *testing.T, specs ...FaultSpec) *FaultPlan {
 	t.Helper()
 	p, err := NewFaultPlan(specs)

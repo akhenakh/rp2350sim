@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/akhenakh/rp2350sim/internal/board"
 	"github.com/akhenakh/rp2350sim/internal/debug"
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/m33"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
@@ -128,6 +130,39 @@ func TestBuildAndInstallFaultPlans(t *testing.T) {
 	}, info)
 	if _, err := buildFaultPlans(faults); err != nil {
 		t.Fatalf("same PC with different nth rejected: %v", err)
+	}
+}
+
+func TestResolveBoardFaults(t *testing.T) {
+	info := &debug.Info{Functions: []debug.Function{
+		{Name: "main.worker", Linkage: "main.worker", Addr: 0x10000100},
+	}}
+	bit := 7
+	b := &board.BoardDef{ID: "fault-lab", Faults: []faultinj.Spec{
+		{PC: "main.worker", Kind: "reg-bitflip", Reg: "r3", Bit: &bit, When: "after", Nth: 2},
+		{Core: 1, PC: "0x10000200", Kind: "skip", Nth: 1},
+	}}
+	got, err := resolveBoardFaults(b, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("resolved board faults = %+v", got)
+	}
+	if got[0].core != 0 || got[0].spec.PC != 0x10000100 || got[0].spec.Kind != m33.FaultRegBitFlip ||
+		got[0].spec.Reg != 3 || got[0].spec.Bit != 7 || got[0].spec.When != m33.FaultAfter || got[0].spec.Nth != 2 {
+		t.Fatalf("fault0 = %+v", got[0])
+	}
+	if got[1].core != 1 || got[1].spec.PC != 0x10000200 || got[1].spec.Kind != m33.FaultSkip {
+		t.Fatalf("fault1 = %+v", got[1])
+	}
+	if _, err := resolveBoardFaults(&board.BoardDef{Faults: []faultinj.Spec{
+		{PC: "missing_symbol", Kind: "skip", Nth: 1},
+	}}, info); err == nil {
+		t.Fatal("unresolved board fault symbol accepted")
+	}
+	if none, err := resolveBoardFaults(b, nil); err == nil || none != nil {
+		t.Fatalf("nil info should reject symbol fault: %v %+v", err, none)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/akhenakh/rp2350sim/internal/automation"
 	"github.com/akhenakh/rp2350sim/internal/devices"
 	"github.com/akhenakh/rp2350sim/internal/devices/cyw43439"
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/otpfile"
 	"gopkg.in/yaml.v3"
 )
@@ -57,6 +58,10 @@ type BoardDef struct {
 	Audio       *AudioDevice       `yaml:"audio"`
 	MIDI        *MIDIDevice        `yaml:"midi"`
 	OTP         *OTPDevice         `yaml:"otp"`
+	// Faults are deterministic CPU triggers installed before each boot of
+	// this board. Scenario `fault` steps can arm additional triggers at run
+	// time.
+	Faults []faultinj.Spec `yaml:"faults"`
 	// Scenarios are named scripted touch/input runs. They run from the CLI
 	// with -scenario NAME or from the UI's LCD tab.
 	Scenarios []automation.Scenario `yaml:"scenarios"`
@@ -768,6 +773,9 @@ func parseBoards(data []byte, baseDir string) ([]BoardDef, error) {
 			if err := PrepareOTP(b.OTP, baseDir); err != nil {
 				return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
 			}
+		}
+		if err := faultinj.ValidateList(b.Faults); err != nil {
+			return nil, fmt.Errorf("boards: %s: %w", b.ID, err)
 		}
 		if b.BLE != nil {
 			if b.Wifi != nil && b.Wifi.Kind == "cyw43439" {

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 )
 
 // Kind is one scripted action.
@@ -37,6 +39,7 @@ const (
 	KindNRF24
 	KindWaitNRF24
 	KindAssertNRF24
+	KindFault
 )
 
 var kindNames = map[Kind]string{
@@ -63,6 +66,7 @@ var kindNames = map[Kind]string{
 	KindNRF24:         "nrf24",
 	KindWaitNRF24:     "wait_nrf24",
 	KindAssertNRF24:   "assert_nrf24",
+	KindFault:         "fault",
 }
 
 // String returns the YAML key for the action.
@@ -133,6 +137,9 @@ type Step struct {
 	FailSet   bool
 	TXPayload []byte
 	RXPayload []byte
+
+	// Fault is the CPU trigger armed by a KindFault step.
+	Fault faultinj.Spec
 }
 
 // Verb returns a compact label used by the UI progress line.
@@ -162,6 +169,8 @@ func (s Step) Verb() string {
 			return "nrf24 ack off"
 		}
 		return fmt.Sprintf("nrf24 rx pipe %d % X", s.Pipe, s.Data)
+	case KindFault:
+		return "fault " + s.Fault.KV()
 	default:
 		return s.Kind.String()
 	}
@@ -328,12 +337,32 @@ func (s *Step) UnmarshalYAML(node *yaml.Node) error {
 	case "assert_nrf24", "assert-nrf24":
 		s.Kind = KindAssertNRF24
 		err = s.decodeNRF24Gate(value, true)
+	case "fault":
+		s.Kind = KindFault
+		err = s.decodeFault(value)
 	default:
 		return fmt.Errorf("unknown step %q", key)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
+	return nil
+}
+
+func (s *Step) decodeFault(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		f, err := faultinj.ParseKV(node.Value)
+		if err != nil {
+			return err
+		}
+		s.Fault = f
+		return nil
+	}
+	var f faultinj.Spec
+	if err := node.Decode(&f); err != nil {
+		return err
+	}
+	s.Fault = f
 	return nil
 }
 
@@ -1070,6 +1099,8 @@ func (s Step) yamlValue() any {
 			kv = append(kv, "timeout", FormatDuration(s.Timeout))
 		}
 		return mappingNode(kv...)
+	case KindFault:
+		return s.Fault.YAMLNode()
 	case KindConsole, KindLog, KindScreenshot, KindAssertPin:
 		if s.Kind == KindAssertPin {
 			level := "low"

@@ -217,6 +217,10 @@ func Compile(steps []Step, targets []Target, geom Geometry, inputs map[string]st
 			if s.Text == "" {
 				return nil, fmt.Errorf("step %d: %s needs text", i+1, s.Kind)
 			}
+		case KindFault:
+			if err := s.Fault.Validate(); err != nil {
+				return nil, fmt.Errorf("step %d: fault: %w", i+1, err)
+			}
 		}
 	}
 	return out, nil

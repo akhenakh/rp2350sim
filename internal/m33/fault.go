@@ -176,24 +176,65 @@ func NewFaultPlan(specs []FaultSpec) (*FaultPlan, error) {
 		entries: make([]faultEntry, 0, len(specs)),
 		byPC:    make(map[uint32][]int, len(specs)),
 	}
+	if err := p.Add(specs); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// Add appends triggers to an existing plan, preserving the runtime Seen/Fired
+// state of entries already installed. It validates the whole batch before
+// mutating the plan and rejects duplicate (PC, Nth) triggers.
+func (p *FaultPlan) Add(specs []FaultSpec) error {
+	if len(specs) == 0 {
+		return nil
+	}
+	if p.byPC == nil {
+		p.byPC = make(map[uint32][]int)
+	}
 	type trigger struct {
 		pc  uint32
 		nth uint64
 	}
-	seen := make(map[trigger]struct{}, len(specs))
+	seen := make(map[trigger]struct{}, len(p.entries)+len(specs))
+	for _, e := range p.entries {
+		seen[trigger{pc: e.spec.PC, nth: e.spec.Nth}] = struct{}{}
+	}
+	next := make([]faultEntry, 0, len(specs))
 	for i, spec := range specs {
 		if err := spec.Validate(); err != nil {
-			return nil, fmt.Errorf("fault %d: %w", i+1, err)
+			return fmt.Errorf("fault %d: %w", i+1, err)
 		}
 		key := trigger{pc: spec.PC, nth: spec.Nth}
 		if _, dup := seen[key]; dup {
-			return nil, fmt.Errorf("fault %d: duplicate trigger pc=%#x nth=%d", i+1, spec.PC, spec.Nth)
+			return fmt.Errorf("fault %d: duplicate trigger pc=%#x nth=%d", i+1, spec.PC, spec.Nth)
 		}
 		seen[key] = struct{}{}
-		p.entries = append(p.entries, faultEntry{spec: spec})
-		p.byPC[spec.PC] = append(p.byPC[spec.PC], i)
+		next = append(next, faultEntry{spec: spec})
 	}
-	return p, nil
+	for _, e := range next {
+		idx := len(p.entries)
+		p.entries = append(p.entries, e)
+		p.byPC[e.spec.PC] = append(p.byPC[e.spec.PC], idx)
+	}
+	return nil
+}
+
+// AddFaults appends triggers to the CPU's plan, creating a plan if none is
+// installed. Existing triggers and their Seen/Fired counters are preserved.
+func (c *CPU) AddFaults(specs ...FaultSpec) error {
+	if len(specs) == 0 {
+		return nil
+	}
+	if c.faults == nil {
+		p, err := NewFaultPlan(specs)
+		if err != nil {
+			return err
+		}
+		c.faults = p
+		return nil
+	}
+	return c.faults.Add(specs)
 }
 
 // FaultStatus reports a configured fault's trigger and final state.

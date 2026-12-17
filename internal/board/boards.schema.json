@@ -206,6 +206,13 @@
         "otp": {
           "$ref": "#/$defs/otp"
         },
+        "faults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fault"
+          },
+          "description": "Deterministic CPU fault triggers installed at boot; scenario fault steps can arm more"
+        },
         "scenarios": {
           "type": "array",
           "items": {
@@ -1714,6 +1721,71 @@
         "h"
       ],
       "description": "Named tap target"
+    },
+    "fault": {
+      "type": "object",
+      "properties": {
+        "core": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ],
+          "description": "Target core (default 0)"
+        },
+        "pc": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "description": "Instruction address or ELF symbol (must be halfword-aligned)"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "reg-zero",
+            "reg-ones",
+            "reg-bitflip",
+            "opcode-bitflip"
+          ],
+          "description": "Fault kind"
+        },
+        "nth": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based executed occurrence of pc (default 1)"
+        },
+        "reg": {
+          "type": "string",
+          "pattern": "^r?([0-9]|1[0-4])$",
+          "description": "Register r0..r14 for register faults"
+        },
+        "bit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31,
+          "description": "Bit index for bitflip faults"
+        },
+        "when": {
+          "type": "string",
+          "enum": [
+            "before",
+            "after"
+          ],
+          "description": "Register corruption timing (default before)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "pc",
+        "kind"
+      ],
+      "description": "One deterministic CPU fault trigger"
     },
     "scenario": {
       "type": "object",

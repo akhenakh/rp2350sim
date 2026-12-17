@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/akhenakh/rp2350sim/internal/automation"
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 )
 
 // uiScriptHost adapts Emu's internals to the automation runner. Every method
@@ -109,6 +110,10 @@ func (h *uiScriptHost) NRF24Status() automation.NRF24Status {
 		Present: true, TX: c.TX, RX: c.RX, Failed: c.Failed,
 		LastTX: c.LastTX, LastRX: c.LastRX, ACK: c.ACK, ACKPayload: c.ACKPayload,
 	}
+}
+
+func (h *uiScriptHost) InjectFault(spec faultinj.Spec) error {
+	return h.e.injectFaultLocked(spec)
 }
 
 func (h *uiScriptHost) Logf(format string, args ...any) {

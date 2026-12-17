@@ -99,6 +99,7 @@ order; a duration step delays the next one.
 | `nrf24` | `{op: rx, pipe, data}` or `{op: ack, enabled, data}` | inject a radio packet, or set the peer's ACK/payload |
 | `wait_nrf24` | `{tx, rx, failed, timeout}` | wait until the given counters reach **at least** the supplied values |
 | `assert_nrf24` | `{tx, rx, failed, tx_payload, rx_payload}` | fail unless the supplied counters **equal** the values and/or the last payloads match |
+| `fault` | `{pc, kind, core, nth, reg, bit, when}` | arm a deterministic CPU fault trigger when this step runs |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is `click`, `double`, `long`, `up`, `down`, `left` or `right`. Plain
@@ -135,6 +136,23 @@ the supplied counters are minimums; in `assert_nrf24` they are exact, so
 `failed: 0` is a real assertion. Payload fields use the same hex spelling. A
 board without an `nrf24` block fails the step with "board has no nRF24 radio".
 
+### Fault steps
+
+A `fault` step arms one deterministic CPU trigger at that point in the
+scenario, adding it to any triggers declared by the board's `faults:` list or
+the CLI `-fault` flags. The `nth` count starts from zero when the step runs, so
+the step must target a PC the firmware reaches after the step, not one already
+executed earlier. Use an ELF symbol (resolved from the loaded firmware) or a
+hex address. A bad symbol, invalid spec or duplicate `(core, pc, nth)` fails
+the scenario with exit code 6 instead of silently continuing.
+
+```yaml
+- wait_console: "ready"
+- fault: { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after }
+- wait: 100ms
+- assert_console: "recovered"
+```
+
 ### Inline actions
 
 `-do` accepts one action per flag:
@@ -163,12 +181,14 @@ nrf24:rx,pipe=0,data=04 DE AD BE EF
 nrf24:ack,on=false
 wait-nrf24:tx=1,timeout=2s
 assert-nrf24:tx=1,failed=0
+fault:pc=main.worker,kind=reg-zero,reg=r0,when=after
 log:checkpoint
 ```
 
 The `nrf24` action takes a positional `rx` or `ack`; `data`/`payload` is hex.
 `wait-nrf24` and `assert-nrf24` take `tx`, `rx`, `failed`, `tx-payload`,
-`rx-payload` and (for the wait) `timeout`.
+`rx-payload` and (for the wait) `timeout`. `fault:` accepts the same
+comma-separated `key=value` spec as `-fault`.
 
 ## Waits versus assertions
 

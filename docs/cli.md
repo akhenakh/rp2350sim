@@ -356,8 +356,10 @@ occurrence counters are captured, so a restored run resumes pending
 ## Fault injection
 
 `-fault SPEC` installs one deterministic, one-shot fault trigger on a core;
-repeat the flag to schedule several. The spec is a comma-separated
-`key=value` list with fields:
+repeat the flag to schedule several. Faults can also be declared in a board's
+`faults:` list or armed at a scenario point with a `fault:` step (see
+[boards-yaml.md](boards-yaml.md#faults) and [automation.md](automation.md#fault-steps)).
+The CLI spec is a comma-separated `key=value` list with fields:
 
 | field | meaning |
 |---|---|
@@ -395,11 +397,13 @@ halts the core with its diagnostic reason (exit 3) rather than entering an
 architectural UsageFault handler; inspect `halted`/`halt_reason` in the
 summary. Register and skip faults do not have this limitation.
 
-Each `-fault` logs a `fault configured` record; each firing logs
-`fault injected` with its core, PC, kind, occurrence, virtual cycle and the
-old/new register or opcode values. `-summary-file` adds a `faults` array whose
-entries include `core`, `pc`, `kind`, `nth`, `seen`, `fired`, and the relevant
-`reg`, `bit` and `when` fields.
+CLI and board faults are combined when a board boots; each configured trigger
+logs a `fault configured` record, and each firing logs `fault injected` with
+its core, PC, kind, occurrence, virtual cycle and the old/new register or
+opcode values. A scenario `fault` step logs when it arms a trigger. The
+`-summary-file` `faults` array includes every trigger, whether declared in the
+CLI, board YAML or a scenario step, with `core`, `pc`, `kind`, `nth`, `seen`,
+`fired`, and the relevant `reg`, `bit` and `when` fields.
 
 ```sh
 rp2350sim -fw firmware/c/build/hello.elf -seconds 0.2 \
@@ -408,13 +412,28 @@ rp2350sim -fw firmware/c/build/hello.elf -seconds 0.2 \
   -summary-file fault.json
 ```
 
+```yaml
+# boards.yaml snippet: boot trigger plus one armed by a scenario step
+faults:
+  - { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after, nth: 2 }
+scenarios:
+  - name: inject-later
+    steps:
+      - wait_console: "ready"
+      - fault: { pc: main.verify, kind: skip, nth: 1 }
+      - wait: 100ms
+```
+
 Faults are deterministic: the same firmware, spec, `nth` and core produce the
-same event cycle and state. Snapshots save and restore the active plan and its
-occurrence counters; passing `-fault` with `-snapshot-load` replaces the
-restored plan with the new CLI specs. The feature is intentionally CPU-level so
-normal runs pay only one nil check per instruction; peripheral/memory
-persistent bit-flips and randomized campaign control are outside this
-interface.
+same event cycle and state. Scenario `fault` steps resolve symbols against the
+loaded ELF and count `nth` from the moment the step runs; an unresolved symbol
+or duplicate `(core, pc, nth)` fails the step (scenario exit code 6). Board
+faults install on fresh boots and combine with `-fault`; passing `-fault` with
+`-snapshot-load` replaces the snapshot's restored plan with the new CLI specs.
+Snapshots save and restore the active plan and its occurrence counters. The
+feature is intentionally CPU-level so normal runs pay only one nil check per
+instruction; peripheral/memory persistent bit-flips and randomized campaign
+control are outside this interface.
 
 ## Flash and self-update
 

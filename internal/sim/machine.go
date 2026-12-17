@@ -528,7 +528,9 @@ func New(opts Options) *Machine {
 		stop:       make(chan struct{}), done: make(chan struct{}),
 	}
 	e.mu.Lock()
-	e.resetChip()
+	if err := e.resetChip(); err != nil {
+		e.errText = err.Error()
+	}
 	e.mu.Unlock()
 	go e.loop()
 	return e
@@ -655,7 +657,7 @@ func (e *Machine) stopLocked() {
 	e.errText = ""
 	e.usbInput = nil
 	e.initInputsLocked()
-	e.resetChip()
+	_ = e.resetChip()
 	if flash != nil {
 		copy(e.chip.Flash, flash)
 	}
@@ -1474,7 +1476,10 @@ func (e *Machine) FlashUF2(name string, data []byte) error {
 	e.fwPath = name
 	e.debugInfo = nil
 	e.errText = ""
-	e.resetChip()
+	if err := e.resetChip(); err != nil {
+		e.errText = err.Error()
+		return err
+	}
 	e.chip.LoadFlashImage(nil)
 	for _, seg := range img.Segments {
 		if err := e.chip.LoadSegment(seg.Addr, seg.Data); err != nil {
@@ -1516,7 +1521,7 @@ func (e *Machine) flashSizeBytes() uint32 {
 // Programmed OTP rows are fuses: unless a board was just selected, they are
 // carried into the new chip so Reset, Load and watch reloads behave like a
 // power cycle. The seed is applied once, on the fresh array.
-func (e *Machine) resetChip() {
+func (e *Machine) resetChip() error {
 	if e.otpPersist != "" {
 		e.saveOTPLocked()
 	}
@@ -2003,9 +2008,14 @@ func (e *Machine) resetChip() {
 	// Start the trigger scan at the new ring's baseline. Without this the
 	// first chunk after Reset() arms on its last sample and is never scanned.
 	e.armScopeScanLocked()
+	if err := e.installBoardFaultsLocked(c); err != nil {
+		return err
+	}
+	installFaultLogger(c)
 	// A chip reset restarts the virtual clock at zero; replay the scenario so
 	// Reset from the toolbar (or a reload) starts it from the first step.
 	e.restartScriptLocked()
+	return nil
 }
 
 // PluginInfo is the UI view of one loaded Lua/WASM device model.
@@ -2874,7 +2884,9 @@ func (e *Machine) loadLocked() error {
 		}
 	}
 
-	e.resetChip()
+	if err := e.resetChip(); err != nil {
+		return err
+	}
 	if backing != nil {
 		e.chip.LoadFlashImage(backing)
 	}
@@ -2915,7 +2927,10 @@ func (e *Machine) rebootLocked() {
 		flash = e.chip.FlashCopy()
 	}
 	e.syncFlashStatsLocked()
-	e.resetChip()
+	if err := e.resetChip(); err != nil {
+		e.errText = err.Error()
+		return
+	}
 	if flash != nil {
 		copy(e.chip.Flash, flash)
 	}
@@ -3046,7 +3061,10 @@ func (e *Machine) loadFlash(path string, start, preservePause bool) error {
 	e.fwPath = path
 	e.snapshotPath = ""
 	e.errText = ""
-	e.resetChip()
+	if err := e.resetChip(); err != nil {
+		e.errText = err.Error()
+		return err
+	}
 	e.chip.LoadFlashImage(data)
 	e.applyInputsLocked()
 	e.chip.Boot()

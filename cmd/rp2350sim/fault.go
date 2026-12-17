@@ -3,10 +3,10 @@ package main
 import (
 	"fmt"
 	"log/slog"
-	"strconv"
-	"strings"
 
+	"github.com/akhenakh/rp2350sim/internal/board"
 	"github.com/akhenakh/rp2350sim/internal/debug"
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/m33"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
@@ -35,139 +35,32 @@ func parseFaultFlags(raw []string, info *debug.Info) ([]cliFault, error) {
 }
 
 func parseFaultFlag(s string, info *debug.Info) (cliFault, error) {
-	fields := map[string]string{}
-	for part := range strings.SplitSeq(s, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			return cliFault{}, fmt.Errorf("empty field")
-		}
-		key, val, ok := strings.Cut(part, "=")
-		if !ok {
-			return cliFault{}, fmt.Errorf("field %q is not key=value", part)
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		val = strings.TrimSpace(val)
-		if key == "" || val == "" {
-			return cliFault{}, fmt.Errorf("field %q is not key=value", part)
-		}
-		switch key {
-		case "pc", "kind", "core", "nth", "reg", "bit", "when":
-		default:
-			return cliFault{}, fmt.Errorf("unknown field %q", key)
-		}
-		if _, dup := fields[key]; dup {
-			return cliFault{}, fmt.Errorf("duplicate field %q", key)
-		}
-		fields[key] = val
-	}
-
-	var out cliFault
-	if v, ok := fields["core"]; ok {
-		core, err := strconv.Atoi(v)
-		if err != nil || (core != 0 && core != 1) {
-			return cliFault{}, fmt.Errorf("core must be 0 or 1, got %q", v)
-		}
-		out.core = core
-	}
-
-	nth := uint64(1)
-	if v, ok := fields["nth"]; ok {
-		n, err := strconv.ParseUint(v, 10, 64)
-		if err != nil || n == 0 {
-			return cliFault{}, fmt.Errorf("nth must be a positive integer, got %q", v)
-		}
-		nth = n
-	}
-
-	pcStr, ok := fields["pc"]
-	if !ok {
-		return cliFault{}, fmt.Errorf("missing pc=ADDRESS|SYMBOL")
-	}
-	pc, err := resolveAddress(pcStr, info)
+	parsed, err := faultinj.ParseKV(s)
 	if err != nil {
 		return cliFault{}, err
 	}
-
-	kindStr, ok := fields["kind"]
-	if !ok {
-		return cliFault{}, fmt.Errorf("missing kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip")
-	}
-	kind, err := m33.ParseFaultKind(kindStr)
+	spec, err := parsed.Resolve(info)
 	if err != nil {
 		return cliFault{}, err
 	}
-
-	when := m33.FaultBefore
-	if v, ok := fields["when"]; ok {
-		switch strings.ToLower(v) {
-		case "before":
-			when = m33.FaultBefore
-		case "after":
-			when = m33.FaultAfter
-		default:
-			return cliFault{}, fmt.Errorf("when must be before or after, got %q", v)
-		}
-	}
-
-	spec := m33.FaultSpec{
-		PC: pc, Nth: nth, Kind: kind, When: when,
-	}
-
-	regStr, regSet := fields["reg"]
-	switch {
-	case kind.IsRegister():
-		if !regSet {
-			return cliFault{}, fmt.Errorf("%s needs reg=r0..r14", kind)
-		}
-		reg, err := parseFaultReg(regStr)
-		if err != nil {
-			return cliFault{}, err
-		}
-		spec.Reg = reg
-	case regSet:
-		return cliFault{}, fmt.Errorf("reg is only valid for register faults")
-	}
-
-	bitStr, bitSet := fields["bit"]
-	switch kind {
-	case m33.FaultRegBitFlip, m33.FaultOpcodeBitFlip:
-		if !bitSet {
-			return cliFault{}, fmt.Errorf("%s needs bit=0..31", kind)
-		}
-		bit, err := parseFaultBit(bitStr)
-		if err != nil {
-			return cliFault{}, err
-		}
-		spec.Bit = bit
-	case m33.FaultSkip, m33.FaultRegZero, m33.FaultRegOnes:
-		if bitSet {
-			return cliFault{}, fmt.Errorf("bit is only valid for bitflip faults")
-		}
-	}
-
-	if err := spec.Validate(); err != nil {
-		return cliFault{}, err
-	}
-	return cliFault{core: out.core, spec: spec}, nil
+	return cliFault{core: parsed.Core, spec: spec}, nil
 }
 
-func parseFaultReg(s string) (uint8, error) {
-	raw := s
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.TrimPrefix(s, "r")
-	n, err := strconv.ParseUint(s, 10, 8)
-	if err != nil || n > 14 {
-		return 0, fmt.Errorf("reg must be r0..r14, got %q", raw)
+// resolveBoardFaults resolves the selected board's declarative triggers
+// against the loaded firmware so they can join the CLI plan at startup.
+func resolveBoardFaults(b *board.BoardDef, info *debug.Info) ([]cliFault, error) {
+	if b == nil || len(b.Faults) == 0 {
+		return nil, nil
 	}
-	return uint8(n), nil
-}
-
-func parseFaultBit(s string) (uint8, error) {
-	n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 8)
-	if err != nil || n > 31 {
-		return 0, fmt.Errorf("bit must be 0..31, got %q", s)
+	out := make([]cliFault, 0, len(b.Faults))
+	for i, fs := range b.Faults {
+		spec, err := fs.Resolve(info)
+		if err != nil {
+			return nil, fmt.Errorf("fault %d: %w", i+1, err)
+		}
+		out = append(out, cliFault{core: fs.Core, spec: spec})
 	}
-	return uint8(n), nil
+	return out, nil
 }
 
 // buildFaultPlans groups the parsed specs by core and validates each plan.

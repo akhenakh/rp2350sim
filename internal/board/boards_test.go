@@ -183,6 +183,53 @@ func TestNRF24ScenarioCompiles(t *testing.T) {
 	}
 }
 
+func TestFaultsBoardYAML(t *testing.T) {
+	boards, err := parseBoards([]byte(`boards:
+  - id: fault-lab
+    faults:
+      - { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after, nth: 2 }
+      - { core: 1, pc: 0x10000200, kind: skip }
+    scenarios:
+      - name: inject
+        steps:
+          - fault: { pc: main.verify, kind: opcode-bitflip, bit: 4, nth: 5 }
+          - log: armed
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := boards[0]
+	if len(b.Faults) != 2 {
+		t.Fatalf("faults = %+v", b.Faults)
+	}
+	if f := b.Faults[0]; f.PC != "main.worker" || f.Kind != "reg-bitflip" || f.Reg != "r3" ||
+		f.Bit == nil || *f.Bit != 7 || f.When != "after" || f.Nth != 2 {
+		t.Fatalf("fault0 = %+v", f)
+	}
+	if f := b.Faults[1]; f.Core != 1 || f.PC != "0x10000200" || f.Kind != "skip" || f.Nth != 1 {
+		t.Fatalf("fault1 = %+v", f)
+	}
+	if len(b.Scenarios) != 1 || len(b.Scenarios[0].Steps) != 2 {
+		t.Fatalf("scenario = %+v", b.Scenarios)
+	}
+	step := b.Scenarios[0].Steps[0]
+	if step.Kind.String() != "fault" || step.Fault.PC != "main.verify" ||
+		step.Fault.Kind != "opcode-bitflip" || step.Fault.Bit == nil || *step.Fault.Bit != 4 || step.Fault.Nth != 5 {
+		t.Fatalf("fault step = %+v", step)
+	}
+
+	for _, src := range []string{
+		"boards:\n  - id: bad\n    faults: [{ pc: main, kind: reg-zero }]\n",
+		"boards:\n  - id: bad\n    faults: [{ pc: main, kind: skip }, { pc: main, kind: skip }]\n",
+		"boards:\n  - id: bad\n    faults: [{ pc: main, kind: skip, bogus: 1 }]\n",
+		"boards:\n  - id: bad\n    scenarios:\n      - name: bad\n        steps:\n          - fault: { pc: main, kind: skip, bit: 2 }\n",
+	} {
+		if _, err := parseBoards([]byte(src), ""); err == nil {
+			t.Fatalf("accepted invalid fault board:\n%s", src)
+		}
+	}
+}
+
 func TestPCM5102ABoardAudio(t *testing.T) {
 	boards, err := parseBoards([]byte(`boards:
   - id: pcm

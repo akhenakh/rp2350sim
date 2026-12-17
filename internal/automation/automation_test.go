@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 )
 
 type fakeHost struct {
@@ -17,6 +19,7 @@ type fakeHost struct {
 	draws   uint64
 	written uint64
 	nrf     NRF24Status
+	faults  []faultinj.Spec
 }
 
 func newFakeHost() *fakeHost {
@@ -84,6 +87,14 @@ func (h *fakeHost) NRF24ACK(enabled bool, payload []byte) bool {
 }
 
 func (h *fakeHost) NRF24Status() NRF24Status { return h.nrf }
+func (h *fakeHost) InjectFault(spec faultinj.Spec) error {
+	if spec.PC == "missing" {
+		return fmt.Errorf("unknown symbol")
+	}
+	h.faults = append(h.faults, spec)
+	h.events = append(h.events, fmt.Sprintf("%dms fault %s", h.cycles/150_000, spec.KV()))
+	return nil
+}
 func (h *fakeHost) Screenshot(path string) error {
 	h.events = append(h.events, "screenshot "+path)
 	return nil
@@ -395,6 +406,107 @@ func TestRunnerFailures(t *testing.T) {
 	}
 	if r.Failed() == "" || !strings.Contains(r.Failed(), "timed out") {
 		t.Fatalf("wait_pixel failure = %q", r.Failed())
+	}
+}
+
+func TestFaultStepYAMLAndDSL(t *testing.T) {
+	steps := parseStepsYAML(t, `
+steps:
+  - fault: { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after, nth: 2 }
+  - fault: "pc=0x10000200,kind=skip"
+`)
+	if len(steps) != 2 || steps[0].Kind != KindFault || steps[1].Kind != KindFault {
+		t.Fatalf("steps = %+v", steps)
+	}
+	if f := steps[0].Fault; f.PC != "main.worker" || f.Kind != "reg-bitflip" ||
+		f.Reg != "r3" || f.Bit == nil || *f.Bit != 7 || f.When != "after" || f.Nth != 2 {
+		t.Fatalf("fault0 = %+v", f)
+	}
+	compiled, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatalf("Compile fault steps: %v", err)
+	}
+	if got := FormatDSL(compiled[0]); got != "fault:pc=main.worker,kind=reg-bitflip,nth=2,reg=r3,bit=7,when=after" {
+		t.Fatalf("FormatDSL fault = %q", got)
+	}
+	round, err := ParseDSL([]string{FormatDSL(compiled[0]), "fault:pc=0x10000200,kind=skip"})
+	if err != nil {
+		t.Fatalf("ParseDSL fault: %v", err)
+	}
+	if round[0].Kind != KindFault || round[0].Fault.KV() != compiled[0].Fault.KV() {
+		t.Fatalf("DSL round trip = %+v", round[0])
+	}
+	formatted := FormatYAMLSteps(compiled[:1], "      ")
+	if !strings.Contains(formatted, `pc: "main.worker"`) || !strings.Contains(formatted, `bit: 7`) {
+		t.Fatalf("FormatYAMLSteps fault = %q", formatted)
+	}
+	var doc struct {
+		Scenarios []Scenario `yaml:"scenarios"`
+	}
+	body := "scenarios:\n  - name: faulted\n    steps:\n" + formatted
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("fault YAML round trip: %v\n%s", err, body)
+	}
+	if len(doc.Scenarios) != 1 || len(doc.Scenarios[0].Steps) != 1 ||
+		doc.Scenarios[0].Steps[0].Fault.KV() != compiled[0].Fault.KV() {
+		t.Fatalf("YAML round trip = %+v", doc.Scenarios)
+	}
+
+	var badDoc struct {
+		Steps []Step `yaml:"steps"`
+	}
+	if err := yaml.Unmarshal([]byte("steps:\n  - fault: { pc: main, kind: reg-zero }\n"), &badDoc); err == nil {
+		t.Fatal("invalid fault YAML accepted")
+	}
+	bad := []Step{{Kind: KindFault, Fault: faultinj.Spec{PC: "main", Kind: "reg-zero"}}}
+	if _, err := Compile(bad, nil, testGeometry(), testInputs()); err == nil {
+		t.Fatal("invalid fault spec compiled")
+	}
+}
+
+func TestRunnerFaultStep(t *testing.T) {
+	steps := parseStepsYAML(t, `
+steps:
+  - wait: 10ms
+  - fault: { pc: main.worker, kind: reg-zero, reg: r0, nth: 2 }
+  - log: armed
+`)
+	steps, err := Compile(steps, nil, testGeometry(), testInputs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newFakeHost()
+	r := New(h, testGeometry(), steps)
+	for i := range 20 {
+		h.cycles = uint64(i) * 150_000
+		r.Tick()
+	}
+	if !r.Done() || len(h.faults) != 1 {
+		t.Fatalf("done=%v faults=%+v logs=%v", r.Done(), h.faults, h.logs)
+	}
+	if got := h.faults[0]; got.PC != "main.worker" || got.Kind != "reg-zero" || got.Reg != "r0" || got.Nth != 2 {
+		t.Fatalf("fault = %+v", got)
+	}
+	if len(h.events) == 0 || !strings.Contains(h.events[0], "10ms fault pc=main.worker") {
+		t.Fatalf("events = %v", h.events)
+	}
+	foundFaultLog := false
+	for _, line := range h.logs {
+		if strings.Contains(line, "fault pc=main.worker") {
+			foundFaultLog = true
+		}
+	}
+	if !foundFaultLog {
+		t.Fatalf("logs = %v", h.logs)
+	}
+
+	badSteps := parseStepsYAML(t, "steps:\n  - fault: { pc: missing, kind: skip }\n")
+	badSteps, _ = Compile(badSteps, nil, testGeometry(), testInputs())
+	h2 := newFakeHost()
+	r2 := New(h2, testGeometry(), badSteps)
+	r2.Tick()
+	if r2.Failed() == "" || !strings.Contains(r2.Failed(), "unknown symbol") {
+		t.Fatalf("fault failure = %q", r2.Failed())
 	}
 }
 

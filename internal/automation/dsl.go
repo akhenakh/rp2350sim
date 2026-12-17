@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/akhenakh/rp2350sim/internal/faultinj"
 )
 
 // ParseDSL parses the repeatable command-line form used by -do and the UI
@@ -133,6 +135,9 @@ func parseDSLStep(spec string) (Step, error) {
 		s.Kind = KindAssertNRF24
 		_, opts := splitArgs(arg)
 		err = decodeDSLNRF24Gate(&s, opts, true)
+	case "fault":
+		s.Kind = KindFault
+		s.Fault, err = faultinj.ParseKV(arg)
 	default:
 		err = fmt.Errorf("unknown action %q", verb)
 	}
@@ -635,6 +640,8 @@ func FormatDSL(s Step) string {
 			parts = append(parts, "timeout="+FormatDuration(s.Timeout))
 		}
 		return verb + strings.Join(parts, ",")
+	case KindFault:
+		return "fault:" + s.Fault.KV()
 	}
 	return ""
 }

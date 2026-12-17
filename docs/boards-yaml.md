@@ -107,6 +107,7 @@ boards:
 | `hstx` | bool | `false` | enable the DVI/HSTX tab |
 | `scope` | list of GPIOs | `[0, 1]` | default scope channels, at most 16 |
 | `inputs` | list | empty | interactive Board-tab controls |
+| `faults` | list | empty | deterministic CPU fault triggers installed at boot (see below) |
 | `scenarios` | list | empty | named scripted touch/input runs (see below) |
 | `analog` | list | empty | generated analog signals |
 | `logic` | mapping | empty | logic-analyzer protocol hints |
@@ -549,6 +550,45 @@ inputs:
 If no `bootsel` input is declared, one is added automatically for every board.
 The `bootsel` id is reserved when it is not the BOOTSEL kind.
 
+## `faults`
+
+Board-level deterministic CPU fault triggers. They are installed on a fresh
+boot of this board, before the firmware starts running, and use the same fields
+as the CLI `-fault` spec. Scenario `fault` steps can add more triggers while the
+scenario runs.
+
+```yaml
+boards:
+  - id: fault-lab
+    name: Fault-recovery lab
+    faults:
+      - { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after, nth: 2 }
+      - { core: 1, pc: 0x10000200, kind: skip, nth: 1 }
+    scenarios:
+      - name: counter-recovery
+        steps:
+          - wait_console: "ready"
+          - fault: { pc: main.verify, kind: opcode-bitflip, bit: 4, nth: 5 }
+          - wait: 100ms
+          - assert_console: "recovered"
+```
+
+| field | meaning |
+|---|---|
+| `pc` | required instruction address (hex) or ELF symbol; symbols resolve at runtime |
+| `kind` | required: `skip`, `reg-zero`, `reg-ones`, `reg-bitflip` or `opcode-bitflip` |
+| `core` | `0` (default) or `1` |
+| `nth` | 1-based executed occurrence of `pc` (default `1`) |
+| `reg` | `r0`..`r14`; required for `reg-zero`, `reg-ones`, `reg-bitflip` |
+| `bit` | `0`..`31`; required for `reg-bitflip` and `opcode-bitflip` |
+| `when` | `before` (default) or `after`; register faults only |
+
+Board faults are installed at boot and combined with CLI `-fault` specs. A
+scenario `fault` step arms its trigger when that step runs, so `nth` counts
+occurrences from that point. Unresolved symbols or duplicate `(core, pc, nth)`
+triggers fail board loading or the scenario step with a clear error. See
+[Fault injection](cli.md#fault-injection) for fault semantics and logging.
+
 ## `scenarios`
 
 Named runs of touch, board-control and console actions. They run on the
@@ -597,6 +637,7 @@ milliseconds. Touch coordinates are **display** pixels; prefix a point with
 | `assert_console` | text | fail unless the whole console buffer contains the text |
 | `assert_pixel` | `{x, y, color, tolerance}` | fail unless the pixel matches |
 | `assert_pin` | `{pin, level}` | fail unless a GPIO is `high` or `low` |
+| `fault` | a fault mapping (same fields as `faults[]`) | arm an additional deterministic CPU fault trigger |
 | `log` | text | write a line to the scenario log |
 
 `gesture` is one of `click`, `double`, `long`, `up`, `down`, `left`, `right`.

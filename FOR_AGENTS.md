@@ -227,7 +227,7 @@ rp2350sim -fw app.elf -seconds 1 -profile -coverage cov.info -profile-out prof.j
 # Breakpoint / watchpoint / fault ring / hang detector
 rp2350sim -fw app.elf -seconds 1 -bp main.handler -watch g_state -trace-last -strict-mmio
 
-# Deterministic fault injection (one-shot PC/symbol trigger, logged + summarized)
+# Deterministic fault injection (CLI, board faults: or scenario fault: step)
 rp2350sim -fw app.elf -seconds 1 -fault pc=main,kind=skip -summary-file fault.json
 
 # GDB RSP server (Thread 1 = core0, Thread 2 = core1)
