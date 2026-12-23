@@ -1,6 +1,9 @@
 package rp2350
 
-import "math/bits"
+import (
+	"encoding/binary"
+	"math/bits"
+)
 
 // dmaBlock models the RP2350 DMA controller. Transfers are paced at one
 // element per cycle so BUSY has a real duration and a channel raises its
@@ -635,7 +638,13 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	case 1:
 		value = uint32(d.chip.Read16(ch.read))
 	default:
-		value = d.chip.Read32(ch.read)
+		// The common streaming source is SRAM: a direct load has no bus
+		// hooks, MPU check (DMA is a bus master) or peripheral side effect.
+		if a := ch.read; a >= SRAMBase && a < SRAMBase+SRAMSize-3 {
+			value = binary.LittleEndian.Uint32(d.chip.SRAM[a-SRAMBase:])
+		} else {
+			value = d.chip.Read32(ch.read)
+		}
 	}
 	if ch.ctrl&dmaCtrlBSWAP != 0 {
 		switch size {
