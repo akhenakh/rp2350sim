@@ -141,7 +141,8 @@ board without an `nrf24` block fails the step with "board has no nRF24 radio".
 
 A `fault` step arms one deterministic CPU trigger at that point in the
 scenario, adding it to any triggers declared by the board's `faults:` list or
-the CLI `-fault` flags. The `nth` count starts from zero when the step runs, so
+the CLI `-fault` flags. See the [fault and trap guide](faults.md#fault-injection)
+for all fault kinds, field constraints, windows/skew and summary output. The `nth` count starts from zero when the step runs, so
 the step must target a PC the firmware reaches after the step, not one already
 executed earlier. Use an ELF symbol (resolved from the loaded firmware) or a
 hex address. A bad symbol, invalid spec or duplicate `(core, pc, nth)` fails
@@ -163,7 +164,9 @@ cancelled by exception entry or return.
 
 A `trap` step arms a sentinel address that normal execution should never reach.
 The board-level `traps:` list and CLI `-trap` flags are installed at boot; a
-scenario `trap:` step adds its sentinel when the step runs. If execution reaches
+scenario `trap:` step adds its sentinel when the step runs. See the
+[fault and trap guide](faults.md#trapsentinel-oracle) for trap semantics, logs, summary
+and MCP fields. If execution reaches
 any armed sentinel, the chip stops before executing it, logs `trap hit`, and the
 CLI exits 7. A bad symbol, invalid address or duplicate overlapping trap fails
 the scenario with exit code 6.
@@ -211,7 +214,8 @@ The `nrf24` action takes a positional `rx` or `ack`; `data`/`payload` is hex.
 `wait-nrf24` and `assert-nrf24` take `tx`, `rx`, `failed`, `tx-payload`,
 `rx-payload` and (for the wait) `timeout`. `fault:` accepts the same
 comma-separated `key=value` spec as `-fault`; `trap:` accepts
-`pc=ADDR|SYMBOL[,core=0|1][,label=NAME]`.
+`pc=ADDR|SYMBOL[,core=0|1][,label=NAME]`. See
+[faults.md](faults.md) for the complete guide.
 
 ## Waits versus assertions
 

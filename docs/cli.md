@@ -75,7 +75,7 @@ traces, PIO state-machine steps, USB enumeration and network socket activity.
 | `4` | one or more `-expect` strings were not seen |
 | `5` | `-wall-timeout` expired |
 | `6` | a `-scenario`/`-do` assertion failed, or the script did not finish within the run budget |
-| `7` | a trap/sentinel address was reached |
+| `7` | a trap/sentinel address was reached (see [faults.md](faults.md#trapsentinel-oracle)) |
 
 Use `-allow-halt` to make code `3` exit `0` (useful while developing the CPU
 core).
@@ -357,11 +357,14 @@ occurrence counters are captured, so a restored run resumes pending
 
 ## Fault injection
 
-`-fault SPEC` installs one deterministic, one-shot fault trigger on a core;
-repeat the flag to schedule several. Faults can also be declared in a board's
-`faults:` list or armed at a scenario point with a `fault:` step (see
-[boards-yaml.md](boards-yaml.md#faults) and [automation.md](automation.md#fault-steps)).
-The CLI spec is a comma-separated `key=value` list with fields:
+`-fault SPEC` installs one deterministic, one-shot CPU fault trigger; repeat
+the flag to schedule several. Board `faults:` lists and scenario `fault:` steps
+use the same fields (see [boards-yaml.md](boards-yaml.md#faults) and
+[automation.md](automation.md#fault-steps)). The complete guide — field rules,
+fault-kind semantics, skew/window behavior, snapshots, conflicts, logs and
+summary fields — is in [faults.md](faults.md#fault-injection).
+
+The CLI spec is a comma-separated `key=value` list:
 
 | field | meaning |
 |---|---|
@@ -375,119 +378,35 @@ The CLI spec is a comma-separated `key=value` list with fields:
 | `skew=BYTES` | required for `pc-skew` and `fetch-skew`: even nonzero signed byte offset in -4096..4096 |
 | `window=N` | `skip`/`opcode-bitflip` burst length (default 1); trigger plus the next N-1 executed instructions |
 
-Faults apply at an executed instruction boundary, after fetch and after any
-IT-block condition has passed. The `nth` count only advances for instructions
-that actually execute on the targeted core; idle fast-forward, sleeping cores
-and fused scanline execution trigger nothing. Duplicate `(pc, nth)` triggers
-on one core are rejected (exit 2).
-
-These are deterministic **architectural effect models**, not electrical or
-clock-glitch simulation: the interpreter executes one instruction per core per
-cycle and has no pipeline-stage model, in-flight instruction queue or sub-cycle
-timing/jitter. `pc-skew`, `fetch-skew` and `window` are explicit synthetic
-abstractions for wrong-PC-relative/fetch behavior and multi-instruction
-disturbances; they are not a cycle-accurate pipeline model. Persistent
-memory/peripheral faults, FPU/PC-register corruption and randomized campaign
-control are outside this interface.
-
-- `skip` suppresses the instruction's side effects, advances PC by its
-  original width (2 or 4 bytes), advances IT state normally and consumes one
-  cycle.
-- `reg-zero`, `reg-ones` and `reg-bitflip` write `0x00000000`, `0xFFFFFFFF` or
-  XOR one bit of a general-purpose register. `when=before` corrupts the value
-  the instruction consumes; `when=after` corrupts the value it produces. An
-  SP write keeps the banked MSP/PSP in sync.
-- `opcode-bitflip` XORs one bit of the fetched instruction for that execution
-  only, never mutating the predecode cache or memory: a repeated instruction
-  runs intact next time. Bit 0..15 selects the first halfword; bit 16..31
-  selects the second halfword of a 32-bit instruction (it is a no-op on a
-  16-bit instruction). If the flip changes the first halfword's width, the
-  decoder follows the corrupted width, fetching the second halfword when a
-  16-bit instruction becomes 32-bit.
-- `pc-skew` fetches the instruction bytes at the real PC but executes the
-  instruction as if located at `pc+skew`, shifting PC-relative operands and
-  branch targets by `skew` while leaving the opcode offset untouched. An
-  unchanged sequential fallthrough still resumes at the real next instruction;
-  a taken branch whose target happens to equal the sequential address is kept.
-  Call link addresses (`BL`/`BLX`), `SVC` return frames and `StackFault` frames
-  use the real instruction stream so the one-shot skew does not permanently
-  relocate the return path.
-- `fetch-skew` fetches and executes from `pc+skew`, adopting that instruction's
-  width and continuing the instruction stream from the fetched address. Target
-  execute permission is checked as an instruction fetch (`IACCVIOL` on denial,
-  never a data-read `DACCVIOL`), and instruction tracing reports the skewed
-  target actually executed.
-- `window=N` (only for `skip` and `opcode-bitflip`) applies the same skip or bit
-  flip to the trigger and the next N-1 instructions that execute on that core
-  and pass their IT condition. Each affected instruction emits its own
-  `fault injected` event with `window` and `window_index`; other plan triggers
-  are not evaluated during the active window. An exception entry or return
-  cancels any remaining burst so it never leaks into a handler or resumed
-  context. A snapshot taken mid-window preserves the remaining burst.
-
-A corrupted opcode that turns into a `UDF`, invalid or unimplemented encoding
-halts the core with its diagnostic reason (exit 3) rather than entering an
-architectural UsageFault handler; inspect `halted`/`halt_reason` in the
-summary. Register and skip faults do not have this limitation.
-
-CLI and board faults are combined when a board boots; each configured trigger
-logs a `fault configured` record, and each firing logs `fault injected` with
-its core, PC, kind, occurrence, virtual cycle and old/new values. Skew faults
-add `skew` and `exec_pc`; windows add `window` and `window_index`. A scenario
-`fault` step logs when it arms a trigger. The `-summary-file` `faults` array
-includes every trigger, whether declared in the CLI, board YAML or a scenario
-step, with `core`, `pc`, `kind`, `nth`, `seen`, `fired`, and the relevant
-`reg`, `bit`, `when`, `skew` and `window` fields.
-
 ```sh
-rp2350sim -fw firmware/c/build/hello.elf -seconds 0.2 \
+rp2350sim -fw firmware.elf -seconds 0.2 \
   -fault pc=main,kind=reg-zero,reg=r0,when=after \
   -fault pc=main,kind=opcode-bitflip,bit=4,nth=5 \
   -summary-file fault.json
 ```
 
-```yaml
-# boards.yaml snippet: boot trigger plus one armed by a scenario step
-faults:
-  - { pc: main.worker, kind: reg-bitflip, reg: r3, bit: 7, when: after, nth: 2 }
-scenarios:
-  - name: inject-later
-    steps:
-      - wait_console: "ready"
-      - fault: { pc: main.verify, kind: skip, nth: 1 }
-      - wait: 100ms
-```
-
-Faults are deterministic: the same firmware, spec, `nth` and core produce the
-same event cycle and state. Scenario `fault` steps resolve symbols against the
-loaded ELF and count `nth` from the moment the step runs; an unresolved symbol,
-duplicate `(core, pc, nth)`, or a trigger that would fire on the same execution
-as an existing pending trigger fails the step (scenario exit code 6). Board
-faults install on fresh boots and combine with `-fault`; passing `-fault` with
-`-snapshot-load` appends the CLI specs to the restored plan while preserving
-its occurrence counters and active window burst (duplicates/collisions fail
-with exit code 2). Snapshots save and restore the active plan, occurrence
-counters and any active skip/opcode window burst. The feature is intentionally CPU-level so normal runs
-pay only one nil check per instruction; peripheral/memory persistent bit-flips
-and randomized campaign control are outside this interface.
+Faults apply at an executed instruction boundary, after fetch and after any
+IT-block condition has passed; `nth` counts only instructions that actually
+execute on the targeted core. Duplicate `(pc, nth)` triggers on one core are
+rejected (exit 2). Fault plans, counters and active skip/opcode bursts are
+captured in snapshots; adding `-fault` with `-snapshot-load` appends to the
+restored plan while preserving progress. The `-summary-file` `faults` array
+lists configured triggers with `core`, `pc`, `kind`, `nth`, `seen`, `fired` and
+any `reg`/`bit`/`when`/`skew`/`window` fields.
 
 ## Trap/sentinel oracle
 
 A trap is a sentinel instruction address that normal firmware should never
 reach, such as the end of a NOP sled after a protected function. `-trap SPEC`
-arms one sentinel (repeatable):
+arms one sentinel (repeatable); board `traps:` and scenario `trap:` steps use
+the same fields. See
+[faults.md](faults.md#trapsentinel-oracle) for the full guide, YAML forms, logs and
+summary format.
 
 | form | meaning |
 |---|---|
 | `-trap ADDR\|SYMBOL` | shorthand for `pc=ADDR\|SYMBOL` watching both cores |
 | `-trap pc=ADDR\|SYMBOL[,core=0\|1][,label=NAME]` | explicit sentinel; `core` omitted watches both cores |
-
-Traps are checked at the instruction boundary before fetch, before the debugger
-or any side effect. The trap address must be halfword-aligned. Symbols resolve
-against a loaded ELF; hex addresses work without debug symbols. Board YAML
-`traps:` lists and scenario `trap:` steps use the same fields (see
-[boards-yaml.md](boards-yaml.md#traps)). Duplicate overlapping addresses are
-rejected (`core` 0 and `core` 1 may watch the same PC separately).
 
 ```sh
 rp2350sim -fw app.elf -seconds 1 \
@@ -496,14 +415,16 @@ rp2350sim -fw app.elf -seconds 1 \
   -summary-file trap.json
 ```
 
-A hit stops both cores immediately at that PC and ends the run with exit code
-7, even with `-allow-halt` or `-continue-after-halt`. Each configured trap logs
-`trap configured`; a hit logs `trap hit` with core, PC, label and virtual cycle.
-`-summary-file` adds `trapped: true` and a `traps` array with `pc`, optional
-`core` (omitted means both), `label`, `hit`, and on the hit entry `hit_core` and
-`hit_cycle`. Traps are host-side configuration and are not stored in snapshots:
-board/CLI traps are reapplied after `-snapshot-load`, and scenario `trap:` steps
-re-arm when the scenario replays.
+Traps are checked at the instruction boundary before fetch, before the
+debugger or any side effect. The address must be halfword-aligned; symbols
+resolve against a loaded ELF. Duplicate overlapping addresses are rejected
+(`core` 0 and `core` 1 may watch the same PC separately). A hit stops both
+cores immediately and exits **7**, even with `-allow-halt` or
+`-continue-after-halt`. `-summary-file` adds `trapped: true` and a `traps`
+array with `pc`, optional `core` (omitted means both), `label`, `hit`, and on
+the hit entry `hit_core` and `hit_cycle`. Traps are not stored in snapshots:
+board/CLI traps are reapplied after `-snapshot-load`, and scenario `trap:`
+steps re-arm when the scenario replays.
 
 ## Flash and self-update
 

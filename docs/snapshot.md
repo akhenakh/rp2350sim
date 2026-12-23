@@ -112,6 +112,8 @@ restores one at startup and needs no firmware image. The desktop UI has a
   re-initialise on restore.
 - Host-side trap/sentinel configuration (board/CLI traps are reapplied around
   `-snapshot-load`; scenario `trap:` steps re-arm when the scenario replays).
+  See [faults.md](faults.md#snapshots) for how fault plans, counters and active
+  skip/opcode bursts interact with snapshots.
 - The instruction predecode cache is invalidated and rebuilt lazily, so the
   first instructions after restore pay a small fetch cost.
 

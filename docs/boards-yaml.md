@@ -556,7 +556,9 @@ The `bootsel` id is reserved when it is not the BOOTSEL kind.
 Board-level deterministic CPU fault triggers. They are installed on a fresh
 boot of this board, before the firmware starts running, and use the same fields
 as the CLI `-fault` spec. Scenario `fault` steps can add more triggers while the
-scenario runs.
+scenario runs. See the [fault and trap guide](faults.md#fault-injection) for the
+complete field rules, fault-kind semantics, windows/skew, snapshots and
+summary format.
 
 ```yaml
 boards:
@@ -593,15 +595,17 @@ triggers, or a newly armed trigger that would fire on the same execution as an
 existing pending trigger fail board loading or the scenario step with a clear
 error. Faults are
 architectural effect models without a pipeline or sub-cycle timing model; see
-[Fault injection](cli.md#fault-injection) for fault semantics, skew/window
-limits and logging.
+the [fault and trap guide](faults.md#fault-injection) for fault semantics,
+skew/window limits, snapshots, logging and the summary JSON.
 
 ## `traps`
 
 Sentinel instruction addresses that should never be reached in normal
 operation, for example the end of a NOP sled placed after a protected function.
 They are checked before fetch; reaching one stops the run with a `trap hit`
-record and summary entry (CLI exit code 7).
+record and summary entry (CLI exit code 7). See the
+[fault and trap guide](faults.md#trapsentinel-oracle) for the full oracle behavior,
+logs, summary and MCP fields.
 
 ```yaml
 boards:
@@ -625,8 +629,8 @@ boards:
 Boards boot with `traps:` installed; a board selected before firmware loads waits
 until a firmware image exists. Traps are host-side configuration and are not
 serialized in snapshots. Unresolved symbols and overlapping duplicate addresses
-fail board loading or the scenario step. See
-[Trap/sentinel oracle](cli.md#trapsentinel-oracle).
+fail board loading or the scenario step. See the
+[fault and trap guide](faults.md#trapsentinel-oracle).
 
 ## `scenarios`
 

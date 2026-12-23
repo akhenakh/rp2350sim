@@ -39,14 +39,15 @@ PAGES = [
     ("debug.md", "Debugging", 17),
     ("profiler.md", "Profiler and coverage", 18),
     ("automation.md", "Scripted automation", 19),
-    ("mcp.md", "MCP server", 20),
-    ("snapshot.md", "Save and restore snapshots", 21),
-    ("mpu.md", "Memory Protection Unit", 22),
-    ("ci.md", "CI", 23),
-    ("boards-yaml.md", "boards.yaml reference", 24),
-    ("cli.md", "Command-line reference", 25),
-    ("FAQ.md", "FAQ", 26),
-    ("release.md", "Releases", 27),
+    ("faults.md", "Fault injection and traps", 20),
+    ("mcp.md", "MCP server", 21),
+    ("snapshot.md", "Save and restore snapshots", 22),
+    ("mpu.md", "Memory Protection Unit", 23),
+    ("ci.md", "CI", 24),
+    ("boards-yaml.md", "boards.yaml reference", 25),
+    ("cli.md", "Command-line reference", 26),
+    ("FAQ.md", "FAQ", 27),
+    ("release.md", "Releases", 28),
 ]
 
 LINK = re.compile(r"(\!?\[[^\]]*\]\()([^)]+)(\))")

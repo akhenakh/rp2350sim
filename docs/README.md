@@ -38,6 +38,7 @@ The desktop UI also runs in the browser as a
 | [debug.md](debug.md) | the Debug tab, symbols, breakpoints, watchpoints, memory and variables |
 | [profiler.md](profiler.md) | Profile tab, exact coverage, LCOV/JSON, IRQ latency and stack watermarks |
 | [automation.md](automation.md) | scripted touch/input scenarios: `touch.targets`, `scenarios:`, step reference, `-scenario`/`-do`, the UI recorder and pitfalls |
+| [faults.md](faults.md) | deterministic fault injection and the trap/sentinel oracle: CLI, board YAML, scenarios, semantics, snapshots, logs and summary |
 | [mcp.md](mcp.md) | MCP server: stdio/HTTP setup, client config, stdout contract and the complete tool catalog |
 | [snapshot.md](snapshot.md) | save and restore full machine snapshots for regression and rewind |
 | [mpu.md](mpu.md) | Memory Protection Unit: region enforcement, MemManage faults, limitations |

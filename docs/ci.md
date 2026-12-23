@@ -208,13 +208,16 @@ timeout instead of hanging forever.
 |---|---|
 | 0 | success |
 | 1 | load/config error |
-| 2 | usage error |
+| 2 | usage error (including invalid CLI/board fault specifications) |
 | 3 | firmware halt/fault (unimplemented instruction, unmapped MMIO, …) |
 | 4 | a required `-expect` string was missing |
 | 5 | `-wall-timeout` expired |
+| 6 | a scenario/`-do` assertion or script step failed (including a malformed or colliding fault/trap step) |
+| 7 | a trap/sentinel address was reached |
 
 A halted core exits **3**; use `-allow-halt` only when a test intentionally
-faults the CPU.
+faults the CPU. For fault recovery and guard tests, see
+[faults.md](faults.md) and its exit/log/summary reference.
 
 ## Wall-clock budgets
 

@@ -154,7 +154,8 @@ mode with the dormant source and AON/Pstate wake deadlines.
 distinguish a sentinel stop from a halt; `sim_status.faults` lists configured
 fault triggers with `core`, `pc`, `kind`, `nth`, `seen`, `fired` and any
 register/bit/when/skew/window fields. Both also appear in `sim_run_for`'s
-`status` object.
+`status` object. See [faults.md](faults.md) for how to configure fault and trap
+triggers and what their logs and summary entries mean.
 `sim_status.tbyb_pending` and `read_partitions` expose an unbought TBYB slot
 from the A/B OTA path (`firmware/c/ota_ab`). `load_board` /
 `create_board` accept the documented board device blocks (`flash_size_mb`,

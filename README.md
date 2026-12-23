@@ -106,11 +106,12 @@ The default demo boots a mate-in-1 chess game on the Touch-LCD-2:
   and multi-instruction skip/flip windows, keyed by PC/symbol and occurrence
   on either core, with event logs, summary entries and snapshot-resumable
   progress. These are architectural effect models without a pipeline or
-  sub-cycle timing model.
+  sub-cycle timing model. See [the fault and trap guide](docs/faults.md).
 - **Trap/sentinel oracle** — opt-in `-trap`, board `traps:` and scenario `trap:`
   addresses (hex or ELF symbol, one or both cores) checked before fetch; hitting
   one stops the run with a `trap hit` log, summary entry and exit code 7, for
-  NOP-sled ends and similar never-reached guards.
+  NOP-sled ends and similar never-reached guards. See
+  [the fault and trap guide](docs/faults.md#trapsentinel-oracle).
 - **Scripted devices** — Lua and compiled-WASM I2C, SPI and UART device models,
   plus 11 built-in presets (BME280, SSD1306, MPU6050, W25Q16, AT24Cxx,
   MCP23017, PCA9685, SHT4x, DS3231, PCF85063, MCP3008), timed
