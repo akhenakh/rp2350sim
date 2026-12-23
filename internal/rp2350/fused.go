@@ -145,6 +145,10 @@ const (
 // change a fused template match or that must force a bail. PIO FIFO
 // register writes (TXF/RXF) are excluded: DMA refill and firmware
 // FIFO pushes are part of normal streaming.
+func (c *Chip) trackingFusedCfg() bool {
+	return c.fused != nil || (c.fusedMatchCache != nil && c.fusedMatchCache.m != nil)
+}
+
 func (c *Chip) noteCfgWrite(addr uint32) {
 	if isFusedCfgAddr(addr) {
 		c.cfgGen++

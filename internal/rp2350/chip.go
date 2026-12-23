@@ -870,13 +870,15 @@ func (c *Chip) Run(n uint64) uint64 {
 				return done
 			}
 			continue
-		} else if !c.DisableSMFusion && c.tryEngageFused() {
+		} else if !c.DisableSMFusion && coreIdle(c.CPU0) && coreIdle(c.CPU1) &&
+			(c.hstx == nil || !c.hstx.active()) && c.tryEngageFused() {
 			continue
 		}
 		// With both cores asleep and nothing that needs per-cycle attention,
 		// only timers can make progress; jump to the next microsecond tick
 		// instead of executing 150 empty cycles.
-		if c.Cycles&7 == 0 && c.jumpPrecheck() && c.canIdleSkip() {
+		if c.Cycles&7 == 0 && coreIdle(c.CPU0) && coreIdle(c.CPU1) &&
+			c.jumpPrecheck() && c.canIdleSkip() {
 			skip := cyclesPerMicrosecond - c.Cycles%cyclesPerMicrosecond
 			skip = min(skip, n-done)
 			// A SysTick wrap is the only other reason a sleeping core has to
@@ -2392,7 +2394,6 @@ func (c *Chip) Write8(addr uint32, v uint8) {
 		c.mpuFault(addr, true, false)
 		return
 	}
-	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 1) {
 			return
@@ -2450,7 +2451,6 @@ func (c *Chip) Write16(addr uint32, v uint16) {
 		c.mpuFault(addr, true, false)
 		return
 	}
-	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWriteN(addr, uint32(v), 2) {
 			return
@@ -2511,7 +2511,6 @@ func (c *Chip) Write32(addr uint32, v uint32) {
 		c.mpuFault(addr, true, false)
 		return
 	}
-	c.noteCfgWrite(addr)
 	if addr >= itmBase {
 		if c.traceWrite32Core(c.core, addr, v) {
 			return
@@ -2697,7 +2696,9 @@ func (c *Chip) aliasScan(addr uint32) (uint32, *regBlock, bool) {
 }
 
 func (c *Chip) writeMMIO(addr, v uint32) {
-	c.noteCfgWrite(addr)
+	if c.trackingFusedCfg() {
+		c.noteCfgWrite(addr)
+	}
 	if c.Trace != nil {
 		pc := c.CPU0.R[15]
 		c.Trace(addr, true, v, pc)
@@ -2809,6 +2810,9 @@ func (c *Chip) narrowZeroFill(addr uint32) (uint32, bool) {
 }
 
 func (c *Chip) writeMMIONarrow(addr uint32, v uint32, size int) {
+	if c.trackingFusedCfg() {
+		c.noteCfgWrite(addr)
+	}
 	addr, zeroFill := c.narrowZeroFill(addr)
 	shift := (addr & 3) * 8
 	if size == 2 {
