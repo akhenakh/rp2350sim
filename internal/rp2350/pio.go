@@ -168,6 +168,11 @@ type pioSM struct {
 	shiftctrl uint32
 	pinctrl   uint32
 
+	// FIFO capacities cached from SHIFTCTRL; FSTAT recomputes them for all
+	// four SMs on every poll otherwise.
+	txCapVal int
+	rxCapVal int
+
 	tx  [8]uint32
 	txN int
 	rx  [8]uint32
@@ -325,6 +330,7 @@ func newPIO(c *Chip, base uint32, id int) *pioBlock {
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
+		s.refreshCaps()
 		s.refreshSideCache()
 		s.outCount = 32 // OSR starts empty; PULL ifempty then loads it
 		base := uint32(pioSMBase + i*pioSMStride)
@@ -401,6 +407,7 @@ func (p *pioBlock) reset() {
 		s.execctrl = pioExecctrlReset
 		s.shiftctrl = pioShiftctrlReset
 		s.pinctrl = pioPinctrlReset
+		s.refreshCaps()
 		s.refreshSideCache()
 		base := uint32(pioSMBase + i*pioSMStride)
 		p.block.regs[base/4] = s.clkdiv
@@ -578,6 +585,7 @@ func (p *pioBlock) write(c *Chip, off, v uint32) {
 		case 0x08: // SHIFTCTRL
 			old := s.shiftctrl
 			s.shiftctrl = normalizePIOFIFOJoin(v)
+			s.refreshCaps()
 			s.stallFastValid = false
 			s.clearPark()
 			p.fuseGen++
@@ -883,41 +891,27 @@ func (s *pioSM) restart() {
 	// OSR, X/Y and the free-running clock divider are deliberately preserved.
 }
 
-func (s *pioSM) txCap() int {
+func (s *pioSM) refreshCaps() {
 	if s.rxPut() || s.rxGet() {
-		return 0
+		s.txCapVal, s.rxCapVal = 0, 0
+		return
 	}
 	tx := s.shiftctrl&(1<<30) != 0 // FJOIN_TX: TX steals RX storage
 	rx := s.shiftctrl&(1<<31) != 0 // FJOIN_RX: TX storage is taken
-	if tx && rx {
-		return 0 // both joins request the other's storage: both disabled
+	switch {
+	case tx && rx:
+		s.txCapVal, s.rxCapVal = 0, 0
+	case rx:
+		s.txCapVal, s.rxCapVal = 0, 8
+	case tx:
+		s.txCapVal, s.rxCapVal = 8, 0
+	default:
+		s.txCapVal, s.rxCapVal = 4, 4
 	}
-	if rx {
-		return 0
-	}
-	if tx {
-		return 8
-	}
-	return 4
 }
 
-func (s *pioSM) rxCap() int {
-	if s.rxPut() || s.rxGet() {
-		return 0
-	}
-	tx := s.shiftctrl&(1<<30) != 0
-	rx := s.shiftctrl&(1<<31) != 0
-	if tx && rx {
-		return 0
-	}
-	if tx {
-		return 0
-	}
-	if rx {
-		return 8
-	}
-	return 4
-}
+func (s *pioSM) txCap() int { return s.txCapVal }
+func (s *pioSM) rxCap() int { return s.rxCapVal }
 
 func (s *pioSM) rxPut() bool { return s.shiftctrl&(1<<15) != 0 }
 func (s *pioSM) rxGet() bool { return s.shiftctrl&(1<<14) != 0 }

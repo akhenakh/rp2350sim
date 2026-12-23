@@ -178,6 +178,7 @@ func (m *pioSM) restore(s PIOSMState) {
 	m.execctrl = s.ExecCtrl
 	m.shiftctrl = s.ShiftCtrl
 	m.pinctrl = s.PinCtrl
+	m.refreshCaps()
 	m.refreshSideCache()
 	m.tx = s.TX
 	m.txN = s.TXCount
