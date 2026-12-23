@@ -582,6 +582,26 @@ func (d *dmaBlock) dreq(ch int) bool {
 	}
 }
 
+// fastHSTXWrite reports whether a DMA word write to the HSTX FIFO can bypass
+// the generic Write32 path: no host write hook, MMIO trace, watchpoint or
+// exclusive monitor observes the transfer.
+func (d *dmaBlock) fastHSTXWrite(addr uint32) bool {
+	c := d.chip
+	if c.hstx == nil || c.OnWrite != nil || c.Trace != nil {
+		return false
+	}
+	if c.Debug != nil && len(c.Debug.Watches) != 0 {
+		return false
+	}
+	if c.CPU0 != nil && c.CPU0.MonitorCovers(addr) {
+		return false
+	}
+	if c.CPU1 != nil && c.CPU1.MonitorCovers(addr) {
+		return false
+	}
+	return true
+}
+
 func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	// The DVI encoder relies on HSTX DREQ backpressure while RAW_REPEAT or
 	// TMDS_REPEAT expands a word without popping the FIFO. Without this stall,
@@ -622,7 +642,13 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	case 1:
 		d.chip.writeDMA16(ch.write, uint16(value))
 	default:
-		d.chip.Write32(ch.write, value)
+		if ch.write == hstxFIFOBase+hstxFIFOData && d.fastHSTXWrite(ch.write) {
+			// Common DVI streaming path: pushing the FIFO is the only
+			// architectural effect of a word write to HSTX_FIFO.
+			d.chip.hstx.push(value)
+		} else {
+			d.chip.Write32(ch.write, value)
+		}
 	}
 	d.stepping &^= bit
 	d.chip.remoteBus--
