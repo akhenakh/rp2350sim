@@ -1,6 +1,10 @@
 package rp2350
 
-import "github.com/akhenakh/rp2350sim/internal/m33"
+import (
+	"math/bits"
+
+	"github.com/akhenakh/rp2350sim/internal/m33"
+)
 
 // Exception numbers of the Armv8-M system exceptions modelled here.
 const (
@@ -340,11 +344,15 @@ func (n *NVIC) bestPending() uint32 {
 	if n.pendST {
 		consider(excSysTick, n.exceptionPriority(excSysTick))
 	}
-	for i := range nvicIRQs {
-		if (n.pending[i/32]|n.swPending[i/32])&n.enabled[i/32]&(1<<uint(i%32)) == 0 {
-			continue
+	for w := range n.pending {
+		m := (n.pending[w] | n.swPending[w]) & n.enabled[w] & irqMask[w]
+		for m != 0 {
+			bit := m & -m
+			m &^= bit
+			irq := w*32 + bits.TrailingZeros32(bit)
+			exc := uint32(16 + irq)
+			consider(exc, n.exceptionPriority(exc))
 		}
-		consider(uint32(16+i), n.exceptionPriority(uint32(16+i)))
 	}
 	return best
 }
