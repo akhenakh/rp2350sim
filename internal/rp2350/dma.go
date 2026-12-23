@@ -474,6 +474,16 @@ func (d *dmaBlock) tick() {
 	if mask == 0 {
 		return
 	}
+	if mask&(mask-1) == 0 { // common single-channel stream (DVI ping/pong)
+		ch := bits.TrailingZeros16(mask)
+		d.next = uint8((ch + 1) & 15)
+		if !d.dreq(ch) {
+			d.blockOnPIO(ch)
+			return
+		}
+		d.step(ch, &d.ch[ch])
+		return
+	}
 	// Visit the active channels in round-robin order by walking the mask
 	// bits from `next` upward, then wrapping. The plain 16-channel scan
 	// costs sixteen iterations per cycle even for a single channel.
@@ -655,8 +665,27 @@ func (d *dmaBlock) step(n int, ch *dmaChannel) {
 	if treq := int((ch.ctrl >> 17) & 0x3F); treq >= 32 && treq < 44 && d.dreqCount[n] > 0 {
 		d.dreqCount[n]--
 	}
-	ch.read = dmaAddress(ch.read, ch.readBase, ch.ctrl, true, size)
-	ch.write = dmaAddress(ch.write, ch.writeBase, ch.ctrl, false, size)
+	if ch.ctrl&(0xF<<8) == 0 {
+		// No ring wrap: the common increment/reverse modes are simple add/sub.
+		step := uint32(1) << uint(size)
+		if ch.ctrl&dmaCtrlINCRRead != 0 {
+			if ch.ctrl&dmaReadRev != 0 {
+				ch.read -= step
+			} else {
+				ch.read += step
+			}
+		}
+		if ch.ctrl&dmaCtrlINCRWrit != 0 {
+			if ch.ctrl&dmaWriteRev != 0 {
+				ch.write -= step
+			} else {
+				ch.write += step
+			}
+		}
+	} else {
+		ch.read = dmaAddress(ch.read, ch.readBase, ch.ctrl, true, size)
+		ch.write = dmaAddress(ch.write, ch.writeBase, ch.ctrl, false, size)
+	}
 	mode := (ch.reload >> 28) & 0xF
 	if mode != 0xF { // ENDLESS does not decrement or complete
 		ch.count--
