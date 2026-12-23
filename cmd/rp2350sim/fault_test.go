@@ -133,6 +133,60 @@ func TestBuildAndInstallFaultPlans(t *testing.T) {
 	}
 }
 
+func TestAddFaultPlansPreservesRestoredProgress(t *testing.T) {
+	c := rp2350.New()
+	c.Write16(rp2350.SRAMBase, 0x3001)   // adds r0, #1
+	c.Write16(rp2350.SRAMBase+2, 0xE7FD) // b SRAMBase
+	c.CPU0.R[15] = rp2350.SRAMBase
+	c.CPU0.R[13] = rp2350.SRAMBase + 0x10000
+	c.CPU1.Parked = true
+	restored, err := m33.NewFaultPlan([]m33.FaultSpec{
+		{PC: rp2350.SRAMBase, Nth: 2, Kind: m33.FaultSkip},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.CPU0.SetFaults(restored)
+	c.Run(1) // first occurrence: old trigger Seen=1, one more to fire
+
+	faults, err := parseFaultFlags([]string{
+		"pc=0x20000010,kind=skip,nth=1",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := buildFaultPlans(faults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addFaultPlans(c, plans); err != nil {
+		t.Fatalf("addFaultPlans: %v", err)
+	}
+	st := c.CPU0.Faults().Status()
+	if len(st) != 2 || st[0].Seen != 1 || st[0].Fired || st[1].Seen != 0 || st[1].Fired {
+		t.Fatalf("appended plan status = %+v", st)
+	}
+
+	// The restored trigger has one occurrence left, so a new nth=1 trigger on
+	// the same PC would fire on the same execution and must be rejected.
+	collide, err := parseFaultFlags([]string{
+		"pc=0x20000000,kind=skip,nth=1",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err = buildFaultPlans(collide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := addFaultPlans(c, plans); err == nil || !strings.Contains(err.Error(), "collides") {
+		t.Fatalf("colliding snapshot append error = %v", err)
+	}
+	if got := c.CPU0.Faults().Status(); len(got) != 2 {
+		t.Fatalf("failed append changed restored plan: %+v", got)
+	}
+}
+
 func TestResolveBoardFaults(t *testing.T) {
 	info := &debug.Info{Functions: []debug.Function{
 		{Name: "main.worker", Linkage: "main.worker", Addr: 0x10000100},

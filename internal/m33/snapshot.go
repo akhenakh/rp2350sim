@@ -142,6 +142,9 @@ func (c *CPU) Restore(s CPUState) {
 	c.IRQPending = s.IRQPending
 	c.lazyActive = s.LazyActive
 	c.lazySP = s.LazySP
+	c.faultSkewing = false
+	c.faultRealPC = 0
+	c.faultPCWritten = false
 	c.restoreFaults(s.Faults)
 	c.restoreBurst(s.FaultBurst)
 	// sync R[13] with banked SP

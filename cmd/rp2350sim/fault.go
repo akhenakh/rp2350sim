@@ -96,6 +96,29 @@ func installFaultPlans(c *rp2350.Chip, plans [2]*m33.FaultPlan) {
 	}
 }
 
+// addFaultPlans appends CLI plans to the plans restored from a snapshot,
+// preserving the restored triggers' Seen/Fired progress and active bursts.
+func addFaultPlans(c *rp2350.Chip, plans [2]*m33.FaultPlan) error {
+	for core, plan := range plans {
+		if plan == nil {
+			continue
+		}
+		st := plan.Status()
+		specs := make([]m33.FaultSpec, len(st))
+		for i := range st {
+			specs[i] = st[i].FaultSpec
+		}
+		cpu := c.CPU0
+		if core == 1 {
+			cpu = c.CPU1
+		}
+		if err := cpu.AddFaults(specs...); err != nil {
+			return fmt.Errorf("core %d: %w", core, err)
+		}
+	}
+	return nil
+}
+
 func logFaultConfigs(log *slog.Logger, faults []cliFault) {
 	for _, f := range faults {
 		log.Info("fault configured", faultSpecAttrs(f.core, f.spec)...)

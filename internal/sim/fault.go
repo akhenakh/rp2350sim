@@ -36,6 +36,10 @@ func (e *Machine) installBoardTrapsLocked(c *rp2350.Chip) error {
 }
 
 func installChipLoggers(c *rp2350.Chip) {
+	logger := c.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	for core, cpu := range []*m33.CPU{c.CPU0, c.CPU1} {
 		cpu.OnFault = func(ev m33.FaultEvent) {
 			attrs := []any{
@@ -60,21 +64,33 @@ func installChipLoggers(c *rp2350.Chip) {
 					slog.Int("skew", int(ev.Skew)),
 					slog.String("exec_pc", fmt.Sprintf("%#08x", ev.ExecPC)))
 			}
+			if ev.Kind == m33.FaultOpcodeBitFlip || ev.Kind == m33.FaultFetchSkew {
+				attrs = append(attrs,
+					slog.String("old_opcode", formatFaultOpcode(ev.OpcodeBefore, ev.WideBefore)),
+					slog.String("new_opcode", formatFaultOpcode(ev.OpcodeAfter, ev.WideAfter)))
+			}
 			if ev.Window > 1 {
 				attrs = append(attrs,
 					slog.Uint64("window", uint64(ev.Window)),
 					slog.Uint64("window_index", uint64(ev.WindowIndex)))
 			}
-			slog.Info("fault injected", attrs...)
+			logger.Info("fault injected", attrs...)
 		}
 	}
 	c.OnTrap = func(hit rp2350.TrapHit) {
-		slog.Info("trap hit",
+		logger.Info("trap hit",
 			slog.Int("core", hit.Core),
 			slog.String("pc", fmt.Sprintf("%#08x", hit.PC)),
 			slog.String("label", hit.Label),
 			slog.Uint64("cycle", hit.Cycle))
 	}
+}
+
+func formatFaultOpcode(v uint32, wide bool) string {
+	if wide {
+		return fmt.Sprintf("%08x", v)
+	}
+	return fmt.Sprintf("%04x", v&0xFFFF)
 }
 
 func (e *Machine) injectFaultLocked(spec faultinj.Spec) error {

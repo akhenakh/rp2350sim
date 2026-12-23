@@ -79,6 +79,27 @@ func TestTrapCoreFilterAndAny(t *testing.T) {
 	}
 }
 
+func TestTrapStopsOtherCoreSameCycle(t *testing.T) {
+	c := New()
+	const base0 = SRAMBase
+	const base1 = SRAMBase + 0x10
+	c.Write16(base0, 0xBF00) // nop (trap fires before it)
+	c.Write16(base1, 0x3101) // adds r1, #1 on core 1
+	c.CPU0.R[15] = base0
+	c.CPU1.R[15] = base1
+	c.SetTraps([]Trap{{PC: base0, Core: 0, Label: "guard"}})
+
+	if ran := c.Run(1); ran != 1 {
+		t.Fatalf("Run = %d, want 1", ran)
+	}
+	if hit, ok := c.TrapHit(); !ok || hit.Core != 0 || hit.PC != base0 {
+		t.Fatalf("TrapHit = %+v, %v", hit, ok)
+	}
+	if c.CPU1.R[1] != 0 || c.CPU1.R[15] != base1 {
+		t.Fatalf("core 1 executed in the trap cycle: r1=%d pc=%#x", c.CPU1.R[1], c.CPU1.R[15])
+	}
+}
+
 func TestTrapAddDuplicateAndReset(t *testing.T) {
 	c := New()
 	if err := c.AddTraps(Trap{PC: SRAMBase, Core: -1, Label: "a"}); err != nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/akhenakh/rp2350sim/internal/coverage"
+	"github.com/akhenakh/rp2350sim/internal/m33"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
 )
 
@@ -291,4 +292,71 @@ func (e *Machine) DeviceLogs() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.deviceLog...)
+}
+
+// TrapHit returns the first sentinel reached on the current timeline.
+func (e *Machine) TrapHit() (rp2350.TrapHit, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return rp2350.TrapHit{}, false
+	}
+	return e.chip.TrapHit()
+}
+
+// FaultState is the MCP/UI view of one configured fault trigger.
+type FaultState struct {
+	Core   int    `json:"core"`
+	PC     uint32 `json:"pc"`
+	Kind   string `json:"kind"`
+	Nth    uint64 `json:"nth"`
+	Seen   uint64 `json:"seen"`
+	Fired  bool   `json:"fired"`
+	Reg    *int   `json:"reg,omitempty"`
+	Bit    *int   `json:"bit,omitempty"`
+	When   string `json:"when,omitempty"`
+	Skew   int32  `json:"skew,omitempty"`
+	Window uint32 `json:"window,omitempty"`
+}
+
+// FaultStates returns every configured fault trigger and its occurrence state.
+func (e *Machine) FaultStates() []FaultState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.chip == nil {
+		return nil
+	}
+	var out []FaultState
+	for core := range 2 {
+		cpu := e.chip.CPU0
+		if core == 1 {
+			cpu = e.chip.CPU1
+		}
+		if cpu == nil {
+			continue
+		}
+		for _, st := range cpu.Faults().Status() {
+			fs := FaultState{
+				Core: core, PC: st.PC, Kind: st.Kind.String(),
+				Nth: st.Nth, Seen: st.Seen, Fired: st.Fired,
+			}
+			if st.Kind.IsRegister() {
+				reg := int(st.Reg)
+				fs.Reg = &reg
+				fs.When = st.When.String()
+			}
+			if st.Kind == m33.FaultRegBitFlip || st.Kind == m33.FaultOpcodeBitFlip {
+				bit := int(st.Bit)
+				fs.Bit = &bit
+			}
+			if st.Skew != 0 {
+				fs.Skew = st.Skew
+			}
+			if st.Window > 1 {
+				fs.Window = st.Window
+			}
+			out = append(out, fs)
+		}
+	}
+	return out
 }

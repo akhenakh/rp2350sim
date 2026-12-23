@@ -15,10 +15,10 @@ type Trap struct {
 
 // TrapHit describes the first sentinel reached during a run.
 type TrapHit struct {
-	Core  int
-	PC    uint32
-	Cycle uint64
-	Label string
+	Core  int    `json:"core"`
+	PC    uint32 `json:"pc"`
+	Cycle uint64 `json:"cycle"`
+	Label string `json:"label"`
 }
 
 type trapSet struct {

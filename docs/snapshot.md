@@ -89,7 +89,8 @@ restores one at startup and needs no firmware image. The desktop UI has a
 - Virtual time (`Cycles`), flash, SRAM, PSRAM and their configuration.
 - Both cores: registers, APSR, IPSR, PRIMASK/FAULTMASK/BASEPRI, MSP/PSP,
   MSPLIM/PSPLIM, CONTROL, FPCCR/FPCAR, VFP and DCP state, the exclusive
-  monitor, sleep/park/halt state, ITSTATE.
+  monitor, sleep/park/halt state, ITSTATE, deterministic fault plans with their
+  Seen/Fired counters and any active skip/opcode-bitflip burst.
 - Both cores' System Control Space: interrupt enables, pending and active
   state, priorities, SysTick, MPU/SAU configuration and fault registers.
 - All peripheral register blocks (by base address).
@@ -109,6 +110,8 @@ restores one at startup and needs no firmware image. The desktop UI has a
   SD directory backing, UART/SPI/I2C TCP bridges, GPS/CAN device state.
 - Scripted device plugins (Lua/WASM instances) are not serialized; they
   re-initialise on restore.
+- Host-side trap/sentinel configuration (board/CLI traps are reapplied around
+  `-snapshot-load`; scenario `trap:` steps re-arm when the scenario replays).
 - The instruction predecode cache is invalidated and rebuilt lazily, so the
   first instructions after restore pay a small fetch cost.
 

@@ -98,6 +98,29 @@ traps:
 	}
 }
 
+func TestYAMLSpecScalarInteger(t *testing.T) {
+	var doc struct {
+		Traps []Spec `yaml:"traps"`
+	}
+	if err := yaml.Unmarshal([]byte("traps: [0x10000200, 268435968, \"0x10000200\"]\n"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Traps) != 3 {
+		t.Fatalf("traps = %+v", doc.Traps)
+	}
+	for i, tr := range doc.Traps {
+		if tr.PC != "0x10000200" {
+			t.Fatalf("trap[%d].PC = %q", i, tr.PC)
+		}
+	}
+	var bad struct {
+		Traps []Spec `yaml:"traps"`
+	}
+	if err := yaml.Unmarshal([]byte("traps: [-1]\n"), &bad); err == nil {
+		t.Fatal("negative scalar trap accepted")
+	}
+}
+
 func TestYAMLSpecErrors(t *testing.T) {
 	bad := []string{
 		"traps: [{ pc: main, core: 2 }]",
@@ -155,6 +178,12 @@ func TestResolveAndValidateList(t *testing.T) {
 		{PC: "main.nop_end", Core: new(1)},
 	}); err == nil || !strings.Contains(err.Error(), "duplicate trap") {
 		t.Fatalf("duplicate list error = %v", err)
+	}
+	if err := ValidateList([]Spec{
+		{PC: "0X00000120"},
+		{PC: "0x120"},
+	}); err == nil || !strings.Contains(err.Error(), "duplicate trap") {
+		t.Fatalf("non-canonical hex duplicate list error = %v", err)
 	}
 	list, err := ResolveList([]Spec{
 		{PC: "main.nop_end", Core: new(0)},

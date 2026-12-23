@@ -407,15 +407,23 @@ control are outside this interface.
 - `pc-skew` fetches the instruction bytes at the real PC but executes the
   instruction as if located at `pc+skew`, shifting PC-relative operands and
   branch targets by `skew` while leaving the opcode offset untouched. An
-  unchanged sequential fallthrough still resumes at the real next instruction.
+  unchanged sequential fallthrough still resumes at the real next instruction;
+  a taken branch whose target happens to equal the sequential address is kept.
+  Call link addresses (`BL`/`BLX`), `SVC` return frames and `StackFault` frames
+  use the real instruction stream so the one-shot skew does not permanently
+  relocate the return path.
 - `fetch-skew` fetches and executes from `pc+skew`, adopting that instruction's
-  width and continuing the instruction stream from the fetched address.
+  width and continuing the instruction stream from the fetched address. Target
+  execute permission is checked as an instruction fetch (`IACCVIOL` on denial,
+  never a data-read `DACCVIOL`), and instruction tracing reports the skewed
+  target actually executed.
 - `window=N` (only for `skip` and `opcode-bitflip`) applies the same skip or bit
   flip to the trigger and the next N-1 instructions that execute on that core
   and pass their IT condition. Each affected instruction emits its own
   `fault injected` event with `window` and `window_index`; other plan triggers
-  are not evaluated during the active window. A snapshot taken mid-window
-  preserves the remaining burst.
+  are not evaluated during the active window. An exception entry or return
+  cancels any remaining burst so it never leaks into a handler or resumed
+  context. A snapshot taken mid-window preserves the remaining burst.
 
 A corrupted opcode that turns into a `UDF`, invalid or unimplemented encoding
 halts the core with its diagnostic reason (exit 3) rather than entering an
@@ -452,12 +460,14 @@ scenarios:
 
 Faults are deterministic: the same firmware, spec, `nth` and core produce the
 same event cycle and state. Scenario `fault` steps resolve symbols against the
-loaded ELF and count `nth` from the moment the step runs; an unresolved symbol
-or duplicate `(core, pc, nth)` fails the step (scenario exit code 6). Board
+loaded ELF and count `nth` from the moment the step runs; an unresolved symbol,
+duplicate `(core, pc, nth)`, or a trigger that would fire on the same execution
+as an existing pending trigger fails the step (scenario exit code 6). Board
 faults install on fresh boots and combine with `-fault`; passing `-fault` with
-`-snapshot-load` replaces the snapshot's restored plan with the new CLI specs.
-Snapshots save and restore the active plan, occurrence counters and any active
-skip/opcode window burst. The feature is intentionally CPU-level so normal runs
+`-snapshot-load` appends the CLI specs to the restored plan while preserving
+its occurrence counters and active window burst (duplicates/collisions fail
+with exit code 2). Snapshots save and restore the active plan, occurrence
+counters and any active skip/opcode window burst. The feature is intentionally CPU-level so normal runs
 pay only one nil check per instruction; peripheral/memory persistent bit-flips
 and randomized campaign control are outside this interface.
 

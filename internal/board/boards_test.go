@@ -276,6 +276,18 @@ func TestTrapsBoardYAML(t *testing.T) {
 	}
 }
 
+func TestTrapScalarShorthandSchema(t *testing.T) {
+	src := []byte(`boards:
+  - id: scalar-traps
+    traps:
+      - nop_end
+      - 0x10000200
+`)
+	if res := Check(src, ""); len(res.Issues) != 0 {
+		t.Fatalf("scalar trap shorthand failed schema/load: %+v", res.Issues)
+	}
+}
+
 func TestPCM5102ABoardAudio(t *testing.T) {
 	boards, err := parseBoards([]byte(`boards:
   - id: pcm

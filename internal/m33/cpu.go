@@ -223,6 +223,14 @@ type CPU struct {
 	faultBurst     *faultBurst
 	// OnFault, when set, observes each injected fault after it has applied.
 	OnFault func(FaultEvent)
+
+	// faultSkewing marks a pc-skew instruction executing as if located at
+	// faultRealPC+skew. faultPCWritten records whether that instruction
+	// changed PC itself (branch/exception); an untouched PC falls through to
+	// the real next instruction. Both are transient per instruction.
+	faultSkewing   bool
+	faultRealPC    uint32
+	faultPCWritten bool
 }
 
 // New returns a CPU with the reset vector taken from the bus.
@@ -273,6 +281,9 @@ func (c *CPU) Reset() {
 	c.EventRegister = false
 	c.faultCurActive = false
 	c.faultBurst = nil
+	c.faultSkewing = false
+	c.faultRealPC = 0
+	c.faultPCWritten = false
 }
 
 // SetVectorTable points the core at a vector table whose first two words are
@@ -385,9 +396,31 @@ func (c *CPU) setReg(i, v uint32) {
 	c.R[i] = v
 }
 
+// writeBranchPC writes PC from a branch and records that the skewed
+// instruction changed control flow itself.
+func (c *CPU) writeBranchPC(v uint32) {
+	c.R[15] = v
+	if c.faultSkewing {
+		c.faultPCWritten = true
+	}
+}
+
+// linkAddress returns the return address for a call instruction. A pc-skew
+// instruction's call target is shifted, but the link back resumes at the real
+// stream so the one-shot skew does not permanently relocate the return.
+func (c *CPU) linkAddress(pc, width uint32) uint32 {
+	if c.faultSkewing {
+		return c.faultRealPC + width
+	}
+	return pc + width
+}
+
 // branchTo sets PC from an interworking address, stripping the Thumb bit and
 // handling exception return when the special EXC_RETURN values are used.
 func (c *CPU) branchTo(addr uint32) {
+	if c.faultSkewing {
+		c.faultPCWritten = true
+	}
 	if addr >= 0xFF000000 {
 		// Armv8-M exception return: the stack pointer may have moved during
 		// this instruction (pop, for example), and the frame is read through
@@ -400,7 +433,7 @@ func (c *CPU) branchTo(addr uint32) {
 }
 
 func (c *CPU) branch(offset int32) {
-	c.R[15] = uint32(int32(c.R[15]) + offset)
+	c.writeBranchPC(uint32(int32(c.R[15]) + offset))
 }
 
 const predecodeEntries = 1 << 14
@@ -602,10 +635,22 @@ func (c *CPU) stepFault() int {
 	pc := c.R[15]
 	c.curPC = pc
 	hw1, hw2, wide := c.fetch(pc)
-	if c.TracePC != nil {
+	skewTrace := false
+	if c.faultBurst == nil && c.faults != nil {
+		if kind, ok := c.faults.nextKind(pc); ok && kind == FaultFetchSkew {
+			skewTrace = true
+		}
+	}
+	if c.TracePC != nil && !skewTrace {
 		c.TracePC(c, pc, hw1)
 	}
+	traceOriginal := func() {
+		if c.TracePC != nil && skewTrace {
+			c.TracePC(c, pc, hw1)
+		}
+	}
 	if wide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(pc, 4) {
+		traceOriginal()
 		return 1
 	}
 
@@ -613,6 +658,7 @@ func (c *CPU) stepFault() int {
 	if c.itstate != 0 {
 		cond := c.itstate >> 4
 		if !c.condTrue(cond) {
+			traceOriginal()
 			if hw1 >= 0xE800 {
 				c.R[15] = pc + 4
 			} else {
@@ -633,6 +679,11 @@ func (c *CPU) stepFault() int {
 
 	c.Cycles++
 	c.curPC = execPC
+	if res.pcSkew {
+		c.faultSkewing = true
+		c.faultRealPC = pc
+		c.faultPCWritten = false
+	}
 	if wide {
 		c.exec32(execPC, hw1, hw2)
 	} else {
@@ -641,14 +692,17 @@ func (c *CPU) stepFault() int {
 		c.exec16(execPC, hw1)
 		c.itNoFlags = false
 	}
-	if res.pcSkew && !c.exceptionBack {
-		seq := execPC + 2
-		if wide {
-			seq = execPC + 4
+	if res.pcSkew {
+		// Only an instruction that never wrote PC fell through; a branch or
+		// call target that happens to equal the sequential address is kept.
+		if !c.exceptionBack && !c.faultPCWritten {
+			if wide {
+				c.R[15] = pc + 4
+			} else {
+				c.R[15] = pc + 2
+			}
 		}
-		if c.R[15] == seq {
-			c.R[15] = pc + uint32(seq-execPC)
-		}
+		c.faultSkewing = false
 	}
 	c.curPC = pc
 	c.syncSP()
@@ -699,7 +753,11 @@ func (c *CPU) stackOK(newSP uint32) bool {
 	// faulting instruction, not the one after it, so the handler can retry
 	// or terminate at the right PC.
 	saved := c.R[15]
-	c.R[15] = c.curPC
+	faultPC := c.curPC
+	if c.faultSkewing {
+		faultPC = c.faultRealPC
+	}
+	c.R[15] = faultPC
 	if c.StackFault(c) {
 		return false
 	}
@@ -772,6 +830,9 @@ func (c *CPU) Exception(n uint32) {
 		c.Halt("INVSTATE: exception vector has Thumb bit clear")
 		return
 	}
+	// A multi-instruction fault window is scoped to the interrupted
+	// instruction stream; an exception entry or return cancels the rest.
+	c.faultBurst = nil
 	fromThread := c.IPSR == 0
 	usePSP := fromThread && c.CONTROL&2 != 0
 	onMSP := !usePSP || c.forceMSP
@@ -917,6 +978,9 @@ func (c *CPU) Exception(n uint32) {
 	}
 	// PC is loaded from the validated vector table, with the Thumb bit stripped.
 	c.R[15] = vector &^ 1
+	if c.faultSkewing {
+		c.faultPCWritten = true
+	}
 }
 
 // ITState returns the current IT block state.
@@ -985,6 +1049,7 @@ func (c *CPU) exceptionReturn(excReturn uint32) {
 		return
 	}
 	c.exceptionBack = true
+	c.faultBurst = nil
 	returning := c.IPSR
 	if c.Interrupts != nil {
 		c.Interrupts.ReturnException(c.IPSR)
@@ -1065,6 +1130,9 @@ func (c *CPU) exceptionReturn(excReturn uint32) {
 		c.R[13] = c.MSP
 	}
 	c.R[15] = pc &^ 1
+	if c.faultSkewing {
+		c.faultPCWritten = true
+	}
 }
 
 // Halt stops the core with a diagnostic reason.

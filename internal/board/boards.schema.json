@@ -1808,35 +1808,48 @@
       "description": "One deterministic architectural fault effect"
     },
     "trap": {
-      "type": "object",
-      "properties": {
-        "pc": {
-          "oneOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "description": "Sentinel instruction address (hex) or ELF symbol"
-        },
-        "core": {
-          "type": "integer",
-          "enum": [
-            0,
-            1
-          ],
-          "description": "Core to watch; omit to watch both cores"
-        },
-        "label": {
+      "oneOf": [
+        {
           "type": "string",
-          "description": "Name reported in trap logs and summary"
+          "description": "Sentinel PC as a hex address or ELF symbol (watches both cores)"
+        },
+        {
+          "type": "integer",
+          "description": "Sentinel PC as a 32-bit address (watches both cores)"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pc": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "description": "Sentinel instruction address (hex) or ELF symbol"
+            },
+            "core": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "description": "Core to watch; omit to watch both cores"
+            },
+            "label": {
+              "type": "string",
+              "description": "Name reported in trap logs and summary"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pc"
+          ],
+          "description": "One sentinel/trap mapping"
         }
-      },
-      "additionalProperties": false,
-      "required": [
-        "pc"
       ],
       "description": "One sentinel/trap address"
     },

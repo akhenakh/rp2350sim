@@ -256,6 +256,12 @@ func TestResolveAndValidateList(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "duplicate trigger") {
 		t.Fatalf("ValidateList duplicate = %v", err)
 	}
+	if err := ValidateList([]Spec{
+		{PC: "0X00000008", Kind: "skip", Nth: 1},
+		{PC: "0x8", Kind: "skip", Nth: 1},
+	}); err == nil || !strings.Contains(err.Error(), "duplicate trigger") {
+		t.Fatalf("ValidateList non-canonical hex duplicate = %v", err)
+	}
 }
 
 func TestInstallAndInject(t *testing.T) {

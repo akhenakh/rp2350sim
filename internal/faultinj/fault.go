@@ -38,6 +38,11 @@ func (s Spec) normalized() (Spec, error) {
 	if s.PC == "" {
 		return s, fmt.Errorf("missing pc=ADDRESS|SYMBOL")
 	}
+	if len(s.PC) >= 2 && s.PC[0] == '0' && (s.PC[1] == 'x' || s.PC[1] == 'X') {
+		if addr, ok := parseHexPC(s.PC); ok {
+			s.PC = fmt.Sprintf("0x%08x", addr)
+		}
+	}
 	if s.Window == 0 {
 		s.Window = 1
 	}

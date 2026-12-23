@@ -1,7 +1,9 @@
 package sim
 
 import (
+	"bytes"
 	"encoding/binary"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/akhenakh/rp2350sim/internal/faultinj"
 	"github.com/akhenakh/rp2350sim/internal/m33"
 	"github.com/akhenakh/rp2350sim/internal/rp2350"
+	"github.com/akhenakh/rp2350sim/internal/trap"
 )
 
 func writeFaultLoopFirmware(t *testing.T) string {
@@ -68,6 +71,37 @@ func TestMachineBoardFaultsInstallAndReset(t *testing.T) {
 	st = plan.Status()
 	if len(st) != 1 || st[0].Fired || st[0].Seen != 0 {
 		t.Fatalf("fault progress not reset with the chip: %+v", st)
+	}
+}
+
+func TestMachineLoggerReceivesFaultAndTrapLogs(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e := New(Options{Logger: logger})
+	defer e.Close()
+	bit := 0
+	e.SetBoard(&board.BoardDef{
+		ID: "log-board",
+		Faults: []faultinj.Spec{
+			{PC: "0x10000008", Kind: "opcode-bitflip", Bit: &bit, Nth: 1},
+		},
+		Traps: []trap.Spec{
+			{PC: "0x1000000a", Label: "loop_guard"},
+		},
+	})
+	if err := e.LoadPaused(writeFaultLoopFirmware(t)); err != nil {
+		t.Fatalf("LoadPaused: %v", err)
+	}
+	e.RunFor(4)
+	out := buf.String()
+	for _, want := range []string{
+		"msg=\"fault injected\"", "kind=opcode-bitflip",
+		"old_opcode=3001", "new_opcode=3000",
+		"msg=\"trap hit\"", "label=loop_guard",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log missing %q:\n%s", want, out)
+		}
 	}
 }
 

@@ -27,6 +27,11 @@ func (s Spec) normalized() (Spec, error) {
 	if s.PC == "" {
 		return s, fmt.Errorf("missing pc=ADDRESS|SYMBOL")
 	}
+	if len(s.PC) >= 2 && s.PC[0] == '0' && (s.PC[1] == 'x' || s.PC[1] == 'X') {
+		if addr, ok := parseHexPC(s.PC); ok {
+			s.PC = fmt.Sprintf("0x%08x", addr)
+		}
+	}
 	if s.Core != nil && *s.Core != 0 && *s.Core != 1 {
 		return s, fmt.Errorf("core must be 0, 1 or omitted for both, got %d", *s.Core)
 	}
@@ -172,7 +177,16 @@ func resolvePC(pc string, info *debug.Info) (uint32, error) {
 //	{ pc: nop_sled_end, core: 0, label: sled_guard }
 func (s *Spec) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind == yaml.ScalarNode {
-		out := Spec{PC: strings.TrimSpace(node.Value)}
+		out := Spec{}
+		if node.Tag == "!!int" {
+			var v uint64
+			if err := node.Decode(&v); err != nil || v > 0xFFFFFFFF {
+				return fmt.Errorf("pc integer %q is outside 32-bit address space", node.Value)
+			}
+			out.PC = fmt.Sprintf("0x%08x", v)
+		} else {
+			out.PC = strings.TrimSpace(node.Value)
+		}
 		norm, err := out.normalized()
 		if err != nil {
 			return err

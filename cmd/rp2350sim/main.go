@@ -2151,7 +2151,14 @@ func main() {
 		}
 	}
 	if len(faultConfigs) > 0 {
-		installFaultPlans(c, faultPlans)
+		if *snapshotLoad != "" {
+			if err := addFaultPlans(c, faultPlans); err != nil {
+				log.Error("fault", slog.Any("err", err))
+				exit(2)
+			}
+		} else {
+			installFaultPlans(c, faultPlans)
+		}
 		if !*quiet {
 			logFaultConfigs(log, faultConfigs)
 		}

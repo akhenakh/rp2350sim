@@ -493,6 +493,9 @@ type Options struct {
 	// PluginSource loads a Lua/WASM device model. The desktop default reads
 	// File; the browser supplies its fetch-based loader.
 	PluginSource func(file, url string) ([]byte, error)
+	// Logger receives chip diagnostics such as injected faults and trap hits.
+	// Nil uses slog.Default().
+	Logger *slog.Logger
 	// Turbo starts with real-time pacing disabled.
 	Turbo bool
 }
@@ -1530,6 +1533,10 @@ func (e *Machine) resetChip() error {
 		carried = e.chip.OTPRowsCopy()
 	}
 	c := rp2350.New()
+	c.Logger = e.opts.Logger
+	if c.Logger == nil {
+		c.Logger = slog.Default()
+	}
 	if b := e.board; b != nil {
 		if err := c.ConfigureFlash(b.FlashSizeBytes()); err != nil {
 			e.errText = err.Error()

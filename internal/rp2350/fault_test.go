@@ -1,6 +1,7 @@
 package rp2350
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/akhenakh/rp2350sim/internal/m33"
@@ -46,6 +47,52 @@ func TestChipFaultCoreIsolation(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].PC != base1 || events[0].Kind != m33.FaultRegZero {
 		t.Fatalf("core 1 events = %+v", events)
+	}
+}
+
+func TestChipFetchSkewMPUReportsIACCVIOL(t *testing.T) {
+	c := New()
+	c.CPU1.Parked = true
+	n := c.ppb[0]
+	n.shcsr |= 1 << 16 // MEMFAULTENA
+	// Region 0: 0x20000000-0x20000FFF, RW any, executable.
+	n.write(0xD98, 0)
+	n.write(0xD9C, 0x20000000|(1<<1))
+	n.write(0xDA0, (0x20000FFF&^0x1F)|1)
+	// Region 1: 0x20001000-0x2000101F, read-only privileged, executable but
+	// unreadable/executable-denied from unprivileged Thread mode.
+	n.write(0xD98, 1)
+	n.write(0xD9C, 0x20001000|(2<<1))
+	n.write(0xDA0, (0x2000101F&^0x1F)|1)
+	n.write(0xD94, 1) // ENABLE, no PRIVDEFENA
+
+	binary.LittleEndian.PutUint32(c.SRAM[0x00:], 0x20000F00)
+	binary.LittleEndian.PutUint32(c.SRAM[0x10:], 0x20000061) // MemManage vector
+	binary.LittleEndian.PutUint16(c.SRAM[0x40:], 0x3001)     // trigger adds r0,#1
+	binary.LittleEndian.PutUint16(c.SRAM[0x60:], 0xBF00)     // handler nop
+	binary.LittleEndian.PutUint16(c.SRAM[0x1000:], 0xBF00)   // skewed target
+	c.CPU0.VTOR = 0x20000000
+	c.CPU0.MSP = 0x20000F00
+	c.CPU0.R[13] = 0x20000F00
+	c.CPU0.IPSR = 0
+	c.CPU0.CONTROL = 1 // unprivileged thread
+	c.CPU0.R[15] = 0x20000040
+	c.CPU0.SetFaults(mustFaultPlan(t, m33.FaultSpec{
+		PC: 0x20000040, Nth: 1, Kind: m33.FaultFetchSkew, Skew: 0xFC0,
+	}))
+
+	c.Step()
+	if c.CPU0.IPSR != 4 {
+		t.Fatalf("IPSR = %d, want MemManage", c.CPU0.IPSR)
+	}
+	if n.cfsr&1 == 0 {
+		t.Fatalf("CFSR = %#x, want IACCVIOL", n.cfsr)
+	}
+	if n.cfsr&2 != 0 || n.cfsr&0x80 != 0 {
+		t.Fatalf("CFSR = %#x, want no DACCVIOL/MMARVALID", n.cfsr)
+	}
+	if pc := stackPC(c); pc != 0x20000040 {
+		t.Fatalf("stacked PC = %#x, want 0x20000040", pc)
 	}
 }
 

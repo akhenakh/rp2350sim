@@ -15,7 +15,7 @@ import (
 
 func (c *Controller) addSimTools(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("sim_status",
-		mcp.WithDescription("Return the machine state: cycles, PC/SP, running/halted, hang explanation, board, firmware, flash size, reset reason/boot entry, low-power mode, PSRAM, BOOTSEL and GDB address."),
+		mcp.WithDescription("Return the machine state: cycles, PC/SP, running/halted, trapped/trap_hit, configured faults, hang explanation, board, firmware, flash size, reset reason/boot entry, low-power mode, PSRAM, BOOTSEL and GDB address."),
 	), c.simStatus)
 
 	s.AddTool(mcp.NewTool("sim_control",
@@ -127,6 +127,9 @@ type status struct {
 	TBYBPending    bool             `json:"tbyb_pending"`
 	ResetReason    string           `json:"reset_reason,omitempty"`
 	Power          rp2350.PowerInfo `json:"power"`
+	Trapped        bool             `json:"trapped,omitempty"`
+	TrapHit        *rp2350.TrapHit  `json:"trap_hit,omitempty"`
+	Faults         []sim.FaultState `json:"faults,omitempty"`
 	BootselHeld    bool             `json:"bootsel_held"`
 	GDBAddr        string           `json:"gdb_addr,omitempty"`
 	Err            string           `json:"err,omitempty"`
@@ -158,6 +161,13 @@ func (c *Controller) status() status {
 	}
 	if b := c.Mach.Board(); b != nil {
 		st.BoardID = b.ID
+	}
+	if hit, ok := c.Mach.TrapHit(); ok {
+		st.Trapped = true
+		st.TrapHit = &hit
+	}
+	if faults := c.Mach.FaultStates(); len(faults) > 0 {
+		st.Faults = faults
 	}
 	return st
 }

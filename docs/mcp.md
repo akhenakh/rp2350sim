@@ -82,7 +82,7 @@ when older data exists. Higher limits can return a lot of data.
 
 | tool | purpose |
 |---|---|
-| `sim_status` | cycles, virtual time, PC/SP, run/halt, hang explanation, board, firmware, flash size, reset reason, boot entry/type, `tbyb_pending`, low-power `power` state, PSRAM, XIP latency, BOOTSEL, GDB |
+| `sim_status` | cycles, virtual time, PC/SP, run/halt, `trapped`/`trap_hit`, `faults`, hang explanation, board, firmware, flash size, reset reason, boot entry/type, `tbyb_pending`, low-power `power` state, PSRAM, XIP latency, BOOTSEL, GDB |
 | `sim_control` | `run`, `pause`, `reset`/`reboot`, `set_turbo`, `set_xip_latency` (`xip_latency_cycles`), `stop_script` |
 | `sim_run_for` | advance virtual seconds/cycles, optional `expect`, wall timeout, console tail; leaves the machine paused and reports `stalled` on halt/breakpoint/hang |
 | `load_firmware` | `.elf`/`.uf2`/`.bin` or `.gob`, optional flash backing; UF2 accepts RP2350 Arm-S and absolute-family blocks |
@@ -150,6 +150,11 @@ saves pcapng/WAV artifacts and flushes a host-backed SD directory with
 
 `sim_status.power` reports `active`, `pstate-pending`, `pstate` or `dormant`
 mode with the dormant source and AON/Pstate wake deadlines.
+`sim_status.trapped` and `sim_status.trap_hit` ({core, pc, cycle, label})
+distinguish a sentinel stop from a halt; `sim_status.faults` lists configured
+fault triggers with `core`, `pc`, `kind`, `nth`, `seen`, `fired` and any
+register/bit/when/skew/window fields. Both also appear in `sim_run_for`'s
+`status` object.
 `sim_status.tbyb_pending` and `read_partitions` expose an unbought TBYB slot
 from the A/B OTA path (`firmware/c/ota_ab`). `load_board` /
 `create_board` accept the documented board device blocks (`flash_size_mb`,

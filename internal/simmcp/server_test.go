@@ -98,6 +98,34 @@ func textOf(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
+func TestSimStatusExposesTrapsAndFaults(t *testing.T) {
+	m := testMachine(t, "pico2")
+	bs, err := board.ParseYAML([]byte(`boards:
+  - id: mcp-trap
+    traps:
+      - 0x10000008
+    faults:
+      - { pc: 0x10000020, kind: skip }
+`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetBoard(&bs[0])
+	c := mcpClient(t, m)
+	out := textOf(call(t, c, "sim_run_for", map[string]any{"seconds": 0.001}))
+	for _, want := range []string{`"trapped": true`, `"trap_hit"`, `"pc": 268435464`, `"faults"`, `"kind": "skip"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sim_run_for missing %q:\n%s", want, out)
+		}
+	}
+	status := textOf(call(t, c, "sim_status", map[string]any{}))
+	for _, want := range []string{`"trapped": true`, `"trap_hit"`, `"faults"`} {
+		if !strings.Contains(status, want) {
+			t.Fatalf("sim_status missing %q:\n%s", want, status)
+		}
+	}
+}
+
 func TestServerTools(t *testing.T) {
 	m := testMachine(t, "touch-lcd2")
 	c := mcpClient(t, m)

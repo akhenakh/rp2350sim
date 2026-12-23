@@ -78,7 +78,7 @@ func (c *CPU) exec16(pc uint32, hw uint16) {
 			case 3: // BX / BLX
 				target := c.reg(rm)
 				if hw&0x0080 != 0 {
-					c.R[14] = c.R[15] | 1
+					c.R[14] = c.linkAddress(pc, 2) | 1
 				}
 				c.branchTo(target)
 			}
@@ -234,9 +234,11 @@ func (c *CPU) exec16(pc uint32, hw uint16) {
 			return
 		}
 		if cond == 0xF {
-			// R15 already holds the return address after SVC. A SVC blocked
-			// by PRIMASK, FAULTMASK or an equal-or-higher active priority
-			// escalates to HardFault on Armv8-M.
+			// R15 holds the return address after SVC; under pc-skew keep it
+			// at the real sequential continuation rather than the skewed PC.
+			c.R[15] = c.linkAddress(pc, 2)
+			// A SVC blocked by PRIMASK, FAULTMASK or an equal-or-higher
+			// active priority escalates to HardFault on Armv8-M.
 			if c.Interrupts != nil && !c.Interrupts.CanTakeSync(c, 11) {
 				if c.FAULTMASK&1 != 0 || c.IPSR == 3 {
 					c.Halt("SVC escalated to lockup")

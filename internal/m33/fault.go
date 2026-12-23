@@ -245,8 +245,12 @@ func (p *FaultPlan) Add(specs []FaultSpec) error {
 		nth uint64
 	}
 	seen := make(map[trigger]struct{}, len(p.entries)+len(specs))
+	due := make(map[trigger]struct{}, len(p.entries))
 	for _, e := range p.entries {
 		seen[trigger{pc: e.spec.PC, nth: e.spec.Nth}] = struct{}{}
+		if !e.fired && e.seen < e.spec.Nth {
+			due[trigger{pc: e.spec.PC, nth: e.spec.Nth - e.seen}] = struct{}{}
+		}
 	}
 	next := make([]faultEntry, 0, len(specs))
 	for i, spec := range specs {
@@ -259,6 +263,9 @@ func (p *FaultPlan) Add(specs []FaultSpec) error {
 		key := trigger{pc: spec.PC, nth: spec.Nth}
 		if _, dup := seen[key]; dup {
 			return fmt.Errorf("fault %d: duplicate trigger pc=%#x nth=%d", i+1, spec.PC, spec.Nth)
+		}
+		if _, collide := due[key]; collide {
+			return fmt.Errorf("fault %d: trigger pc=%#x nth=%d collides with an existing pending trigger", i+1, spec.PC, spec.Nth)
 		}
 		seen[key] = struct{}{}
 		next = append(next, faultEntry{spec: spec})
@@ -323,11 +330,30 @@ func (p *FaultPlan) trigger(pc uint32) *faultEntry {
 		}
 		e.seen++
 		if e.seen == e.spec.Nth {
-			e.fired = true
-			fired = e
+			if fired == nil {
+				e.fired = true
+				fired = e
+			} else {
+				// Add rejects future collisions. If a restored or hand-built
+				// plan still has two triggers due here, defer the second to
+				// the next occurrence instead of marking it fired unapplied.
+				e.seen--
+			}
 		}
 	}
 	return fired
+}
+
+// nextKind reports the kind of the trigger that would fire at pc on the next
+// execution, without advancing any counters.
+func (p *FaultPlan) nextKind(pc uint32) (FaultKind, bool) {
+	for _, idx := range p.byPC[pc] {
+		e := &p.entries[idx]
+		if !e.fired && e.seen+1 == e.spec.Nth {
+			return e.spec.Kind, true
+		}
+	}
+	return 0, false
 }
 
 // FaultEvent is reported to CPU.OnFault when a fault fires.
@@ -625,24 +651,29 @@ func (c *CPU) faultBefore(pc uint32, itBefore uint8, hw1, hw2 uint16, wide bool)
 		return res
 	case FaultFetchSkew:
 		target := uint32(int64(pc) + int64(spec.Skew))
-		nh1, nh2, nwide := c.fetch(target)
 		ev.ExecPC = target
 		ev.OpcodeBefore = packFaultOpcode(hw1, hw2, wide)
 		ev.WideBefore = wide
+		res.execPC = target
+		// Validate execute permission before reading the skewed target so a
+		// denied fetch is reported as IACCVIOL rather than as a data-read
+		// DACCVIOL from the halfword read.
+		if c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(target, 2) {
+			c.emitFault(ev)
+			res.done = true
+			return res
+		}
+		nh1, nh2, nwide := c.fetch(target)
 		ev.OpcodeAfter = packFaultOpcode(nh1, nh2, nwide)
 		ev.WideAfter = nwide
 		res.hw1, res.hw2, res.wide = nh1, nh2, nwide
-		res.execPC = target
-		if c.MPUActive && c.execCheck != nil {
-			size := 2
-			if nwide {
-				size = 4
-			}
-			if !c.execCheck.CheckExec(target, size) {
-				c.emitFault(ev)
-				res.done = true
-				return res
-			}
+		if c.TracePC != nil {
+			c.TracePC(c, target, nh1)
+		}
+		if nwide && c.MPUActive && c.execCheck != nil && !c.execCheck.CheckExec(target, 4) {
+			c.emitFault(ev)
+			res.done = true
+			return res
 		}
 		c.armFaultAfter(spec, ev)
 		return res

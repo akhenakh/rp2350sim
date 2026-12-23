@@ -744,6 +744,186 @@ func TestFaultWindow(t *testing.T) {
 	}
 }
 
+func TestFaultPCSkewBranchToSequentialAddress(t *testing.T) {
+	const base = 0x200002A0
+	bus := newExecBus()
+	// At execPC=base+2, imm=-1 targets base+4 == execPC+2, the sequential
+	// address; it is still a taken branch and must not be rewritten to base+2.
+	bus.Write16(base, 0xE7FF)
+	c := New(bus)
+	c.R[15] = base
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 2})
+	c.Step()
+	if c.R[15] != base+4 {
+		t.Fatalf("pc-skew branch-to-sequential PC = %#x, want %#x", c.R[15], base+4)
+	}
+}
+
+func TestFaultPCSkewCallLinkAndTarget(t *testing.T) {
+	const base = 0x20000300
+	bus := newExecBus()
+	// bl +0x10 from the real instruction; the skewed copy targets base+0x16.
+	bus.Write16(base, 0xF000)
+	bus.Write16(base+2, 0xF808)
+	c := New(bus)
+	c.R[15] = base
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 2})
+	c.Step()
+	if c.R[14] != (base+4)|1 {
+		t.Fatalf("pc-skew BL LR = %#x, want %#x", c.R[14], (base+4)|1)
+	}
+	if c.R[15] != base+0x16 {
+		t.Fatalf("pc-skew BL target = %#x, want %#x", c.R[15], base+0x16)
+	}
+}
+
+func TestFaultPCSkewSVCStacksRealReturn(t *testing.T) {
+	bus := codeBus()
+	const (
+		base    = 0x1000
+		vtor    = 0x8000
+		handler = 0x9000
+		msp     = 0x7000
+	)
+	vectorAt(bus, vtor, 11, handler)
+	put16(t, bus, base, 0xDF00) // svc #0
+	c := New(bus)
+	c.Interrupts = &fakeIRQ{allow: true}
+	c.VTOR = vtor
+	c.MSP = msp
+	c.R[13] = msp
+	c.R[15] = base
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 2})
+	c.Step()
+	if c.IPSR != 11 || c.R[15] != handler {
+		t.Fatalf("pc-skew SVC entry: IPSR=%d PC=%#x", c.IPSR, c.R[15])
+	}
+	if got := bus.Read32(msp - 32 + 24); got != base+2 {
+		t.Fatalf("pc-skew SVC stacked PC = %#x, want %#x", got, base+2)
+	}
+}
+
+func TestFaultPCSkewStackFaultUsesRealPC(t *testing.T) {
+	const (
+		base  = 0x20000400
+		limit = 0x20008000
+	)
+	bus := newExecBus()
+	bus.Write16(base, 0xB401) // push {r0}
+	c := New(bus)
+	c.SetStackLimits(limit, 0)
+	c.R[13] = limit
+	c.MSP = limit
+	c.R[15] = base
+	var got uint32
+	c.StackFault = func(cpu *CPU) bool {
+		got = cpu.R[15]
+		cpu.R[15] = 0x20009000
+		cpu.faultPCWritten = true
+		return true
+	}
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 2})
+	c.Step()
+	if got != base {
+		t.Fatalf("pc-skew StackFault PC = %#x, want %#x", got, base)
+	}
+	if c.R[15] != 0x20009000 {
+		t.Fatalf("pc-skew StackFault handler PC = %#x", c.R[15])
+	}
+}
+
+func TestFaultFetchSkewTracesExecutedTarget(t *testing.T) {
+	const base = 0x20000440
+	bus := newExecBus()
+	bus.Write16(base, 0x3001)   // adds r0, #1 (trigger)
+	bus.Write16(base+2, 0x3002) // adds r0, #2 (skewed target)
+	c := New(bus)
+	c.R[15] = base
+	type trace struct {
+		pc uint32
+		hw uint16
+	}
+	var got []trace
+	c.TracePC = func(_ *CPU, pc uint32, hw1 uint16) {
+		got = append(got, trace{pc: pc, hw: hw1})
+	}
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultFetchSkew, Skew: 2})
+	c.Step()
+	if len(got) != 1 || got[0].pc != base+2 || got[0].hw != 0x3002 {
+		t.Fatalf("fetch-skew trace = %+v, want target {%#x 0x3002}", got, base+2)
+	}
+}
+
+func TestFaultBurstCancelledByInterrupt(t *testing.T) {
+	bus := codeBus()
+	const (
+		base    = 0x1000
+		vtor    = 0x8000
+		handler = 0x9000
+		msp     = 0x7000
+	)
+	put16(t, bus, base, 0x3001, 0x3201) // adds r0,#1 ; adds r2,#1
+	vectorAt(bus, vtor, 16, handler)
+	put16(t, bus, handler, 0x3301) // adds r3,#1
+	irq := &fakeIRQ{allow: true, next: 16}
+	c := New(bus)
+	c.Interrupts = irq
+	c.VTOR = vtor
+	c.MSP = msp
+	c.R[13] = msp
+	c.R[15] = base
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultSkip, Window: 3})
+	c.Step() // skip base: burst active with two remaining
+	if snap := c.Snapshot(); !snap.FaultBurst.Active || snap.FaultBurst.Remaining != 2 {
+		t.Fatalf("burst after trigger = %+v", snap.FaultBurst)
+	}
+	c.IRQPending = true
+	c.Step() // interrupt entry cancels the remaining burst
+	if snap := c.Snapshot(); snap.FaultBurst.Active {
+		t.Fatalf("burst survived interrupt entry: %+v", snap.FaultBurst)
+	}
+	c.Step() // handler instruction is not skipped
+	if c.R[2] != 0 || c.R[3] != 1 {
+		t.Fatalf("after interrupt: r2=%d r3=%d", c.R[2], c.R[3])
+	}
+}
+
+func TestFaultBurstCancelledBySVC(t *testing.T) {
+	bus := codeBus()
+	const (
+		base    = 0x1000
+		vtor    = 0x8000
+		handler = 0x9000
+		msp     = 0x7000
+	)
+	vectorAt(bus, vtor, 11, handler)
+	put16(t, bus, base, 0xDF00) // svc #0 (bit 0 flip only changes imm)
+	put16(t, bus, handler, 0x3301)
+	c := New(bus)
+	c.Interrupts = &fakeIRQ{allow: true}
+	c.VTOR = vtor
+	c.MSP = msp
+	c.R[13] = msp
+	c.R[15] = base
+	var events []FaultEvent
+	c.OnFault = func(ev FaultEvent) { events = append(events, ev) }
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultOpcodeBitFlip, Bit: 0, Window: 2})
+	c.Step()
+	if c.IPSR != 11 || c.R[15] != handler {
+		t.Fatalf("SVC burst entry: IPSR=%d PC=%#x", c.IPSR, c.R[15])
+	}
+	if snap := c.Snapshot(); snap.FaultBurst.Active {
+		t.Fatalf("burst survived SVC entry: %+v", snap.FaultBurst)
+	}
+	c.Step()
+	if c.R[3] != 1 {
+		t.Fatalf("handler instruction was affected by burst: r3=%d", c.R[3])
+	}
+	if len(events) != 1 || events[0].WindowIndex != 1 {
+		t.Fatalf("burst events = %+v", events)
+	}
+}
+
 func TestAddFaultsPreservesProgress(t *testing.T) {
 	const base = 0x20000160
 	bus := newExecBus()
@@ -791,6 +971,58 @@ func TestAddFaultsPreservesProgress(t *testing.T) {
 	}
 	if c2.Faults() == nil || len(c2.Faults().Status()) != 1 {
 		t.Fatalf("AddFaults on empty CPU = %+v", c2.Faults())
+	}
+}
+
+func TestAddFaultsRejectsFutureCollision(t *testing.T) {
+	const base = 0x20000180
+	bus := newExecBus()
+	bus.Write16(base, 0x3001)   // adds r0, #1
+	bus.Write16(base+2, 0xE7FD) // b base
+	c := New(bus)
+	c.R[15] = base
+	if err := c.AddFaults(FaultSpec{PC: base, Nth: 2, Kind: FaultSkip}); err != nil {
+		t.Fatal(err)
+	}
+	c.Step() // first occurrence: old trigger seen=1, one more to fire
+	if err := c.AddFaults(FaultSpec{PC: base, Nth: 1, Kind: FaultRegZero, Reg: 0, When: FaultAfter}); err == nil ||
+		!strings.Contains(err.Error(), "collides") {
+		t.Fatalf("future collision error = %v", err)
+	}
+	if st := c.Faults().Status(); len(st) != 1 || st[0].Seen != 1 || st[0].Fired {
+		t.Fatalf("rejected collision changed plan: %+v", st)
+	}
+	// A trigger that fires on a different future occurrence is accepted.
+	if err := c.AddFaults(FaultSpec{PC: base, Nth: 3, Kind: FaultRegZero, Reg: 0, When: FaultAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.Faults().Status(); len(st) != 2 || st[1].Seen != 0 || st[1].Fired {
+		t.Fatalf("accepted trigger status = %+v", st)
+	}
+}
+
+func TestFaultTriggerDefersLegacyCollision(t *testing.T) {
+	p := &FaultPlan{
+		entries: []faultEntry{
+			{spec: FaultSpec{PC: 0x20000000, Nth: 2, Kind: FaultSkip}, seen: 1},
+			{spec: FaultSpec{PC: 0x20000000, Nth: 1, Kind: FaultSkip}},
+		},
+		byPC: map[uint32][]int{0x20000000: {0, 1}},
+	}
+	first := p.trigger(0x20000000)
+	if first == nil || first.spec.Nth != 2 {
+		t.Fatalf("first fired = %+v", first)
+	}
+	st := p.Status()
+	if !st[0].Fired || st[0].Seen != 2 || st[1].Fired || st[1].Seen != 0 {
+		t.Fatalf("after first collision status = %+v", st)
+	}
+	second := p.trigger(0x20000000)
+	if second == nil || second.spec.Nth != 1 {
+		t.Fatalf("deferred trigger = %+v", second)
+	}
+	if st := p.Status(); !st[1].Fired || st[1].Seen != 1 {
+		t.Fatalf("after deferred trigger status = %+v", st)
 	}
 }
 

@@ -89,10 +89,10 @@ func (c *CPU) exec32E8(hw1, hw2 uint16) {
 		base := c.R[rn]
 		if hw2&0x0010 != 0 { // TBH (hw2 bit 4), TBB otherwise
 			off := uint32(c.Bus.Read16(base + c.R[rm]*2))
-			c.R[15] = c.pcRead() + off*2
+			c.writeBranchPC(c.pcRead() + off*2)
 		} else {
 			off := uint32(c.Bus.Read8(base + c.R[rm]))
-			c.R[15] = c.pcRead() + off*2
+			c.writeBranchPC(c.pcRead() + off*2)
 		}
 
 	case hw1&0xFFD0 == 0xE880: // STM
@@ -696,7 +696,7 @@ func (c *CPU) exec32Branch(hw1, hw2 uint16, pc uint32) {
 			imm |= 0xFFE00000
 		}
 		if c.condTrue(cond) {
-			c.R[15] = pc + 4 + imm
+			c.writeBranchPC(pc + 4 + imm)
 		}
 	case t == 2: // B.W (T4)
 		imm := s<<23 | i1<<22 | i2<<21 | imm10<<11 | uint32(hw2&0x7FF)
@@ -704,15 +704,15 @@ func (c *CPU) exec32Branch(hw1, hw2 uint16, pc uint32) {
 		if imm&(1<<24) != 0 {
 			imm |= 0xFE000000
 		}
-		c.R[15] = pc + 4 + imm
+		c.writeBranchPC(pc + 4 + imm)
 	case t == 3 && hw2&0x1000 != 0: // BL
 		imm := s<<23 | i1<<22 | i2<<21 | imm10<<11 | uint32(hw2&0x7FF)
 		imm <<= 1
 		if imm&(1<<24) != 0 {
 			imm |= 0xFE000000
 		}
-		c.R[14] = (pc + 4) | 1
-		c.R[15] = pc + 4 + imm
+		c.R[14] = c.linkAddress(pc, 4) | 1
+		c.writeBranchPC(pc + 4 + imm)
 	case t == 3: // BLX
 		imm10L := uint32(hw2>>1) & 0x3FF
 		h := uint32(hw2) & 1
@@ -721,8 +721,8 @@ func (c *CPU) exec32Branch(hw1, hw2 uint16, pc uint32) {
 		if imm&(1<<24) != 0 {
 			imm |= 0xFE000000
 		}
-		c.R[14] = (pc + 4) | 1
-		c.R[15] = (pc + 4 + imm) &^ 3
+		c.R[14] = c.linkAddress(pc, 4) | 1
+		c.writeBranchPC((pc + 4 + imm) &^ 3)
 	default:
 		c.Halt("unimplemented branch encoding")
 	}

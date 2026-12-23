@@ -156,7 +156,8 @@ the scenario with exit code 6 instead of silently continuing.
 
 The same spec fields apply as `-fault`, including `skew`/`window` and the
 `pc-skew`/`fetch-skew` effect models; these are architectural abstractions with
-no pipeline or sub-cycle timing simulation.
+no pipeline or sub-cycle timing simulation. A `skip`/`opcode-bitflip` window is
+cancelled by exception entry or return.
 
 ### Trap steps
 

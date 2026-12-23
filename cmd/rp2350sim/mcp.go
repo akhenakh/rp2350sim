@@ -31,7 +31,7 @@ func runMCP(cfg mcpConfig) {
 	// The MCP machine has no display to pace for: an agent's sim_run_for should
 	// advance as fast as the host allows. sim_control set_turbo can still turn
 	// real-time pacing back on.
-	m := sim.New(sim.Options{Turbo: true})
+	m := sim.New(sim.Options{Turbo: true, Logger: log})
 	defer m.Close()
 	defer m.SaveFlash()
 	defer m.SaveOTP()
