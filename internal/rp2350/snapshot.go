@@ -384,6 +384,8 @@ func (c *Chip) Restore(s ChipSnapshot) {
 	c.clearRawLog()
 	c.fused = nil
 	c.fusedMatchCache = nil
+	c.pollValid = false
+	c.pollProbeNext = 0
 	c.cfgGen++
 	c.lastPage = 0
 	c.lastBlock = nil

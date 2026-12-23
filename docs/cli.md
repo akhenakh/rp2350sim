@@ -848,6 +848,7 @@ rp2350sim -fw build/busmaster.elf -seconds 5 \
 | `-continue-after-halt` | keep peripherals (PIO/PWM/DMA) running after a core halts (implies `-allow-halt`) |
 | `-hang-cycles N` | report a tight poll loop after N cycles (default 30M, 0 disables) |
 | `-no-sm-fusion` | disable the fused scanline fast path (results are identical; bisection/performance switch, also `RP2350SIM_NO_FUSE`) |
+| `-no-poll-fusion` | disable the fused MMIO poll-loop fast path (results are identical; also `RP2350SIM_NO_POLL_FUSION`) |
 | `-profile` | collect PC samples and exact instruction coverage |
 | `-profile-interval N` | PC sampling period in cycles (default 4096) |
 | `-coverage PATH` | write an LCOV tracefile at exit |
@@ -1040,8 +1041,8 @@ descriptor.
 
 The `RP2350SIM_*_LOG` variables each enable one debug stream without changing
 the level of the others. Setting `-log-level debug` enables all of them.
-`RP2350SIM_NO_FUSE` and `RP2350SIM_BOARDS` configure the fused-path kill switch
-and the board list.
+`RP2350SIM_NO_FUSE`, `RP2350SIM_NO_POLL_FUSION` and `RP2350SIM_BOARDS`
+configure the fused-path kill switches and the board list.
 
 | variable | effect |
 |---|---|
@@ -1056,6 +1057,7 @@ and the board list.
 | `RP2350SIM_I2C_LOG` | every I2C address, byte and STOP |
 | `RP2350SIM_DCP_LOG` | RP2350 double coprocessor operations (operands and result) |
 | `RP2350SIM_NO_FUSE` | same as `-no-sm-fusion` (disable the fused scanline fast path) |
+| `RP2350SIM_NO_POLL_FUSION` | same as `-no-poll-fusion` (disable the fused MMIO poll-loop fast path) |
 | `RP2350SIM_BOARDS` | board list file replacing the embedded `boards.yaml` (see [boards-yaml.md](boards-yaml.md)) |
 
 ## Examples

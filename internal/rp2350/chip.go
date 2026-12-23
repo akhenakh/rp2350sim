@@ -308,6 +308,19 @@ type Chip struct {
 	// is purely a speed/bisection switch. RP2350SIM_NO_FUSE also sets it.
 	DisableSMFusion bool
 
+	// DisablePollFusion turns off the fused MMIO poll-loop fast path.
+	// Results are identical either way; RP2350SIM_NO_POLL_FUSION also sets it.
+	DisablePollFusion bool
+	pollValid         bool
+	pollPC            uint32
+	pollLdr, pollTst  uint16
+	pollBne           uint16
+	pollRt, pollRn    uint32
+	pollImm           uint32
+	pollRd, pollRm    uint32
+	pollProbeNext     uint64
+	pollFused         uint64
+
 	// IRQCount counts delivered exceptions (diagnostics).
 	IRQCount uint64
 	usbPoll  int
@@ -410,6 +423,7 @@ func New() *Chip {
 		aliasPageExact:     true,
 	}
 	c.DisableSMFusion = os.Getenv("RP2350SIM_NO_FUSE") != ""
+	c.DisablePollFusion = os.Getenv("RP2350SIM_NO_POLL_FUSION") != ""
 	c.rom = installBootROM(c)
 	c.Pins = NewPinState()
 	c.io.init(c)
@@ -952,6 +966,17 @@ func (c *Chip) Run(n uint64) uint64 {
 				continue
 			}
 			c.burstRetryAt = c.Cycles + 8
+		}
+		if !c.DisablePollFusion {
+			if c.pollValid && c.CPU0.R[15] == c.pollPC {
+				if consumed := c.runPollFusion(n - done); consumed > 0 {
+					done += consumed
+					continue
+				}
+			} else if c.Cycles >= c.pollProbeNext {
+				c.pollProbeNext = c.Cycles + 4095
+				c.tryDetectPollLoop()
+			}
 		}
 		c.Step()
 		done++
@@ -1882,6 +1907,8 @@ func (c *Chip) Reset() {
 	c.clearRawLog()
 	c.fused = nil
 	c.fusedMatchCache = nil
+	c.pollValid = false
+	c.pollProbeNext = 0
 	c.cfgGen++
 	if c.Debug != nil {
 		c.Debug.Reset()
