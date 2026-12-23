@@ -22,6 +22,10 @@ func TestFaultSpecValidation(t *testing.T) {
 		{PC: 0x20000000, Nth: 1, Kind: FaultRegOnes, Reg: 0},
 		{PC: 0x20000000, Nth: 1, Kind: FaultRegBitFlip, Reg: 7, Bit: 31},
 		{PC: 0x20000000, Nth: 3, Kind: FaultOpcodeBitFlip, Bit: 16},
+		{PC: 0x20000000, Nth: 1, Kind: FaultPCSkew, Skew: -2},
+		{PC: 0x20000000, Nth: 1, Kind: FaultFetchSkew, Skew: 4, Window: 1},
+		{PC: 0x20000000, Nth: 1, Kind: FaultSkip, Window: 3},
+		{PC: 0x20000000, Nth: 1, Kind: FaultOpcodeBitFlip, Bit: 4, Window: 2},
 	}
 	for i, s := range valid {
 		if err := s.Validate(); err != nil {
@@ -44,6 +48,16 @@ func TestFaultSpecValidation(t *testing.T) {
 		{PC: 0x20000000, Nth: 1, Kind: FaultRegOnes, Reg: 15},
 		{PC: 0x20000000, Nth: 1, Kind: FaultRegBitFlip, Reg: 15, Bit: 1},
 		{PC: 0x20000000, Nth: 1, Kind: FaultRegBitFlip, Reg: 1, Bit: 32},
+		{PC: 0x20000000, Nth: 1, Kind: FaultPCSkew},
+		{PC: 0x20000000, Nth: 1, Kind: FaultPCSkew, Skew: 1},
+		{PC: 0x20000000, Nth: 1, Kind: FaultFetchSkew, Skew: 4098},
+		{PC: 0x20000000, Nth: 1, Kind: FaultFetchSkew, Skew: -2, Window: 2},
+		{PC: 0x20000000, Nth: 1, Kind: FaultSkip, Skew: 2},
+		{PC: 0x20000000, Nth: 1, Kind: FaultPCSkew, Skew: 2, Reg: 1},
+		{PC: 0x20000000, Nth: 1, Kind: FaultFetchSkew, Skew: 2, Bit: 1},
+		{PC: 0x20000000, Nth: 1, Kind: FaultOpcodeBitFlip, Bit: 1, Skew: 2},
+		{PC: 0x20000000, Nth: 1, Kind: FaultRegZero, Reg: 1, Window: 2},
+		{PC: 0x20000000, Nth: 1, Kind: FaultPCSkew, Skew: 2, When: FaultAfter},
 	}
 	for i, s := range invalid {
 		if err := s.Validate(); err == nil {
@@ -53,6 +67,7 @@ func TestFaultSpecValidation(t *testing.T) {
 	for in, want := range map[string]FaultKind{
 		"skip": FaultSkip, "reg_zero": FaultRegZero, "reg-ones": FaultRegOnes,
 		"REG_BITFLIP": FaultRegBitFlip, "opcode-bitflip": FaultOpcodeBitFlip,
+		"pc_skew": FaultPCSkew, "fetch-skew": FaultFetchSkew,
 	} {
 		got, err := ParseFaultKind(in)
 		if err != nil || got != want {
@@ -534,6 +549,198 @@ func TestFaultPlanSnapshotProgress(t *testing.T) {
 	c3.Restore(c3.Snapshot())
 	if c3.OnFault == nil {
 		t.Fatal("Restore dropped OnFault")
+	}
+}
+
+func TestFaultPCSkew(t *testing.T) {
+	const base = 0x20000200
+	// A relative branch with its offset untouched lands two bytes earlier.
+	bus := newExecBus()
+	bus.Write16(base, 0xE7FE) // b .
+	c := New(bus)
+	c.R[15] = base
+	var events []FaultEvent
+	c.OnFault = func(ev FaultEvent) { events = append(events, ev) }
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: -2})
+	c.Step()
+	if c.R[15] != base-2 {
+		t.Fatalf("pc-skew branch target = %#x, want %#x", c.R[15], base-2)
+	}
+	if len(events) != 1 || events[0].Kind != FaultPCSkew || events[0].PC != base ||
+		events[0].ExecPC != base-2 || events[0].Skew != -2 {
+		t.Fatalf("pc-skew branch event = %+v", events)
+	}
+
+	// Non-branch fallthrough still resumes at the real next instruction.
+	bus2 := newExecBus()
+	bus2.Write16(base, 0x3001) // adds r0, #1
+	c2 := New(bus2)
+	c2.R[15] = base
+	installFaults(t, c2, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 2})
+	c2.Step()
+	if c2.R[0] != 1 || c2.R[15] != base+2 {
+		t.Fatalf("pc-skew fallthrough: r0=%d pc=%#x", c2.R[0], c2.R[15])
+	}
+
+	// A PC-relative literal load uses the skewed PC+4 base, then falls through.
+	bus3 := newExecBus()
+	bus3.Write16(base, 0x4800) // ldr r0, [pc, #0]
+	bus3.Write32(base+4, 0xAAAAAAAA)
+	bus3.Write32(base+8, 0x12345678)
+	c3 := New(bus3)
+	c3.R[15] = base
+	installFaults(t, c3, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: 4})
+	c3.Step()
+	if c3.R[0] != 0x12345678 || c3.R[15] != base+2 {
+		t.Fatalf("pc-skew literal: r0=%#x pc=%#x", c3.R[0], c3.R[15])
+	}
+
+	// 32-bit instructions keep their width and fall through to the real next PC.
+	bus4 := newExecBus()
+	bus4.Write16(base, 0xEA4F)   // mov.w r0, r1
+	bus4.Write16(base+2, 0x0001) // rn = r1
+	c4 := New(bus4)
+	c4.R[15] = base
+	c4.R[1] = 7
+	installFaults(t, c4, FaultSpec{PC: base, Nth: 1, Kind: FaultPCSkew, Skew: -2})
+	c4.Step()
+	if c4.R[0] != 7 || c4.R[15] != base+4 {
+		t.Fatalf("pc-skew wide fallthrough: r0=%d pc=%#x", c4.R[0], c4.R[15])
+	}
+}
+
+func TestFaultFetchSkew(t *testing.T) {
+	const base = 0x20000240
+	bus := newExecBus()
+	bus.Write16(base, 0x3001)   // adds r0, #1 (intended)
+	bus.Write16(base+2, 0x3002) // adds r0, #2 (skewed fetch target)
+	c := New(bus)
+	c.R[15] = base
+	var events []FaultEvent
+	c.OnFault = func(ev FaultEvent) { events = append(events, ev) }
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultFetchSkew, Skew: 2})
+	c.Step()
+	if c.R[0] != 2 || c.R[15] != base+4 {
+		t.Fatalf("fetch-skew: r0=%d pc=%#x, want 2/%#x", c.R[0], c.R[15], base+4)
+	}
+	if len(events) != 1 || events[0].PC != base || events[0].ExecPC != base+2 ||
+		events[0].Skew != 2 || events[0].OpcodeBefore != 0x3001 ||
+		events[0].OpcodeAfter != 0x3002 || events[0].WideAfter {
+		t.Fatalf("fetch-skew event = %+v", events)
+	}
+
+	// A negative skew executes the preceding instruction, then resumes in order.
+	bus2 := newExecBus()
+	bus2.Write16(base-2, 0x3005) // adds r0, #5
+	bus2.Write16(base, 0x3001)   // adds r0, #1
+	c2 := New(bus2)
+	c2.R[15] = base
+	installFaults(t, c2, FaultSpec{PC: base, Nth: 1, Kind: FaultFetchSkew, Skew: -2})
+	c2.Step() // executes adds r0,#5 at base-2, PC becomes base
+	if c2.R[0] != 5 || c2.R[15] != base {
+		t.Fatalf("negative fetch-skew first step: r0=%d pc=%#x", c2.R[0], c2.R[15])
+	}
+	c2.Step() // normal adds r0,#1 at base
+	if c2.R[0] != 6 || c2.R[15] != base+2 {
+		t.Fatalf("negative fetch-skew resume: r0=%d pc=%#x", c2.R[0], c2.R[15])
+	}
+
+	// Skewing onto a 32-bit instruction adopts its width and stream.
+	bus3 := newExecBus()
+	bus3.Write16(base, 0x3001)   // short instruction
+	bus3.Write16(base+2, 0xEA4F) // mov.w r0, r1
+	bus3.Write16(base+4, 0x0001)
+	c3 := New(bus3)
+	c3.R[15] = base
+	c3.R[1] = 9
+	var ev3 []FaultEvent
+	c3.OnFault = func(ev FaultEvent) { ev3 = append(ev3, ev) }
+	installFaults(t, c3, FaultSpec{PC: base, Nth: 1, Kind: FaultFetchSkew, Skew: 2})
+	c3.Step()
+	if c3.R[0] != 9 || c3.R[15] != base+6 ||
+		len(ev3) != 1 || !ev3[0].WideAfter || ev3[0].OpcodeAfter != 0x0001EA4F {
+		t.Fatalf("wide fetch-skew: r0=%d pc=%#x events=%+v", c3.R[0], c3.R[15], ev3)
+	}
+}
+
+func TestFaultWindow(t *testing.T) {
+	const base = 0x20000280
+	newBus := func() *testBus {
+		bus := newExecBus()
+		bus.Write16(base, 0x3001)   // adds r0, #1
+		bus.Write16(base+2, 0x3002) // adds r0, #2
+		bus.Write16(base+4, 0x3003) // adds r0, #3
+		bus.Write16(base+6, 0x3004) // adds r0, #4
+		bus.Write16(base+8, 0x3001) // adds r0, #1
+		return bus
+	}
+
+	// Skip three consecutive executed instructions.
+	c := New(newBus())
+	c.R[15] = base
+	var events []FaultEvent
+	c.OnFault = func(ev FaultEvent) { events = append(events, ev) }
+	installFaults(t, c, FaultSpec{PC: base, Nth: 1, Kind: FaultSkip, Window: 3})
+	for range 3 {
+		c.Step()
+	}
+	if c.R[0] != 0 || c.R[15] != base+6 {
+		t.Fatalf("skip window first 3: r0=%d pc=%#x", c.R[0], c.R[15])
+	}
+	if len(events) != 3 || events[0].WindowIndex != 1 || events[1].WindowIndex != 2 ||
+		events[2].WindowIndex != 3 || events[2].Window != 3 || events[2].PC != base+4 {
+		t.Fatalf("skip window events = %+v", events)
+	}
+	if snap := c.Snapshot(); snap.FaultBurst.Active {
+		t.Fatalf("burst remained active after window: %+v", snap.FaultBurst)
+	}
+	c.Step() // normal adds r0,#4
+	if c.R[0] != 4 || c.R[15] != base+8 {
+		t.Fatalf("after skip window: r0=%d pc=%#x", c.R[0], c.R[15])
+	}
+	if st := c.Faults().Status()[0]; !st.Fired || st.Seen != 1 {
+		t.Fatalf("skip window status = %+v", st)
+	}
+
+	// Opcode bit-flip window applies to the trigger and the next instruction,
+	// and survives snapshot/restore mid-burst.
+	c2 := New(newBus())
+	c2.R[15] = base
+	var ev2 []FaultEvent
+	c2.OnFault = func(ev FaultEvent) { ev2 = append(ev2, ev) }
+	installFaults(t, c2, FaultSpec{PC: base, Nth: 1, Kind: FaultOpcodeBitFlip, Bit: 0, Window: 2})
+	c2.Step() // 0x3001 ^ 1 = 0x3000 adds #0
+	if c2.R[0] != 0 || c2.R[15] != base+2 {
+		t.Fatalf("opcode window step1: r0=%d pc=%#x", c2.R[0], c2.R[15])
+	}
+	snap := c2.Snapshot()
+	if !snap.FaultBurst.Active || snap.FaultBurst.Remaining != 1 ||
+		snap.FaultBurst.NextIndex != 2 || snap.FaultBurst.Total != 2 {
+		t.Fatalf("mid-burst snapshot = %+v", snap.FaultBurst)
+	}
+	c3 := New(newBus())
+	c3.Restore(snap)
+	var ev3 []FaultEvent
+	c3.OnFault = func(ev FaultEvent) { ev3 = append(ev3, ev) }
+	c3.Step() // 0x3002 ^ 1 = 0x3003 adds #3
+	if c3.R[0] != 3 || c3.R[15] != base+4 {
+		t.Fatalf("restored opcode window step2: r0=%d pc=%#x", c3.R[0], c3.R[15])
+	}
+	if len(ev3) != 1 || ev3[0].WindowIndex != 2 || ev3[0].Window != 2 ||
+		ev3[0].OpcodeBefore != 0x3002 || ev3[0].OpcodeAfter != 0x3003 {
+		t.Fatalf("restored window event = %+v", ev3)
+	}
+	c3.Step() // intact 0x3003 adds #3
+	if c3.R[0] != 6 || c3.R[15] != base+6 {
+		t.Fatalf("after opcode window: r0=%d pc=%#x", c3.R[0], c3.R[15])
+	}
+	if len(ev2) != 1 || ev2[0].OpcodeBefore != 0x3001 || ev2[0].OpcodeAfter != 0x3000 ||
+		ev2[0].WindowIndex != 1 || ev2[0].Window != 2 {
+		t.Fatalf("opcode window event1 = %+v", ev2)
+	}
+	snapStatus := c3.Snapshot()
+	if snapStatus.FaultBurst.Active {
+		t.Fatalf("opcode burst still active: %+v", snapStatus.FaultBurst)
 	}
 }
 

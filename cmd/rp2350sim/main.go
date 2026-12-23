@@ -344,7 +344,7 @@ func main() {
 	var i2cPluginFlag, spiPluginFlag, uartPluginFlag stringList
 	flag.Var(&expectFlag, "expect", "fail unless this console output appears (repeatable)")
 	flag.Var(&doFlag, "do", "run one scripted action, e.g. tap:e2 or swipe:240,120->40,120 (repeatable)")
-	flag.Var(&faultFlag, "fault", "inject a deterministic fault: pc=ADDR|SYMBOL,kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip[,nth=N][,core=0|1][,reg=r0..r14][,bit=0..31][,when=before|after] (repeatable)")
+	flag.Var(&faultFlag, "fault", "inject a deterministic fault effect: pc=ADDR|SYMBOL,kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip|pc-skew|fetch-skew[,nth=N][,core=0|1][,reg=r0..r14][,bit=0..31][,when=before|after][,skew=BYTES][,window=N] (repeatable)")
 	flag.Var(&trapFlag, "trap", "arm a sentinel trap: pc=ADDR|SYMBOL[,core=0|1][,label=NAME] or a bare ADDR|SYMBOL (repeatable)")
 	scenarioName := flag.String("scenario", "", "run a named scenario from boards.yaml")
 	listScenarios := flag.Bool("list-scenarios", false, "list scripted scenarios and exit")

@@ -117,6 +117,12 @@ func faultSpecAttrs(core int, spec m33.FaultSpec) []any {
 	if spec.Kind == m33.FaultRegBitFlip || spec.Kind == m33.FaultOpcodeBitFlip {
 		attrs = append(attrs, slog.Int("bit", int(spec.Bit)))
 	}
+	if spec.Skew != 0 {
+		attrs = append(attrs, slog.Int("skew", int(spec.Skew)))
+	}
+	if spec.Window > 1 {
+		attrs = append(attrs, slog.Uint64("window", uint64(spec.Window)))
+	}
 	return attrs
 }
 
@@ -140,10 +146,20 @@ func installFaultLogger(c *rp2350.Chip, log *slog.Logger) {
 			if ev.Kind == m33.FaultRegBitFlip || ev.Kind == m33.FaultOpcodeBitFlip {
 				attrs = append(attrs, slog.Int("bit", int(ev.Bit)))
 			}
-			if ev.Kind == m33.FaultOpcodeBitFlip {
+			if ev.Kind == m33.FaultPCSkew || ev.Kind == m33.FaultFetchSkew {
+				attrs = append(attrs,
+					slog.Int("skew", int(ev.Skew)),
+					slog.String("exec_pc", hex(ev.ExecPC)))
+			}
+			if ev.Kind == m33.FaultOpcodeBitFlip || ev.Kind == m33.FaultFetchSkew {
 				attrs = append(attrs,
 					slog.String("old_opcode", formatFaultOpcode(ev.OpcodeBefore, ev.WideBefore)),
 					slog.String("new_opcode", formatFaultOpcode(ev.OpcodeAfter, ev.WideAfter)))
+			}
+			if ev.Window > 1 {
+				attrs = append(attrs,
+					slog.Uint64("window", uint64(ev.Window)),
+					slog.Uint64("window_index", uint64(ev.WindowIndex)))
 			}
 			log.Info("fault injected", attrs...)
 		}
@@ -158,15 +174,17 @@ func formatFaultOpcode(v uint32, wide bool) string {
 }
 
 type faultSummary struct {
-	Core  int    `json:"core"`
-	PC    uint32 `json:"pc"`
-	Kind  string `json:"kind"`
-	Nth   uint64 `json:"nth"`
-	Seen  uint64 `json:"seen"`
-	Fired bool   `json:"fired"`
-	Reg   *int   `json:"reg,omitempty"`
-	Bit   *int   `json:"bit,omitempty"`
-	When  string `json:"when,omitempty"`
+	Core   int    `json:"core"`
+	PC     uint32 `json:"pc"`
+	Kind   string `json:"kind"`
+	Nth    uint64 `json:"nth"`
+	Seen   uint64 `json:"seen"`
+	Fired  bool   `json:"fired"`
+	Reg    *int   `json:"reg,omitempty"`
+	Bit    *int   `json:"bit,omitempty"`
+	When   string `json:"when,omitempty"`
+	Skew   int32  `json:"skew,omitempty"`
+	Window uint32 `json:"window,omitempty"`
 }
 
 func faultSummaries(c *rp2350.Chip) []faultSummary {
@@ -185,6 +203,12 @@ func faultSummaries(c *rp2350.Chip) []faultSummary {
 			if st.Kind == m33.FaultRegBitFlip || st.Kind == m33.FaultOpcodeBitFlip {
 				bit := int(st.Bit)
 				fs.Bit = &bit
+			}
+			if st.Skew != 0 {
+				fs.Skew = st.Skew
+			}
+			if st.Window > 1 {
+				fs.Window = st.Window
 			}
 			out = append(out, fs)
 		}

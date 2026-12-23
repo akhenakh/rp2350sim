@@ -154,6 +154,10 @@ the scenario with exit code 6 instead of silently continuing.
 - assert_console: "recovered"
 ```
 
+The same spec fields apply as `-fault`, including `skew`/`window` and the
+`pc-skew`/`fetch-skew` effect models; these are architectural abstractions with
+no pipeline or sub-cycle timing simulation.
+
 ### Trap steps
 
 A `trap` step arms a sentinel address that normal execution should never reach.

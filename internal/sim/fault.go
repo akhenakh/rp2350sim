@@ -55,6 +55,16 @@ func installChipLoggers(c *rp2350.Chip) {
 			if ev.Kind == m33.FaultRegBitFlip || ev.Kind == m33.FaultOpcodeBitFlip {
 				attrs = append(attrs, slog.Int("bit", int(ev.Bit)))
 			}
+			if ev.Kind == m33.FaultPCSkew || ev.Kind == m33.FaultFetchSkew {
+				attrs = append(attrs,
+					slog.Int("skew", int(ev.Skew)),
+					slog.String("exec_pc", fmt.Sprintf("%#08x", ev.ExecPC)))
+			}
+			if ev.Window > 1 {
+				attrs = append(attrs,
+					slog.Uint64("window", uint64(ev.Window)),
+					slog.Uint64("window_index", uint64(ev.WindowIndex)))
+			}
 			slog.Info("fault injected", attrs...)
 		}
 	}

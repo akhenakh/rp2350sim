@@ -214,9 +214,13 @@ type CPU struct {
 	// Nil is the normal case: Step pays only one pointer check per executed
 	// instruction.
 	faults *FaultPlan
-	// faultCur is armed during one instruction when a fault's post-execute
-	// step or event remains pending. It is always nil while faults are off.
-	faultCur *faultEntry
+	// faultCur* hold a pending post-execute fault/event for the current
+	// instruction. faultBurst tracks the remainder of a multi-instruction
+	// skip/opcode window. All are inactive/nil while faults are off.
+	faultCurActive bool
+	faultCurSpec   FaultSpec
+	faultCurEvent  FaultEvent
+	faultBurst     *faultBurst
 	// OnFault, when set, observes each injected fault after it has applied.
 	OnFault func(FaultEvent)
 }
@@ -267,7 +271,8 @@ func (c *CPU) Reset() {
 	c.VTOR = 0
 	c.monitorValid = false
 	c.EventRegister = false
-	c.faultCur = nil
+	c.faultCurActive = false
+	c.faultBurst = nil
 }
 
 // SetVectorTable points the core at a vector table whose first two words are
@@ -624,21 +629,33 @@ func (c *CPU) stepFault() int {
 		return 1
 	}
 	hw1, hw2, wide = res.hw1, res.hw2, res.wide
+	execPC := res.execPC
 
 	c.Cycles++
+	c.curPC = execPC
 	if wide {
-		c.exec32(pc, hw1, hw2)
+		c.exec32(execPC, hw1, hw2)
 	} else {
-		c.R[15] = pc + 2
+		c.R[15] = execPC + 2
 		c.itNoFlags = itBefore != 0
-		c.exec16(pc, hw1)
+		c.exec16(execPC, hw1)
 		c.itNoFlags = false
 	}
+	if res.pcSkew && !c.exceptionBack {
+		seq := execPC + 2
+		if wide {
+			seq = execPC + 4
+		}
+		if c.R[15] == seq {
+			c.R[15] = pc + uint32(seq-execPC)
+		}
+	}
+	c.curPC = pc
 	c.syncSP()
 	if itBefore != 0 && !c.exceptionBack {
 		c.advanceIT()
 	}
-	if c.faultCur != nil {
+	if c.faultCurActive {
 		c.faultAfter()
 	}
 	return 1

@@ -1758,9 +1758,11 @@
             "reg-zero",
             "reg-ones",
             "reg-bitflip",
-            "opcode-bitflip"
+            "opcode-bitflip",
+            "pc-skew",
+            "fetch-skew"
           ],
-          "description": "Fault kind"
+          "description": "Fault effect model (architectural instruction/register layer)"
         },
         "nth": {
           "type": "integer",
@@ -1785,6 +1787,17 @@
             "after"
           ],
           "description": "Register corruption timing (default before)"
+        },
+        "skew": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 4096,
+          "description": "Even nonzero signed byte offset for pc-skew or fetch-skew"
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Consecutive executed instructions affected by skip or opcode-bitflip (default 1)"
         }
       },
       "additionalProperties": false,
@@ -1792,7 +1805,7 @@
         "pc",
         "kind"
       ],
-      "description": "One deterministic CPU fault trigger"
+      "description": "One deterministic architectural fault effect"
     },
     "trap": {
       "type": "object",

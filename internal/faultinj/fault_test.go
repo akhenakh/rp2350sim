@@ -44,6 +44,85 @@ func TestParseKV(t *testing.T) {
 	}
 }
 
+func TestSkewAndWindowSpecs(t *testing.T) {
+	cases := []struct {
+		kv      string
+		kvCanon string
+		kind    m33.FaultKind
+		skew    int32
+		window  uint32
+	}{
+		{"pc=0x10000000,kind=pc-skew,skew=-2", "pc=0x10000000,kind=pc-skew,skew=-2", m33.FaultPCSkew, -2, 1},
+		{"pc=0x10000000,kind=fetch-skew,skew=4", "pc=0x10000000,kind=fetch-skew,skew=4", m33.FaultFetchSkew, 4, 1},
+		{"pc=0x10000000,kind=skip,window=3", "pc=0x10000000,kind=skip,window=3", m33.FaultSkip, 0, 3},
+		{"pc=0x10000000,kind=opcode-bitflip,bit=0,window=4", "pc=0x10000000,kind=opcode-bitflip,bit=0,window=4", m33.FaultOpcodeBitFlip, 0, 4},
+	}
+	for _, tc := range cases {
+		spec, err := ParseKV(tc.kv)
+		if err != nil {
+			t.Fatalf("ParseKV(%q): %v", tc.kv, err)
+		}
+		if spec.Kind != tc.kind.String() || spec.Skew != tc.skew || spec.Window != tc.window {
+			t.Fatalf("ParseKV(%q) = %+v", tc.kv, spec)
+		}
+		if got := spec.KV(); got != tc.kvCanon {
+			t.Fatalf("KV(%q) = %q, want %q", tc.kv, got, tc.kvCanon)
+		}
+		resolved, err := spec.Resolve(testInfo())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved.Kind != tc.kind || resolved.Skew != tc.skew || resolved.Window != tc.window {
+			t.Fatalf("Resolve(%q) = %+v", tc.kv, resolved)
+		}
+	}
+	for _, bad := range []string{
+		"pc=main,kind=pc-skew",
+		"pc=main,kind=pc-skew,skew=0",
+		"pc=main,kind=pc-skew,skew=1",
+		"pc=main,kind=fetch-skew,skew=4098",
+		"pc=main,kind=skip,skew=2",
+		"pc=main,kind=pc-skew,skew=2,reg=r0",
+		"pc=main,kind=pc-skew,skew=2,bit=1",
+		"pc=main,kind=skip,window=0",
+		"pc=main,kind=reg-zero,reg=r0,window=2",
+		"pc=main,kind=pc-skew,skew=2,when=after",
+	} {
+		if got, err := ParseKV(bad); err == nil {
+			t.Errorf("ParseKV(%q) accepted: %+v", bad, got)
+		}
+	}
+
+	var doc struct {
+		Faults []Spec `yaml:"faults"`
+	}
+	if err := yaml.Unmarshal([]byte(`
+faults:
+  - { pc: main.worker, kind: fetch-skew, skew: 2 }
+  - { pc: main.worker, kind: skip, window: 3 }
+`), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Faults) != 2 || doc.Faults[0].Skew != 2 || doc.Faults[0].Window != 1 ||
+		doc.Faults[1].Window != 3 || doc.Faults[1].Skew != 0 {
+		t.Fatalf("YAML skew/window = %+v", doc.Faults)
+	}
+	withBad := []string{
+		"faults: [{pc: main.worker, kind: pc-skew, skew: 0}]",
+		"faults: [{pc: main.worker, kind: paint, skew: 2}]",
+		"faults: [{pc: main.worker, kind: skip, window: 0}]",
+		"faults: [{pc: main.worker, kind: fetch-skew, skew: 3}]",
+	}
+	for _, src := range withBad {
+		var d struct {
+			Faults []Spec `yaml:"faults"`
+		}
+		if err := yaml.Unmarshal([]byte(src), &d); err == nil {
+			t.Errorf("YAML accepted: %s -> %+v", src, d.Faults)
+		}
+	}
+}
+
 func TestParseKVErrors(t *testing.T) {
 	bad := []string{
 		"", "kind=skip", "pc=0x10000000", "pc=0x10000000,kind=skip,bogus=1",

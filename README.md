@@ -102,9 +102,11 @@ The default demo boots a mate-in-1 chess game on the Touch-LCD-2:
   per-function cycles, IRQ latency histogram and stack watermarks.
 - **Fault injection** — deterministic, one-shot `-fault`, board `faults:` and
   scenario `fault` steps for instruction skip, register corruption (zero,
-  all-ones or one-bit flip) and transient opcode bit-flips, keyed by
-  PC/symbol and occurrence on either core, with event logs, summary entries
-  and snapshot-resumable progress.
+  all-ones or one-bit flip), transient opcode bit-flips, PC/fetch address skew
+  and multi-instruction skip/flip windows, keyed by PC/symbol and occurrence
+  on either core, with event logs, summary entries and snapshot-resumable
+  progress. These are architectural effect models without a pipeline or
+  sub-cycle timing model.
 - **Trap/sentinel oracle** — opt-in `-trap`, board `traps:` and scenario `trap:`
   addresses (hex or ELF symbol, one or both cores) checked before fetch; hitting
   one stops the run with a `trap hit` log, summary entry and exit code 7, for

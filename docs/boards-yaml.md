@@ -577,18 +577,22 @@ boards:
 | field | meaning |
 |---|---|
 | `pc` | required instruction address (hex) or ELF symbol; symbols resolve at runtime |
-| `kind` | required: `skip`, `reg-zero`, `reg-ones`, `reg-bitflip` or `opcode-bitflip` |
+| `kind` | required: `skip`, `reg-zero`, `reg-ones`, `reg-bitflip`, `opcode-bitflip`, `pc-skew` or `fetch-skew` |
 | `core` | `0` (default) or `1` |
 | `nth` | 1-based executed occurrence of `pc` (default `1`) |
 | `reg` | `r0`..`r14`; required for `reg-zero`, `reg-ones`, `reg-bitflip` |
 | `bit` | `0`..`31`; required for `reg-bitflip` and `opcode-bitflip` |
 | `when` | `before` (default) or `after`; register faults only |
+| `skew` | even nonzero signed byte offset in `-4096..4096`; required for `pc-skew`/`fetch-skew` |
+| `window` | `skip`/`opcode-bitflip` burst length (default `1`): trigger plus next `N-1` executed instructions |
 
 Board faults are installed at boot and combined with CLI `-fault` specs. A
 scenario `fault` step arms its trigger when that step runs, so `nth` counts
 occurrences from that point. Unresolved symbols or duplicate `(core, pc, nth)`
-triggers fail board loading or the scenario step with a clear error. See
-[Fault injection](cli.md#fault-injection) for fault semantics and logging.
+triggers fail board loading or the scenario step with a clear error. Faults are
+architectural effect models without a pipeline or sub-cycle timing model; see
+[Fault injection](cli.md#fault-injection) for fault semantics, skew/window
+limits and logging.
 
 ## `traps`
 

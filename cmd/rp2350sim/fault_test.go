@@ -166,6 +166,39 @@ func TestResolveBoardFaults(t *testing.T) {
 	}
 }
 
+func TestSkewWindowFlagsAndSummary(t *testing.T) {
+	info := &debug.Info{}
+	got, err := parseFaultFlags([]string{
+		"pc=0x10000000,kind=pc-skew,skew=-2",
+		"pc=0x10000010,kind=fetch-skew,skew=4",
+		"pc=0x10000020,kind=skip,window=3",
+	}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].spec.Kind != m33.FaultPCSkew || got[0].spec.Skew != -2 ||
+		got[1].spec.Kind != m33.FaultFetchSkew || got[1].spec.Skew != 4 ||
+		got[2].spec.Window != 3 {
+		t.Fatalf("parsed = %+v", got)
+	}
+	c := rp2350.New()
+	p, err := m33.NewFaultPlan([]m33.FaultSpec{
+		{PC: 0x10000000, Nth: 1, Kind: m33.FaultPCSkew, Skew: -2, Window: 1},
+		{PC: 0x10000010, Nth: 1, Kind: m33.FaultSkip, Window: 3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.CPU0.SetFaults(p)
+	sums := faultSummaries(c)
+	if len(sums) != 2 {
+		t.Fatalf("summaries = %+v", sums)
+	}
+	if sums[0].Kind != "pc-skew" || sums[0].Skew != -2 || sums[1].Kind != "skip" || sums[1].Window != 3 {
+		t.Fatalf("summary = %+v", sums)
+	}
+}
+
 func TestFaultSummaryAndLog(t *testing.T) {
 	c := rp2350.New()
 	c.Write16(rp2350.SRAMBase, 0x3001)   // adds r0, #1

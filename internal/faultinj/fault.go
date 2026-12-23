@@ -17,13 +17,15 @@ import (
 // Spec is one declarative fault trigger. PC may be a hex address or an ELF
 // symbol resolved at runtime; Core defaults to 0, Nth to 1 and When to before.
 type Spec struct {
-	Core int    `yaml:"core,omitempty"`
-	PC   string `yaml:"pc"`
-	Kind string `yaml:"kind"`
-	Nth  uint64 `yaml:"nth,omitempty"`
-	Reg  string `yaml:"reg,omitempty"`
-	Bit  *int   `yaml:"bit,omitempty"`
-	When string `yaml:"when,omitempty"`
+	Core   int    `yaml:"core,omitempty"`
+	PC     string `yaml:"pc"`
+	Kind   string `yaml:"kind"`
+	Nth    uint64 `yaml:"nth,omitempty"`
+	Reg    string `yaml:"reg,omitempty"`
+	Bit    *int   `yaml:"bit,omitempty"`
+	When   string `yaml:"when,omitempty"`
+	Skew   int32  `yaml:"skew,omitempty"`
+	Window uint32 `yaml:"window,omitempty"`
 }
 
 // normalized canonicalizes defaults and validates every field that does not
@@ -35,6 +37,9 @@ func (s Spec) normalized() (Spec, error) {
 	s.When = strings.TrimSpace(s.When)
 	if s.PC == "" {
 		return s, fmt.Errorf("missing pc=ADDRESS|SYMBOL")
+	}
+	if s.Window == 0 {
+		s.Window = 1
 	}
 	if s.Core != 0 && s.Core != 1 {
 		return s, fmt.Errorf("core must be 0 or 1, got %d", s.Core)
@@ -83,7 +88,7 @@ func (s Spec) normalized() (Spec, error) {
 			return s, fmt.Errorf("bit must be 0..31, got %d", *s.Bit)
 		}
 		bit = uint8(*s.Bit)
-	case m33.FaultSkip, m33.FaultRegZero, m33.FaultRegOnes:
+	case m33.FaultSkip, m33.FaultRegZero, m33.FaultRegOnes, m33.FaultPCSkew, m33.FaultFetchSkew:
 		if s.Bit != nil {
 			return s, fmt.Errorf("bit is only valid for bitflip faults")
 		}
@@ -91,6 +96,7 @@ func (s Spec) normalized() (Spec, error) {
 
 	check := m33.FaultSpec{
 		PC: 0, Nth: s.Nth, Kind: kind, Reg: reg, Bit: bit, When: when,
+		Skew: s.Skew, Window: s.Window,
 	}
 	if addr, ok := parseHexPC(s.PC); ok {
 		check.PC = addr
@@ -132,6 +138,7 @@ func (s Spec) Resolve(info *debug.Info) (m33.FaultSpec, error) {
 	}
 	spec := m33.FaultSpec{
 		PC: addr, Nth: norm.Nth, Kind: kind, Reg: reg, Bit: bit, When: when,
+		Skew: norm.Skew, Window: norm.Window,
 	}
 	if err := spec.Validate(); err != nil {
 		return m33.FaultSpec{}, err
@@ -142,7 +149,7 @@ func (s Spec) Resolve(info *debug.Info) (m33.FaultSpec, error) {
 // ParseKV parses the CLI key=value form:
 // pc=ADDR|SYMBOL,kind=skip|reg-zero|reg-ones|reg-bitflip|opcode-bitflip...
 func ParseKV(text string) (Spec, error) {
-	s := Spec{Nth: 1, When: "before"}
+	s := Spec{Nth: 1, When: "before", Window: 1}
 	fields := map[string]bool{}
 	for part := range strings.SplitSeq(text, ",") {
 		part = strings.TrimSpace(part)
@@ -190,6 +197,18 @@ func ParseKV(text string) (Spec, error) {
 			s.Bit = &v
 		case "when":
 			s.When = val
+		case "skew":
+			n, err := strconv.ParseInt(val, 10, 32)
+			if err != nil {
+				return Spec{}, fmt.Errorf("skew must be an even byte offset in -4096..4096, got %q", val)
+			}
+			s.Skew = int32(n)
+		case "window":
+			n, err := strconv.ParseUint(val, 10, 32)
+			if err != nil || n == 0 {
+				return Spec{}, fmt.Errorf("window must be a positive integer, got %q", val)
+			}
+			s.Window = uint32(n)
 		default:
 			return Spec{}, fmt.Errorf("unknown field %q", key)
 		}
@@ -248,7 +267,7 @@ func (s *Spec) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.MappingNode {
 		return fmt.Errorf("fault must be a mapping of pc/kind/... fields")
 	}
-	out := Spec{Nth: 1, When: "before"}
+	out := Spec{Nth: 1, When: "before", Window: 1}
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := strings.ToLower(strings.TrimSpace(node.Content[i].Value))
@@ -312,6 +331,26 @@ func (s *Spec) UnmarshalYAML(node *yaml.Node) error {
 		case "when":
 			text, err = scalar()
 			out.When = text
+		case "skew":
+			if text, err = scalar(); err == nil {
+				var n int64
+				n, err = strconv.ParseInt(text, 10, 32)
+				if err != nil {
+					err = fmt.Errorf("skew must be an even byte offset in -4096..4096, got %q", text)
+				} else {
+					out.Skew = int32(n)
+				}
+			}
+		case "window":
+			if text, err = scalar(); err == nil {
+				var n uint64
+				n, err = strconv.ParseUint(text, 10, 32)
+				if err != nil || n == 0 {
+					err = fmt.Errorf("window must be a positive integer, got %q", text)
+				} else {
+					out.Window = uint32(n)
+				}
+			}
 		default:
 			return fmt.Errorf("unknown fault field %q", key)
 		}
@@ -361,6 +400,12 @@ func (s Spec) YAMLNode() *yaml.Node {
 	if norm.When != "" && norm.When != "before" {
 		addString("when", norm.When)
 	}
+	if norm.Skew != 0 {
+		addInt("skew", int64(norm.Skew))
+	}
+	if norm.Window != 1 {
+		addInt("window", int64(norm.Window))
+	}
 	return node
 }
 
@@ -390,6 +435,12 @@ func (s Spec) KV() string {
 	}
 	if norm.When != "" && norm.When != "before" {
 		parts = append(parts, "when="+norm.When)
+	}
+	if norm.Skew != 0 {
+		parts = append(parts, fmt.Sprintf("skew=%d", norm.Skew))
+	}
+	if norm.Window != 1 {
+		parts = append(parts, fmt.Sprintf("window=%d", norm.Window))
 	}
 	return strings.Join(parts, ",")
 }
