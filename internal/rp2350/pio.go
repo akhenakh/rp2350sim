@@ -2659,6 +2659,26 @@ func (p *pioBlock) tickWithInputs(raw uint64) {
 	if !settled {
 		p.syncInputs(raw)
 	}
+	// With every state machine disabled only the free-running dividers of
+	// non-unit clock dividers need advancing (and a forced instruction is
+	// absent). Avoid the per-SM tick/park machinery: disabled SMs can never
+	// drive pins, stall, or raise IRQs, and their pulse phase is exactly the
+	// clockTick accumulator update below. Telemetry keeps the generic path.
+	if p.active|p.forced == 0 && p.stats == nil {
+		p.tickCount++
+		for m := p.clocking; m != 0; m &= m - 1 {
+			s := &p.sm[bits.TrailingZeros8(m)]
+			if s.parked {
+				continue
+			}
+			if s.divThr == 256 {
+				s.acc = 0
+			} else if s.acc += 256; s.acc >= s.divThr {
+				s.acc -= s.divThr
+			}
+		}
+		return
+	}
 	st := p.stats
 	if st != nil {
 		st.Calls++
