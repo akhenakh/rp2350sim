@@ -2620,7 +2620,17 @@ func (c *Chip) regBlockFor(addr uint32) *regBlock {
 
 // readMMIO dispatches a 32-bit peripheral read.
 func (c *Chip) readMMIOObserved(addr uint32) uint32 {
-	v := c.readMMIO(addr)
+	var v uint32
+	switch addr {
+	case pioBase0 + 0x004:
+		v = c.pio[0].fstat()
+	case pioBase1 + 0x004:
+		v = c.pio[1].fstat()
+	case pioBase2 + 0x004:
+		v = c.pio[2].fstat()
+	default:
+		v = c.readMMIO(addr)
+	}
 	c.noteMMIO(addr, v)
 	return v
 }
